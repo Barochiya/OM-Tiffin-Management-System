@@ -2,11 +2,13 @@ name: Build OM Tiffin for BigRock
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: omtiffin-bigrock-main
+  group: omtiffin-bigrock-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 jobs:
   build:
@@ -23,15 +25,21 @@ jobs:
       - name: Verify converted business API
         run: |
           set -e
-          for test in security auth billing router accounts announcements inbox-writes webhook whatsapp http outbox outbox-crypto deliveries receipt-delivery wallet employees employee-notifications employee-portal customer-recovery review-invitations pg; do
-            php "backend-bigrock/tests/$test.php"
+          for test in backend-bigrock/tests/*.php; do
+            php "$test"
           done
       - name: Verify billing cycle calendar
         run: node --test frontend/src/services/billingCycle.test.js
+      - name: Verify code-only installation and rollback isolation
+        run: python3 -B deployment/test-code-only-deploy.py
       - name: Build website and PDF renderer dependencies
         run: |
           npm ci --prefix frontend --ignore-scripts
           npm ci --prefix backend --ignore-scripts
+          npm run lint --prefix frontend
+          npm run test:audit
+          npm run test:flows
+          npm run test:loading
           npm run build --prefix frontend
           node frontend/scripts/verify-seo.cjs
           node deployment/build-release.cjs
@@ -40,6 +48,7 @@ jobs:
           DESIGN_TEST_OUTPUT: ${{ runner.temp }}/omtiffin-design-tests
         run: node backend/tests/document-design.test.cjs
       - name: Publish code-only release
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

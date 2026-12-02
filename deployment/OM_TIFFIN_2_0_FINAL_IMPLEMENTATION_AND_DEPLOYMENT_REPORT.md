@@ -4,7 +4,7 @@ Date: 2 December 2026 (Asia/Kolkata)
 
 ## Release decision
 
-The OM Tiffin 2.0 feature candidate is implemented and locally verified on branch `feature/om-tiffin-2-visitor-ranking-premium-ui`, based on implementation commit `b3ec9aa9241c052b467f0e77341d05b144622cbf`.
+The Task 13 and 14 reconciliation below supersedes the prior implementation conclusions for Daily Expenses & Earnings. The candidate extends the existing expense route, service, UI, and PDF. Its final commit is the head of draft PR #2.
 
 Production deployment is **not authorized yet**. The mandatory backup, active-revision, rollback, and authenticated BigRock preflight gates could not be completed from this workspace. No merge to `main`, release publication, BigRock activation, database mutation, payment action, or external message send was performed.
 
@@ -28,7 +28,7 @@ The BigRock workflow was tightened in this report commit:
 
 ### Financial correctness
 
-- Dashboard revenue uses gross invoice value in the original invoice billing month/cycle and excludes carried-forward pending amounts from new revenue.
+- Daily Expenses invoice revenue uses the original invoice billing month and cycle and excludes carried-forward pending amounts from new revenue. The general Dashboard keeps its existing generation-date view.
 - Receipt-date collections, invoice-period allocation, approved wallet funding, wallet application, excess credits, outstanding balances, and walk-in payments are reported separately.
 - Daily Expenses & Earnings supports month/cycle filters, income, collections, expenses, net earnings, cash after expenses, category totals, daily rows, cycle summaries, invoice/receipt detail, and server-generated PDF export.
 - Expense creation is idempotent. Corrections use optimistic revisions and retain before/history data. Cancellation preserves the record and audit history.
@@ -56,7 +56,7 @@ All verification used local or synthetic data. Network/database/payment/message 
 | Audit regression | PASS; 17 groups and 107 service operations; no database connection, real writes, payment calls, or WhatsApp sends |
 | BigRock PHP route inventory | PASS |
 | All `backend-bigrock/tests/*.php` tests under PHP 8.3 | PASS |
-| Real headless Chrome regression | PASS; 36 groups |
+| Real headless Chrome regression | PASS; 37 groups, including finance refresh, export request and 13 viewport widths |
 | Desktop route matrix | PASS; all 54 defined routes rendered |
 | Mobile route matrix | PASS; all 54 routes rendered without document overflow |
 | Walk-in/wallet responsive checks | PASS at 320, 375, 390, 430, 768, 1024, and 1440 px |
@@ -92,6 +92,47 @@ If any of these checks fails, leave production on the current symlink and do not
 
 The prepared deployment is code-only and immutable. The intended rollback is to restore the previous public `current` symlink and `current-release.txt` value, leaving the database, private configuration, and uploads untouched. Before deployment, verify that the prior public and private release directories both exist and that their health check passes with the preserved runtime configuration. Database restoration is an emergency path only and must use the verified pre-deployment backup.
 
-## Handoff
+## Task 13 and 14 reconciliation
 
-Code verification is complete; production cutover is intentionally paused. Continue only in an authenticated BigRock session with permission to inspect the exact OM Tiffin paths and create/verify backups. The draft PR must remain unmerged until those gates are recorded as passed.
+The initial `077fd45` candidate lacked the live metrics, daily charts and table, and matching PDF. The current candidate adds them in place.
+
+| # | Requirement | Implementation | Verification |
+| --- | --- | --- | --- |
+| 1 | Live revenue before billing | `expenses.php` · `addTiffinActivity` | PASS · `live-finance.php` A–C |
+| 2 | Daily Entry and Barcode Entry | `DailyEntry.jsx` and `BarcodeEntry.jsx` · shared `dailyEntryService.saveDailyEntry`; `router.php` · `Billing::saveDaily` | PASS · same-record retry, eligibility, duplicates, extras in `live-finance.php`, service audit |
+| 3 | Lunch quantity | `expenses.php` · `addTiffinActivity` | PASS · 25 lunch in `live-finance.php` E |
+| 4 | Dinner quantity | Same as above | PASS · 20 dinner in E |
+| 5 | Total quantity | Same as above, including supported breakfast quantities | PASS · 45 combined in E |
+| 6 | Actual customer pricing | `wallet.php` · `rates`; `billing.php` · `saveDaily` | PASS · 20 tiffins at three different rates, ₹1,950 in D |
+| 7 | Historical pricing | `expenses.php` · `addTiffinActivity`; `billing.php` · `saveDaily`, `generate` | PASS · frozen old rate, new rate, legacy evidence warning, post-invoice edit |
+| 8 | Generated bill amount | `expenses.php` · `buildFinancialData` | PASS · ₹12,000 face value in K |
+| 9 | Current-period invoiced revenue | Same as above | PASS · ₹10,000 current-period value in K |
+| 10 | Unbilled revenue | `expenses.php` · `addTiffinActivity`, `unmatchedExtras` | PASS · A/B, partial coverage after edit |
+| 11 | Receipt-date collection | `expenses.php` · `receiptDay`, `appliedPayment` | PASS · C/J/L/Q, including IST month rollover |
+| 12 | Linked bill-period collection | `expenses.php` · `buildFinancialData` | PASS · C/J and `expenses.php` synthetic cross-month case |
+| 13 | Outstanding receivables | `dashboard.php` · `financialReport`; `expenses.php` · `buildFinancialData` | PASS · B/C, carry-forward in `billing.php` tests |
+| 14 | Recorded expenses | `expenses.php` · `buildFinancialData`, `save`, `cancel` | PASS · A–C and expense cancellation/history tests |
+| 15 | Estimated operating result | `expenses.php` · `buildFinancialData` | PASS · ₹400 throughout A–C |
+| 16 | Invoice-based net result | Same as above | PASS · C and expense correction/cancellation tests |
+| 17 | Cash surplus or deficit | Same as above | PASS · −₹500 before payment, ₹100 after |
+| 18 | Daily breakdown and date boundaries | `expenses.php` · `days`, `buildFinancialData`; `DailyFinanceBreakdown.jsx` | PASS · daily receipts/expenses reconcile, leap February, day 15/16, year rollover, empty period |
+| 19 | Finance charts | `DailyFinanceBreakdown.jsx` | PASS · chart render and responsive browser regression |
+| 20 | Monthly PDF | `documents.php` · `financialReport`; `financialReportPdf.js` | PASS · same snapshot, stale export 409, branded 7-page synthetic render and numeric extraction |
+| 21 | Responsive Daily Expenses UI | `DailyExpenses.jsx`, `DailyFinanceBreakdown.jsx` | PASS · 320, 360, 375, 390, 414, 480, 768, 820, 1024, 1280, 1440, 1920, 2560 px |
+| 22 | Pre-invoice refresh | `DailyExpenses.jsx` · `load`, `saved`, focus and 30-second foreground refresh | PASS · browser fixture refresh plus read-only pre-invoice PHP test |
+
+Phase B used the real billing and expense services with an in-memory store. The successful synthetic receipt was pinned to the fixture date because the write service uses server time.
+
+| Scenario | Tiffins | Live revenue | Generated bills | Unbilled | Receipts | Receivables | Expenses | Operating result | Cash result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before invoice | 10 | ₹900 | ₹0 | ₹900 | ₹0 | ₹0 | ₹500 | ₹400 | −₹500 |
+| Invoice created | 10 | ₹900 | ₹900 | ₹0 | ₹0 | ₹900 | ₹500 | ₹400 | −₹500 |
+| ₹600 payment | 10 | ₹900 | ₹900 | ₹0 | ₹600 | ₹300 | ₹500 | ₹400 | ₹100 |
+
+Canonical extra items hold descriptions and amounts. Their charges are included and their line items have a separate count. Extra tiffins already expressed in meal quantities are included in those quantities. A legacy entry lacking both a saved rate and a matching invoice detail is flagged by entry and date. Its quantity is included while its unverified amount is omitted from partial financial totals. No historical backfill is needed.
+
+Custom activity dates control service activity, receipt-date cash, and recorded expenses. The month and cycle control invoice and linked collection metrics independently. Receivables are a current snapshot. Reports read a repeatable-read, read-only database snapshot. PDF exports check the displayed snapshot and require refresh if underlying report data changes.
+
+Task 14 R passed against an isolated filesystem with the actual release installer, a simulated concurrent record appended during health preflight, and application symlink rollback. Configuration, upload and simulated database bytes were preserved. Authenticated production backup integrity, restore and rollback proof remain open.
+
+GitHub publication requires a push to `main` or a manual workflow dispatch targeting `main`. PR validation uses a separate concurrency group. Draft PR #2 remains the approval and CI record.

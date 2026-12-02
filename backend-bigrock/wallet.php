@@ -41,7 +41,7 @@ final class Wallet {
             if($sum!==self::paise($bill['totalAmount']??0)-self::paise($bill['previousPendingAmount']??0))$issues[]='Invoice details do not match total '.$bill['_id'];
         }
         foreach($entries as $entry){
-            $day=substr($entry['date'],0,10);if(isset($days[$day]))$issues[]='Duplicate daily entry '.$day;$days[$day]=true;$snapshot=$rates;
+            $day=substr($entry['date'],0,10);if(isset($days[$day]))$issues[]='Duplicate daily entry '.$day;$days[$day]=true;$snapshot=$entry['entryRates']??$rates;
             if(isset($covered[$day])){
                 $detail=$covered[$day];$mealTotal=0;
                 foreach(['breakfast','lunch','dinner']as $meal){$qty=numeric($entry[$meal.'Qty']??0);if($qty!==numeric($detail[$meal.'Qty']??0))$issues[]='Billed quantity differs on '.$day;$amount=self::paise($detail[$meal.'Amount']??0);$mealTotal+=$amount;if($qty>0)$snapshot[$meal]=(int)round($amount/$qty);}
@@ -92,7 +92,7 @@ final class Wallet {
     }
     public function entry(array $entry,array $person,?array $previous=null):array {
         if(!$this->account($person['_id']))return $entry;
-        $old=$entry['walletBasis']??null;$rates=$old['rates']??$this->rates($person);$amount=$this->charge($entry,$rates);$priorAmount=$old['chargePaise']??0;
+        $old=$entry['walletBasis']??null;$rates=$old['rates']??$entry['entryRates']??$this->rates($person);$amount=$this->charge($entry,$rates);$priorAmount=$old['chargePaise']??0;
         $changed=$this->entryState($entry)!==$this->entryState($previous??[]);$version=($old['version']??0)+(($changed||$amount!==$priorAmount)?1:0);
         if($changed||$amount!==$priorAmount)$this->post($person['_id'],'entry:'.$entry['_id'].':'.$version,'meal',$priorAmount-$amount,'Meal charge adjustment for '.substr($entry['date'],0,10),'',['entry'=>$entry['_id'],'date'=>$entry['date'],'chargePaise'=>$amount]);
         $entry['walletBasis']=['rates'=>$rates,'chargePaise'=>$amount,'version'=>$version,'modified'=>($old['modified']??false)||($changed&&$previous!==null),'date'=>substr($entry['date'],0,10)];return $entry;

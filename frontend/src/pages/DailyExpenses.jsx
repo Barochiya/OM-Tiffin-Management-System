@@ -1,7 +1,7 @@
 import './daily-expenses.css';
 import {useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
-import {Plus,ReceiptText,TrendingUp,Wallet,Download,RefreshCw,Pencil,X} from 'lucide-react';
-import DashboardCard from '../components/DashboardCard';
+import {Plus,ReceiptText,Download,RefreshCw,Pencil,X} from 'lucide-react';
+import DailyFinanceBreakdown from '../components/DailyFinanceBreakdown';
 import {getBusinessDate} from '../utils/businessDate';
 import {getExpenseReport,saveExpense,cancelExpense} from '../services/expenseService';
 import {downloadFinancialReportPdf} from '../services/dashboardService';
@@ -40,7 +40,8 @@ function ExpenseDialog({entry,mode,month,categories,onClose,onSaved}){
 export default function DailyExpenses(){
  const [month,setMonth]=useState(()=>getBusinessDate().slice(0,7)),[report,setReport]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[exporting,setExporting]=useState(false),[selected,setSelected]=useState(null),[search,setSearch]=useState(''),[cycle,setCycle]=useState('all');
  const version=useRef(0),foreground=useRef(false);
- const filters=useMemo(()=>({year:Number(month.slice(0,4)),month:Number(month.slice(5,7)),cycle}),[month,cycle]);
+ const [range,setRange]=useState(null);
+ const filters=useMemo(()=>({year:Number(month.slice(0,4)),month:Number(month.slice(5,7)),cycle,...range}),[month,cycle,range]);
  const load=useCallback(async(options={})=>{
   const quiet=options.quiet===true;if(quiet&&foreground.current)return;const current=++version.current;
   if(!quiet){foreground.current=true;setLoading(true);}
@@ -51,18 +52,52 @@ export default function DailyExpenses(){
  useEffect(()=>{load();let running=false;const refresh=async()=>{if(document.hidden||running)return;running=true;try{await load({quiet:true});}finally{running=false;}};const timer=setInterval(refresh,30000);window.addEventListener('focus',refresh);return()=>{version.current++;clearInterval(timer);window.removeEventListener('focus',refresh);};},[load]);
  const summary=report?.summary || {},categories=report?.categories || {};
  const entries=useMemo(()=>{const needle=search.trim().toLowerCase();return (report?.entries || []).filter(row=>!needle||[row.title,row.note,row.category,row.paymentMethod,row.date].some(value=>String(value || '').toLowerCase().includes(needle)));},[report,search]);
- const saved=async row=>{setSelected(null);const targetCycle=Number(row.date.slice(8,10))<=15?'1':'2';const changedMonth=row.date.slice(0,7)!==month;const changedCycle=cycle!=='all'&&cycle!==targetCycle;if(changedMonth)setMonth(row.date.slice(0,7));if(changedCycle)setCycle(targetCycle);if(!changedMonth&&!changedCycle)await load({quiet:true});};
- const download=async()=>{setExporting(true);try{const response=await downloadFinancialReportPdf({...filters,basis:'bill-period'});const url=URL.createObjectURL(new Blob([response.data],{type:'application/pdf'}));const link=document.createElement('a');link.href=url;link.download='OM-Tiffin-Monthly-Financial-Report-'+month+'-cycle-'+cycle+'.pdf';document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);}catch(failure){setError(failure.response?.data?.message || 'Unable to download PDF report.');}finally{setExporting(false);}};
- const cards=[
-  {title:'Income / Revenue',value:report?money(summary.incomePaise):'—',icon:<TrendingUp/>,color:'text-blue-600',bg:'bg-blue-100',subtitle:'Bill period · '+month,growth:{percent:null,label:'Received against these bills: '+money(summary.collectionPaise)}},
-  {title:'Business expenses',value:report?money(summary.expensePaise):'—',icon:<ReceiptText/>,color:'text-orange-600',bg:'bg-orange-100',subtitle:'Recorded costs · '+month,growth:{percent:null,label:'Cancelled entries excluded; history retained'}},
-  {title:'Net earnings / Loss',value:report?money(summary.netEarningsPaise):'—',icon:<Wallet/>,color:Number(summary.netEarningsPaise || 0)<0?'text-red-600':'text-emerald-600',bg:Number(summary.netEarningsPaise || 0)<0?'bg-red-100':'bg-emerald-100',subtitle:'Invoice income − recorded expenses',growth:{percent:null,label:'Bill-linked receipts less expenses: '+money(summary.cashAfterExpensesPaise)}},
+ const saved=async row=>{setSelected(null);if(range){await load();return;}const targetCycle=Number(row.date.slice(8,10))<=15?'1':'2';const changedMonth=row.date.slice(0,7)!==month;const changedCycle=cycle!=='all'&&cycle!==targetCycle;if(changedMonth)setMonth(row.date.slice(0,7));if(changedCycle)setCycle(targetCycle);if(!changedMonth&&!changedCycle)await load();};
+ const download=async()=>{setExporting(true);try{const response=await downloadFinancialReportPdf({...filters,basis:'bill-period',snapshot:report.snapshot});const url=URL.createObjectURL(new Blob([response.data],{type:'application/pdf'}));const link=document.createElement('a');link.href=url;link.download='OM-Tiffin-Monthly-Financial-Report-'+month+'-cycle-'+cycle+'.pdf';document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);}catch(failure){setError(failure.response?.status===409?'Financial activity changed. Refresh the report before downloading.':'Unable to download PDF report.');}finally{setExporting(false);}};
+ const metrics=[
+  ['Tiffin operations',[
+    ['Total tiffins',summary.totalQty],['Lunch tiffins',summary.lunchQty],['Dinner tiffins',summary.dinnerQty],['Breakfast tiffins',summary.breakfastQty],['Today’s tiffins',report?.todayTiffins],['Charged extra line items',summary.chargedExtraItems],
+  ]],
+  ['Revenue and billing',[
+    ['Live tiffin revenue',summary.liveRevenuePaise,'money'],['Generated bill amount',summary.generatedBillPaise,'money'],
+    ['Current-period invoiced revenue',summary.incomePaise,'money'],['Unbilled tiffin revenue',summary.unbilledRevenuePaise,'money'],['Outstanding receivables',summary.outstandingPaise,'money'],
+  ]],
+  ['Payments and expenses',[
+    ['Payment received by receipt date',summary.paymentReceivedPaise,'money'],['Received against selected-period bills',summary.collectionPaise,'money'],['Recorded business expenses',summary.expensePaise,'money'],
+  ]],
+  ['Business performance',[
+    ['Estimated operating profit / loss',summary.operatingResultPaise,'result'],['Invoice-based net earnings / loss',summary.netEarningsPaise,'result'],['Cash surplus / deficit',summary.cashResultPaise,'result'],['Bill-linked receipts less expenses',summary.cashAfterExpensesPaise,'result'],
+  ]],
  ];
  return <main className="daily-expenses mx-auto max-w-7xl space-y-6 p-2 sm:p-5">
   <header className="expense-hero rounded-3xl bg-gradient-to-r from-slate-900 via-blue-900 to-blue-700 p-6 text-white shadow-lg sm:p-8"><div className="flex flex-wrap items-center justify-between gap-4"><div><p className="mb-2 text-xs font-semibold uppercase tracking-widest text-blue-200">Business finance</p><h1 className="text-3xl font-bold">Daily Expenses & Earnings</h1><p className="mt-2 max-w-2xl text-sm text-blue-100">Record daily costs and compare income against the original bill month and cycle.</p></div><button type="button" disabled={!report||loading} onClick={()=>setSelected({mode:'add'})} className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-blue-800 shadow"><Plus size={18}/>Add expense</button></div></header>
-  <section aria-label="Expense report controls" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="mr-auto text-sm font-semibold">Report month<input type="month" value={month} max={getBusinessDate().slice(0,7)} min="2000-01" onChange={event=>{if(event.target.value)setMonth(event.target.value);}} className={field}/></label><label className="text-sm font-semibold">Billing cycle<select aria-label="Billing cycle" value={cycle} onChange={event=>setCycle(event.target.value)} className={field}><option value="all">Both cycles</option><option value="1">Cycle 1 · 1st–15th</option><option value="2">Cycle 2 · 16th–month end</option></select></label><button type="button" disabled={loading} onClick={load} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50"><RefreshCw size={16}/>{loading?'Loading…':'Refresh'}</button><button type="button" disabled={exporting||!report} onClick={download} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/>{exporting?'Preparing…':'Monthly report PDF'}</button></section>
+  <section aria-label="Expense report controls" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="mr-auto text-sm font-semibold">Report month<input type="month" value={month} max={getBusinessDate().slice(0,7)} min="2000-01" onChange={event=>{if(event.target.value)setMonth(event.target.value);}} className={field}/></label><label className="text-sm font-semibold">Billing cycle<select aria-label="Billing cycle" value={cycle} onChange={event=>setCycle(event.target.value)} className={field}><option value="all">Both cycles</option><option value="1">Cycle 1 · 1st–15th</option><option value="2">Cycle 2 · 16th–month end</option></select></label><button type="button" disabled={loading} onClick={load} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50"><RefreshCw size={16}/>{loading?'Loading…':'Refresh'}</button><button type="button" disabled={exporting||loading||!!error||!report} onClick={download} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/>{exporting?'Preparing…':'Monthly report PDF'}</button></section>
   {error&&<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
-  <section aria-label="Monthly earnings summary" className="grid gap-5 lg:grid-cols-3">{cards.map(card=><DashboardCard key={card.title} {...card}/>)}</section>
+  <form className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4" onSubmit={event=>{
+    event.preventDefault();
+    const values=new FormData(event.currentTarget);
+    setRange({from:values.get('from'),to:values.get('to')||values.get('from')});
+  }}>
+    <label className="text-sm font-semibold">Activity from<input type="date" name="from" className={field} required /></label>
+    <label className="text-sm font-semibold">Activity through<input type="date" name="to" className={field} /></label>
+    <button type="submit" className="rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white">Apply activity dates</button>
+    <button type="button" className="rounded-xl border px-4 py-3 text-sm" onClick={()=>{const today=getBusinessDate();setMonth(today.slice(0,7));setCycle('all');setRange({from:today,to:today});}}>Today</button>
+    {range&&<button type="button" className="rounded-xl border px-4 py-3 text-sm" onClick={()=>setRange(null)}>Use billing dates</button>}
+  </form>
+  {report?.dateRange&&<p className="text-sm text-slate-700">Activity dates {report.dateRange.from} through {report.dateRange.to} (IST). Invoices and linked receipts use {report.label}. Outstanding receivables reflect current balances. Operating profit uses recorded costs.</p>}
+  <section aria-label="Finance overview" className="grid gap-4 xl:grid-cols-2">
+    {metrics.map(([group,items])=><section key={group} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+      <h2 className="text-lg font-bold text-slate-900">{group}</h2>
+      <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+        {items.map(([label,value,kind])=><div key={label} className="min-w-0 rounded-xl bg-slate-50 p-3">
+          <dt className="text-sm text-slate-600">{label}</dt>
+          <dd className={'mt-1 break-words text-lg font-bold '+(kind==='result'?(value<0?'text-red-700':'text-emerald-700'):'text-blue-900')}>{value==null?'—':kind?money(value):Number(value).toLocaleString('en-IN')}</dd>
+        </div>)}
+      </dl>
+    </section>)}
+  </section>
+  {(summary.unpricedEntries>0||summary.uncertainCoverageEntries>0)&&<p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">Partial totals. {summary.unpricedEntries} entries lack historical pricing evidence and {summary.uncertainCoverageEntries} have unresolved invoice coverage. See the entry details below.</p>}
+  {!!report?.daily?.length&&<DailyFinanceBreakdown key={report.dateRange.from+'-'+report.dateRange.to} daily={report.daily} summary={summary} money={money}/>}
   <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900">Income and receipts are grouped by the original bill month/cycle. Payment receipt dates remain unchanged, even for later collections. Wallet top-ups and excess credit are excluded. Net earnings deduct recorded expenses only.</p>
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><header className="border-b p-5"><h2 className="text-lg font-bold text-slate-900">Billing cycle overview</h2><p className="mt-1 text-sm text-slate-500">Receipt totals follow the linked invoice, including payments received later. Expenses use their actual date.</p></header><div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="bg-slate-50 text-slate-600"><tr>{['Bill cycle','Invoice income','Received against bills','Expenses','Net earnings'].map(label=><th key={label} className="px-5 py-3 font-semibold">{label}</th>)}</tr></thead><tbody>{(report?.cycles||[]).map(row=><tr key={row.cycle} className="border-t"><td className="px-5 py-4 font-medium">{month} · Cycle {row.cycle}</td><td className="px-5 py-4 text-blue-700">{money(row.incomePaise)}</td><td className="px-5 py-4">{money(row.collectionPaise)}</td><td className="px-5 py-4 text-orange-700">{money(row.expensePaise)}</td><td className="px-5 py-4 font-semibold text-emerald-700">{money(row.netPaise)}</td></tr>)}</tbody></table></div></section>
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><header className="border-b p-5"><h2 className="text-lg font-bold text-slate-900">Bills & payment dates</h2><p className="mt-1 text-sm text-slate-500">Open a bill to see exactly when its money was received. Carried balances are shown separately from current-period invoice income.</p></header>{(report?.basisWarnings||[]).map(warning=><p key={warning} className="mx-5 my-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{warning}</p>)}<div className="divide-y">{(report?.invoices||[]).map((bill,index)=><details key={bill.billId||index} className="p-5"><summary className="cursor-pointer font-medium text-slate-800">{report.customers?.[bill.customer]?.name||'Customer'} · {bill.invoice} · Cycle {bill.cycle}<span className="mt-2 block text-sm font-normal text-slate-500">Generated {bill.generatedAt?new Date(bill.generatedAt).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'}):'Date unavailable'} · Invoice income {money(Number(bill.grossAmount)*100)} · Received {money(bill.receivedPaise)}{bill.carryPaise>0?' · Prior balance carried '+money(bill.carryPaise):''}</span></summary><ul className="mt-3 space-y-2 rounded-xl bg-slate-50 p-4 text-sm">{(report.receipts||[]).filter(receipt=>receipt.billId===bill.billId).map(receipt=><li key={receipt.id}>{money(Number(receipt.amount)*100)} · Received {new Date(receipt.receivedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} · {receipt.reference||'No reference'}</li>)}{!(report.receipts||[]).some(receipt=>receipt.billId===bill.billId)&&<li className="text-slate-500">No direct receipt recorded for this bill.</li>}</ul></details>)}{!report?.invoices?.length&&<p className="p-6 text-sm text-slate-500">No invoices for this bill period.</p>}</div></section>

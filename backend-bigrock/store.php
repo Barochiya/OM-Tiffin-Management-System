@@ -17,6 +17,16 @@ class Store {
     }
     public function find(string $collection, callable $predicate): array { return array_values(array_filter($this->all($collection),$predicate)); }
     public function first(string $collection, callable $predicate): ?array { foreach($this->all($collection) as $doc)if($predicate($doc))return $doc;return null; }
+    public function readSnapshot(callable $callback): mixed {
+        if(!isset($this->pdo)||$this->pdo->inTransaction())return $callback();
+        $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+        $this->pdo->beginTransaction();
+        try {
+            return $callback();
+        } finally {
+            $this->pdo->rollBack();
+        }
+    }
     public function transaction(callable $callback): mixed {
         if($this->pdo->inTransaction())return $callback($this);
         // All business writes serialize across the app and workers, never across Hemadri.

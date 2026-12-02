@@ -32,7 +32,13 @@ final class Billing {
             foreach(['breakfastQty','lunchQty','dinnerQty']as $key)$doc[$key]=numeric($body[$key]??0);
             $doc['extraItems']=[];
             foreach(is_array($body['extraItems']??null)?$body['extraItems']:[]as $item){$description=trim((string)($item['description']??''));if($description==='')throw new HttpError(400,'Extra item description is required');$doc['extraItems'][]=['_id'=>$item['_id']??bin2hex(random_bytes(12)),'description'=>$description,'amount'=>money($item['amount']??null)];}
-            $doc['remark']=(string)($body['remark']??'');$doc=$this->store->put('dailyentries',$doc,$insert);
+            $doc['remark']=(string)($body['remark']??'');
+            $wallet=new Wallet($this->store);
+            // New entries retain billing rates even for customers without an active wallet.
+            if($insert&&!$wallet->account($customer)&&(($person['pricing']['pricingType']??'default')==='custom'||$this->store->all('prices'))){
+                try{$doc['entryRates']=$wallet->rates($person);}catch(HttpError){/* Finance will flag missing pricing evidence. */}
+            }
+            $doc=$this->store->put('dailyentries',$doc,$insert);
             $updated=(new Wallet($this->store))->entry($doc,$person,$entries[0]??null);if(isset($updated['walletBasis']))$doc=$this->store->put('dailyentries',$updated);
             // Preserve the established save workflow: the oldest daily entry remains the identity.
             foreach(array_slice($entries,1)as $duplicate)$this->store->delete('dailyentries',$duplicate['_id']);
@@ -59,12 +65,12 @@ final class Billing {
                 $dayExtra=array_sum(array_column($d['extraItems'],'amount'));
                 if($extra>0)$d['extraItems'][]=['description'=>$reason?:'Extra Charge','amount'=>$extra];
                 $d['extraAmount']=$dayExtra+$extra;$d['dailyTotal']=$dayTotal+$dayExtra+$extra;$d['remark']=$entry['remark']??'';
-                if(isset($entry['walletBasis'])){
-                    $snapshot=$entry['walletBasis']['rates'];$mealSum=0;
+                if(isset($entry['walletBasis']['rates'])||isset($entry['entryRates'])){
+                    $snapshot=$entry['walletBasis']['rates']??$entry['entryRates'];$mealSum=0;
                     foreach(['breakfast','lunch','dinner']as $meal){$d[$meal.'Amount']=round(numeric($entry[$meal.'Qty']??0)*$snapshot[$meal])/100;$mealSum+=$d[$meal.'Amount'];}
                     $d['extraItems']=array_map(fn($i)=>['description'=>$i['description']??'','amount'=>numeric($i['amount']??0)],$items);
                     if($snapshot['extra']>0)$d['extraItems'][]=['description'=>$snapshot['extraReason']?:'Extra Charge','amount'=>$snapshot['extra']/100];
-                    $d['dailyTotal']=$entry['walletBasis']['chargePaise']/100;$d['extraAmount']=$d['dailyTotal']-$mealSum;$dayExtra=$d['extraAmount']-$extra;
+                    $d['dailyTotal']=($entry['walletBasis']['chargePaise']??(new Wallet($this->store))->charge($entry,$snapshot))/100.0;$d['extraAmount']=$d['dailyTotal']-$mealSum;$dayExtra=$d['extraAmount']-$extra;
                 }
                 $details[]=$d;$extraTotal+=$dayExtra+$extra;
             }

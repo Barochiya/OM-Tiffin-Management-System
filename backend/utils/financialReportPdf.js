@@ -39,13 +39,26 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
     let y=header();
     const total=(rows,key)=>rows.reduce((sum,row)=>sum+paise(row[key]),0)/100;
     const revenues=report.revenue || [],collections=report.collections || [],wallets=report.wallets || [],dues=report.outstanding || [];
-    const summary=[['Gross invoice revenue',total(revenues,'grossAmount')],['Approved collections',total(collections,'amount')],['Wallet closing balance',wallets.reduce((sum,row)=>sum+Number(row.closingPaise || 0),0)/100],['Current invoice outstanding',total(dues,'outstanding')]];
-    const walletClosing=summary[2][1];
-    if(report.expenseSummary){summary.push(['Recorded business expenses',Number(report.expenseSummary.expensePaise || 0)/100],['Net after recorded expenses',Number(report.expenseSummary.netEarningsPaise || 0)/100]);}
-    summary.forEach(([label,value],i)=>{const x=L+(i%2)*265,top=y+Math.floor(i/2)*79;doc.roundedRect(x,top,250,66,7).fillAndStroke('#f3f7fd',border);text(label,x+13,top+13,224,9,false,muted);text(money(value),x+13,top+32,224,16,true,i===3?'#c52222':blue);});
-    y+=Math.ceil(summary.length/2)*79+16;
+    const walletClosing=wallets.reduce((sum,row)=>sum+Number(row.closingPaise || 0),0)/100;
+    const metrics=report.expenseSummary;
+    const live=!!report.dateRange;
+    const summary=live?[
+      ['Total tiffins',metrics.totalQty,true],['Lunch tiffins',metrics.lunchQty,true],['Dinner tiffins',metrics.dinnerQty,true],['Breakfast tiffins',metrics.breakfastQty,true],
+      ['Live tiffin revenue',metrics.liveRevenuePaise/100],['Generated bill amount',metrics.generatedBillPaise/100],
+      ['Current-period invoiced revenue',metrics.incomePaise/100],['Unbilled tiffin revenue',metrics.unbilledRevenuePaise/100],
+      ['Payment received by receipt date',metrics.paymentReceivedPaise/100],['Bill-linked collection',metrics.collectionPaise/100],
+      ['Outstanding receivables',metrics.outstandingPaise/100],['Recorded business expenses',metrics.expensePaise/100],
+      ['Estimated operating profit / loss',metrics.operatingResultPaise/100],['Invoice-based net earnings / loss',metrics.netEarningsPaise/100],['Cash surplus / deficit',metrics.cashResultPaise/100],
+    ]:[['Gross invoice revenue',total(revenues,'grossAmount')],['Approved collections',total(collections,'amount')],['Wallet closing balance',walletClosing],['Current invoice outstanding',total(dues,'outstanding')]];
+    if(!live&&metrics)summary.push(['Recorded business expenses',metrics.expensePaise/100],['Net after recorded expenses',metrics.netEarningsPaise/100]);
+    if(live){text('Activity dates: '+report.dateRange.from+' through '+report.dateRange.to+' (IST)',L,y,W,10,true);y+=24;}
+    summary.forEach(([label,value,isQuantity],i)=>{const x=L+(i%2)*265,top=y+Math.floor(i/2)*51;doc.roundedRect(x,top,250,44,6).fillAndStroke('#f3f7fd',border);text(label,x+13,top+7,224,9,false,muted);text(isQuantity?Number(value).toLocaleString('en-IN'):money(value),x+13,top+21,224,14,true,value<0?'#a61b1b':blue);});
+    y+=Math.ceil(summary.length/2)*51+10;
     text('Reporting basis',L,y,W,11,true,blue);y+=22;
     for(const note of [report.basis==='bill-period'?'Revenue follows the original invoice billing month/cycle; generation timestamps are unchanged.':'Revenue uses the actual invoice generation date; carried balances are excluded.',report.basis==='bill-period'?'Receipts follow the linked bill period, including later receipts. Wallet top-ups and excess credit are excluded.':'Collections use approved payment receipt dates. Wallet funding and excess credits are not revenue.','Wallet figures reconcile the selected period. Outstanding invoices show the current amount due.','This is a read-only system statement. Generating it does not change customer or financial records.','Net earnings use recorded business expenses only. Include all costs for a complete result.']){const h=height(note,W,9);text(note,L,y,W,9,false,muted);y+=h+9;}
+    if(live&&(metrics.unpricedEntries||metrics.uncertainCoverageEntries)){
+      text('Partial totals: '+metrics.unpricedEntries+' entries lack pricing evidence and '+metrics.uncertainCoverageEntries+' have unresolved invoice coverage.',L,y,W,9,true,'#92400e');
+    }
     const customer=id=>{const entry=report.customers?.[id];return entry ? entry.name+(entry.code?' / '+entry.code:'') : String(id || '-');};
     const table=(title,description,columns,rows,footnote)=>{
       doc.addPage();y=header();
@@ -78,6 +91,11 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
     if(report.expenses)table('5. Business expenses','Saved, non-cancelled expense entries by expense date. Cancelled entries remain in the application audit history.',[
       {title:'Date',width:73,get:r=>date(r.date+'T00:00:00+05:30')},{title:'Category',width:90,get:r=>String(r.category || 'other').replaceAll('_',' ')},{title:'Description',width:181,get:r=>r.title},{title:'Method',width:69,get:r=>r.paymentMethod},{title:'Expense',width:102,align:'right',get:r=>money(r.amountPaise/100)},
     ],[...report.expenses].sort((a,b)=>String(a.date).localeCompare(String(b.date))),'Total recorded expenses: '+money(Number(report.expenseSummary?.expensePaise || 0)/100)+' | Net after recorded expenses: '+money(Number(report.expenseSummary?.netEarningsPaise || 0)/100));
+    if(live)table('6. Daily financial breakdown','Service quantities and earned revenue, actual receipts and recorded expenses by calendar day in IST.',[
+      {title:'Date',width:68,get:r=>r.date},
+      {title:'L / D / Total',width:62,get:r=>[r.lunchQty,r.dinnerQty,r.totalQty].join(' / ')},
+      ...[['Live revenue','liveRevenuePaise',78],['Receipts','paymentReceivedPaise',75],['Expenses','expensePaise',73],['Operating result','operatingResultPaise',82],['Cash result','cashResultPaise',77]].map(([title,key,width])=>({title,width,align:'right',get:r=>money(r[key]/100)})),
+    ],report.daily,'Live revenue: '+money(metrics.liveRevenuePaise/100)+' | Cash result: '+money(metrics.cashResultPaise/100));
     const range=doc.bufferedPageRange();
     for(let i=range.start;i<range.start+range.count;i++){doc.switchToPage(i);doc.page.margins.bottom=0;doc.moveTo(L,796).lineTo(L+W,796).strokeColor(border).stroke();text('OM TIFFIN SERVICE | Financial statement',L,805,360,7,false,muted);text('Page '+(i+1)+' of '+range.count,430,805,125,7,false,muted,'right');}
     doc.end();

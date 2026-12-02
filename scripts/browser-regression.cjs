@@ -20,6 +20,8 @@ const menu={_id:id,name:'Audit Both Meal',description:'Fixture only',mealType:'B
 const settings={websiteEnabled:true,plansEnabled:true,menuEnabled:true,onlineOrdersEnabled:true,inquiriesEnabled:true,customerLoginEnabled:true,testimonialsEnabled:true,faqEnabled:true,contactEnabled:true,lunchEnabled:true,dinnerEnabled:true};
 const chatFixture=[{_id:'a1',phoneNumber:'9876543210',customer:{customerName:'Alice Shah'},message:'Lunch plan question',type:'text',direction:'incoming',inboxStatus:'read',createdAt:'2026-10-08T08:00:00Z'},{_id:'a2',phoneNumber:'+91 9876543210',customer:{customerName:'Alice Shah'},message:'Confirm dinner',type:'text',direction:'incoming',inboxStatus:'unread',createdAt:'2026-10-08T09:00:00Z'},{_id:'a3',phoneNumber:'919876543210',customer:{customerName:'Alice Shah'},message:'Dinner confirmed',type:'text',direction:'outgoing',inboxStatus:'read',createdAt:'2026-10-08T09:01:00Z'},{_id:'b1',phoneNumber:'9123456780',customer:{customerName:'Bob Patel'},message:'Payment query',type:'text',direction:'incoming',inboxStatus:'unread',createdAt:'2026-10-08T10:00:00Z'}];
 const createdAt='2026-11-20T08:00:00Z';
+const financeSummary={lunchQty:6,dinnerQty:4,breakfastQty:0,totalQty:10,chargedExtraItems:0,liveRevenuePaise:90000,generatedBillPaise:0,incomePaise:0,unbilledRevenuePaise:90000,collectionPaise:0,paymentReceivedPaise:0,outstandingPaise:0,expensePaise:50000,operatingResultPaise:40000,cashResultPaise:-50000,netEarningsPaise:-50000,cashAfterExpensesPaise:-50000};
+let financeReads=0;
 const walkRows=[
   {_id:'walk-due',customerName:'Due Fixture',phone:'9000000001',totalPaise:40000,payments:[{receiptNo:'WI-1',amount:100,paymentMethod:'Cash',paymentDate:createdAt}],reviewStatus:'Not sent'},
   {_id:'walk-paid',customerName:'Paid Fixture',phone:'9000000002',totalPaise:10000,payment:{receiptNo:'WI-2',amount:100,paymentMethod:'UPI',paymentDate:createdAt},reviewStatus:'sent',reviewSubmitted:true},
@@ -35,7 +37,11 @@ function fixture(url,method){
   if(p==='/walk-ins'&&method==='GET')return {success:true,data:walkRows};
   if(p==='/customer-portal/wallet'&&method==='GET')return {success:true,data:{active:true,balancePaise:12345,history:[]}};
   if(p==='/delivery-locations')return {success:true,data:[]};
-  if(p==='/expenses')return {success:true,data:{summary:{},categories:{},entries:[],daily:[]}};
+  if(p==='/expenses'){
+    const summary={...financeSummary,totalQty:financeSummary.totalQty+financeReads++};
+    const date=url.searchParams.get('from')||'2026-11-01';
+    return {success:true,data:{summary,categories:{groceries:'Food & groceries'},entries:[],label:'Nov 2026',dateRange:{from:date,to:date},todayTiffins:summary.totalQty,snapshot:'fixture-snapshot',daily:[{...summary,date}]}};
+  }
   if(p==='/whatsapp-inbox/payment-reviews'&&method==='GET')return {success:true,data:[{_id:id,customer:{customerName:'Audit'+ 'Customer'.repeat(24)},message:'Reference'.repeat(38),pendingBills:[{...bill,invoiceNo:'INVOICE-'+ '1234567890'.repeat(12)}]}]};
   if(p==='/whatsapp-inbox'&&method==='GET'){assert.equal(url.searchParams.get('includeOutgoing'),'true');return {success:true,data:chatFixture};}
   if(method!=='GET'){
@@ -138,6 +144,34 @@ async function context(viewport,authenticated=true){
   }
   browser=await chromium.launch({channel:process.env.AUDIT_BROWSER_CHANNEL||'chrome',headless:true});
   const base='http://127.0.0.1:'+auditPort;
+  if(!liveWebRoot)await check('Daily Expenses metrics, charts and controls fit every requested width and refresh before billing',async()=>{
+    const ctx=await context({width:320,height:920});
+    try{
+      const page=await ctx.newPage();
+      await page.goto(base+'/customers?view=expenses');
+      await page.getByRole('heading',{name:'Daily financial breakdown'}).waitFor();
+      await page.getByRole('group',{name:'Daily tiffin quantities'}).locator('svg.recharts-surface').first().waitFor();
+      for(const width of [320,360,375,390,414,480,768,820,1024,1280,1440,1920,2560]){
+        await page.setViewportSize({width,height:920});
+        await page.waitForFunction(()=>document.documentElement.scrollWidth<=window.innerWidth);
+        const refresh=await page.getByRole('button',{name:'Refresh',exact:true}).boundingBox();
+        assert(refresh&&refresh.x>=0&&refresh.x+refresh.width<=width+1,`Refresh overflow at ${width}px`);
+      }
+      const count=page.getByText('Total tiffins',{exact:true}).first().locator('..').locator('dd');
+      const before=Number(await count.innerText());
+      await page.getByRole('button',{name:'Refresh',exact:true}).click();
+      await page.waitForFunction(previous=>Number([...document.querySelectorAll('dt')].find(node=>node.textContent==='Total tiffins')?.nextElementSibling.textContent)>previous,before);
+      await page.getByRole('button',{name:'Today',exact:true}).click();
+      await page.getByRole('button',{name:'Use billing dates'}).waitFor();
+      const request=page.waitForRequest(req=>req.url().includes('/financial-report/pdf'));
+      const download=page.waitForEvent('download');
+      await page.getByRole('button',{name:'Monthly report PDF'}).click();
+      const url=new URL((await request).url());
+      assert.equal(url.searchParams.get('snapshot'),'fixture-snapshot');
+      assert.equal(url.searchParams.get('from'),url.searchParams.get('to'));
+      assert.match((await download).suggestedFilename(),/Monthly-Financial-Report.*\.pdf$/);
+    }finally{await ctx.close();}
+  });
   await check('Walk-in live search, filter, history and pending request contract',async()=>{
     const ctx=await context({width:1440,height:900});
     try{

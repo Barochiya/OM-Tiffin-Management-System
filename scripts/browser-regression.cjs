@@ -40,7 +40,12 @@ function fixture(url,method){
   if(p==='/expenses'){
     const summary={...financeSummary,totalQty:financeSummary.totalQty+financeReads++};
     const date=url.searchParams.get('from')||'2026-11-01';
-    return {success:true,data:{summary,categories:{groceries:'Food & groceries'},entries:[],label:'Nov 2026',dateRange:{from:date,to:date},todayTiffins:summary.totalQty,snapshot:'fixture-snapshot',daily:[{...summary,date}]}};
+    const daily=[{...summary,date}];
+    if(!url.searchParams.has('from'))daily.push(
+      {...Object.fromEntries(Object.keys(summary).map(key=>[key,0])),date:'2026-11-02'},
+      {...Object.fromEntries(Object.keys(summary).map(key=>[key,0])),date:'2026-11-30'},
+    );
+    return {success:true,data:{summary,categories:{groceries:'Food & groceries'},entries:[],label:'Nov 2026',dateRange:{from:date,to:daily.at(-1).date},todayTiffins:summary.totalQty,snapshot:'fixture-snapshot',daily}};
   }
   if(p==='/whatsapp-inbox/payment-reviews'&&method==='GET')return {success:true,data:[{_id:id,customer:{customerName:'Audit'+ 'Customer'.repeat(24)},message:'Reference'.repeat(38),pendingBills:[{...bill,invoiceNo:'INVOICE-'+ '1234567890'.repeat(12)}]}]};
   if(p==='/whatsapp-inbox'&&method==='GET'){assert.equal(url.searchParams.get('includeOutgoing'),'true');return {success:true,data:chatFixture};}
@@ -148,19 +153,30 @@ async function context(viewport,authenticated=true){
     const ctx=await context({width:320,height:920});
     try{
       const page=await ctx.newPage();
+      await page.clock.setFixedTime(new Date('2026-11-02T18:30:00Z'));
+      const defaultReport=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/expenses');
       await page.goto(base+'/customers?view=expenses');
+      const defaultFilters=new URL((await defaultReport).url()).searchParams;
+      assert.equal(defaultFilters.get('year'),'2026');
+      assert.equal(defaultFilters.get('month'),'11');
+      assert.equal(defaultFilters.get('cycle'),'all');
       await page.getByRole('heading',{name:'Daily financial breakdown'}).waitFor();
-      await page.getByRole('group',{name:'Daily tiffin quantities'}).locator('svg.recharts-surface').first().waitFor();
+      const chart=page.getByRole('group',{name:'Daily tiffin count'});
+      await chart.locator('svg.recharts-surface').first().waitFor();
+      await chart.getByText('11-02',{exact:true}).waitFor();
+      assert.equal(await chart.getByText('11-30',{exact:true}).count(),0);
       for(const width of [320,360,375,390,414,480,768,820,1024,1280,1440,1920,2560]){
         await page.setViewportSize({width,height:920});
         await page.waitForFunction(()=>document.documentElement.scrollWidth<=window.innerWidth);
         const refresh=await page.getByRole('button',{name:'Refresh',exact:true}).boundingBox();
         assert(refresh&&refresh.x>=0&&refresh.x+refresh.width<=width+1,`Refresh overflow at ${width}px`);
       }
-      const count=page.getByText('Total tiffins',{exact:true}).first().locator('..').locator('dd');
+      await page.getByText('Advanced Financial Details',{exact:true}).click();
+      await page.getByText('Current-period Invoiced Revenue',{exact:true}).waitFor();
+      const count=page.getByText('Total Tiffins Served',{exact:true}).locator('..').locator('dd').first();
       const before=Number(await count.innerText());
       await page.getByRole('button',{name:'Refresh',exact:true}).click();
-      await page.waitForFunction(previous=>Number([...document.querySelectorAll('dt')].find(node=>node.textContent==='Total tiffins')?.nextElementSibling.textContent)>previous,before);
+      await page.waitForFunction(previous=>Number([...document.querySelectorAll('dt')].find(node=>node.textContent==='Total Tiffins Served')?.nextElementSibling.textContent)>previous,before);
       await page.getByRole('button',{name:'Today',exact:true}).click();
       await page.getByRole('button',{name:'Use billing dates'}).waitFor();
       const request=page.waitForRequest(req=>req.url().includes('/financial-report/pdf'));
@@ -170,6 +186,13 @@ async function context(viewport,authenticated=true){
       assert.equal(url.searchParams.get('snapshot'),'fixture-snapshot');
       assert.equal(url.searchParams.get('from'),url.searchParams.get('to'));
       assert.match((await download).suggestedFilename(),/Monthly-Financial-Report.*\.pdf$/);
+      await page.clock.setFixedTime(new Date('2026-12-31T18:30:00Z'));
+      const january=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/expenses');
+      await page.reload();
+      const januaryFilters=new URL((await january).url()).searchParams;
+      assert.equal(januaryFilters.get('year'),'2027');
+      assert.equal(januaryFilters.get('month'),'1');
+      assert.equal(januaryFilters.get('cycle'),'all');
     }finally{await ctx.close();}
   });
   await check('Walk-in live search, filter, history and pending request contract',async()=>{

@@ -1,0 +1,97 @@
+.visitor-analytics {
+  container-type: inline-size;
+}
+
+.visitor-analytics > header.visitor-analytics__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  padding: clamp(1rem, 4cqi, 2rem);
+  border: 1px solid #254776;
+  border-radius: 1.25rem;
+  background: linear-gradient(120deg, #12243e, #1d427b);
+  color: #fff;
+}
+
+.visitor-analytics__header > div:first-child {
+  flex: 1 1 26rem;
+  min-width: 0;
+}
+
+.visitor-analytics__header h1 {
+  margin: .35rem 0 .5rem;
+  color: #fff;
+  font-weight: 750;
+}
+
+.visitor-analytics__header p {
+  color: #e0eaff;
+}
+
+.visitor-analytics__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.visitor-analytics__actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 44px;
+  padding: .5rem .875rem;
+  border: 1px solid #8ca9d5;
+  border-radius: .75rem;
+  background: #203f6c;
+  color: #fff;
+  font-size: .875rem;
+}
+
+.visitor-analytics__actions button:hover:not(:disabled) {
+  background: #2b5187;
+}
+
+.visitor-analytics__actions .visitor-analytics__export {
+  border-color: #fff;
+  background: #fff;
+  color: #172b49;
+}
+
+.visitor-analytics__actions .visitor-analytics__export:hover:not(:disabled) {
+  background: #e0eaff;
+}
+
+.visitor-analytics__actions .visitor-analytics__export:disabled {
+  border-color: #8ca9d5;
+  background: #2b4467;
+  color: #dbe7fc;
+  opacity: 1;
+}
+
+.visitor-analytics__metrics,
+.visitor-analytics__charts {
+  display: grid;
+  gap: .75rem;
+}
+
+.visitor-analytics__metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.visitor-analytics__charts {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 38rem) {
+  .visitor-analytics__metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .visitor-analytics__charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .visitor-analytics__charts > :first-child { grid-column: 1 / -1; }
+}
+
+@container (min-width: 64rem) {
+  .visitor-analytics__metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .visitor-analytics__charts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .visitor-analytics__charts > :first-child { grid-column: auto; }
+}

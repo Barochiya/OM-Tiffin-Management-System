@@ -2,6 +2,8 @@ name: Build OM Tiffin for BigRock
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
@@ -23,8 +25,8 @@ jobs:
       - name: Verify converted business API
         run: |
           set -e
-          for test in security auth billing router accounts announcements inbox-writes webhook whatsapp http outbox outbox-crypto deliveries receipt-delivery wallet employees employee-notifications employee-portal customer-recovery review-invitations pg analytics ranking; do
-            php "backend-bigrock/tests/$test.php"
+          for test in backend-bigrock/tests/*.php; do
+            php "$test"
           done
       - name: Verify billing cycle calendar
         run: node --test frontend/src/services/billingCycle.test.js
@@ -32,6 +34,10 @@ jobs:
         run: |
           npm ci --prefix frontend --ignore-scripts
           npm ci --prefix backend --ignore-scripts
+          npm run lint --prefix frontend
+          npm run test:audit
+          npm run test:flows
+          npm run test:loading
           npm run build --prefix frontend
           node frontend/scripts/verify-seo.cjs
           node deployment/build-release.cjs
@@ -40,6 +46,7 @@ jobs:
           DESIGN_TEST_OUTPUT: ${{ runner.temp }}/omtiffin-design-tests
         run: node backend/tests/document-design.test.cjs
       - name: Publish code-only release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

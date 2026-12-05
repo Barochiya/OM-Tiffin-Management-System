@@ -94,6 +94,10 @@ class Store {
         if(!$this->pdo->inTransaction())throw new \LogicException('Transaction required');
         $this->pdo->exec("INSERT IGNORE INTO omt_collections(name,source_metadata,source_count,imported_at) VALUES('businessexpenses','{}',0,UTC_TIMESTAMP(3))");
     }
+    public function prepareExpenseCategoryCollection():void {
+        if(!$this->pdo->inTransaction())throw new \LogicException('Transaction required');
+        $this->pdo->exec("INSERT IGNORE INTO omt_collections(name,source_metadata,source_count,imported_at) VALUES('expensecategories','{}',0,UTC_TIMESTAMP(3))");
+    }
     public function prepareWalkInCollection():void {
         if(!$this->pdo->inTransaction())throw new \LogicException('Transaction required');
         $this->pdo->exec("INSERT IGNORE INTO omt_collections(name,source_metadata,source_count,imported_at) VALUES('walkincustomers','{}',0,UTC_TIMESTAMP(3))");

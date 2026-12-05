@@ -13,7 +13,7 @@ final class WalkIns {
         foreach(self::payments($row)as $index=>$payment){
             if(!empty($payment['unpaidOrderId'])||empty($payment['approvedBy'])||empty($payment['paymentDate']))continue;
             $first=isset($payment['paidAfterPaise'])?$payment['paidAfterPaise']===Wallet::paise($payment['amount']):$index===0;
-            if($first)$orders[]=['id'=>$payment['receiptNo']??'','generatedAt'=>$payment['invoiceGeneratedAt']??$payment['paymentDate'],'totalPaise'=>$payment['orderTotalPaise']??Wallet::paise($payment['amount'])];
+            if($first)$orders[]=['id'=>$payment['receiptNo']??'','generatedAt'=>$payment['invoiceGeneratedAt']??$payment['paymentDate'],'totalPaise'=>$payment['orderTotalPaise']??Wallet::paise($payment['amount'])]+array_intersect_key($payment,array_flip(['items','serviceDate']));
         }
         return $orders;
     }
@@ -60,15 +60,16 @@ final class WalkIns {
         $key=$body['requestId']??'';
         if(!in_array($type,['Advance','Partial','Full','Pending'],true)||!is_string($key)||!preg_match('/^[a-f0-9-]{36}$/iD',$key))throw new HttpError(400,'Invalid payment type or request ID');
         $newOrder=($body['newOrder']??false)===true;
-        return $this->store->transaction(function()use($id,$received,$total,$type,$key,$method,$reference,$actor,$newOrder){
+        $items=self::mealItems($body['items']??[]);
+        return $this->store->transaction(function()use($id,$received,$total,$type,$key,$method,$reference,$actor,$newOrder,$items){
             $row=$this->store->get('walkincustomers',$id)??throw new HttpError(404,'Walk-in entry not found');
             $payments=self::payments($row);
             foreach($row['unpaidOrders']??[]as $order)if(($order['id']??'')===$key){
-                if($received!==0||$type!=='Pending'||$order['totalPaise']!==$total)throw new HttpError(409,'This request was already used for a different order');
+                if($received!==0||$type!=='Pending'||$order['totalPaise']!==$total||($order['items']??[])!==$items)throw new HttpError(409,'This request was already used for a different order');
                 return success($row);
             }
             foreach($payments as $payment)if(($payment['requestId']??null)===$key){
-                if(Wallet::paise($payment['amount'])!==$received||($payment['paymentMethod']??'')!==$method||($payment['orderTotalPaise']??$total)!==$total||($payment['reference']??'')!==$reference)throw new HttpError(409,'This request ID was already used with different payment details');
+                if(Wallet::paise($payment['amount'])!==$received||($payment['paymentMethod']??'')!==$method||($payment['orderTotalPaise']??$total)!==$total||($payment['reference']??'')!==$reference||($payment['items']??[])!==$items)throw new HttpError(409,'This request ID was already used with different payment or meal details');
                 return success($row);
             }
             PaymentEvidence::assertUnused($this->store,$reference);
@@ -81,10 +82,12 @@ final class WalkIns {
                 unset($row['currentUnpaidOrderId'],$row['currentOrderGeneratedAt']);
                 $paid=0;
             }
+            if($items&&(isset($row['totalPaise'])||$paid>0))throw new HttpError(400,'Meal details can only be recorded when starting an order');
+            $mealDetails=$items?['items'=>$items]:[];
             if($type==='Pending'){
                 if(isset($row['totalPaise'])||$paid>0||$reference!=='')throw new HttpError(400,'Use Pending only for a new unpaid order, without a payment reference');
                 $at=gmdate(DATE_ATOM);$row['totalPaise']=$total;$row['currentUnpaidOrderId']=$key;$row['currentOrderGeneratedAt']=$at;
-                $row['unpaidOrders'][]=['id'=>$key,'generatedAt'=>$at,'totalPaise'=>$total,'createdBy'=>$actor];
+                $row['unpaidOrders'][]=['id'=>$key,'generatedAt'=>$at,'totalPaise'=>$total,'createdBy'=>$actor]+$mealDetails;
                 return success($this->store->put('walkincustomers',$row),'Order saved as pending. No payment or receipt was created.');
             }
             $due=$total-$paid;
@@ -92,12 +95,31 @@ final class WalkIns {
             if((isset($row['totalPaise'])&&$row['totalPaise']!==$total)||(!isset($row['totalPaise'])&&$paid>0)||$received>$due||($type==='Full')!==($received===$due))throw new HttpError(400,'Check the total, outstanding amount and payment type');
             $row['totalPaise']=$total;
             $payments[]=['requestId'=>$key,'type'=>$type,'receiptNo'=>'WI-'.strtoupper($id).'-'.(count($payments)+1),'amount'=>$received/100,'paymentMethod'=>$method,
-                'paymentDate'=>gmdate(DATE_ATOM),'reference'=>$reference,'approvedBy'=>$actor,'remainingPaise'=>$due-$received,'orderTotalPaise'=>$total,'paidAfterPaise'=>$paid+$received];
+                'paymentDate'=>gmdate(DATE_ATOM),'reference'=>$reference,'approvedBy'=>$actor,'remainingPaise'=>$due-$received,'orderTotalPaise'=>$total,'paidAfterPaise'=>$paid+$received]+$mealDetails;
             if(!empty($row['currentUnpaidOrderId'])){$last=array_key_last($payments);$payments[$last]['unpaidOrderId']=$row['currentUnpaidOrderId'];$payments[$last]['invoiceGeneratedAt']=$row['currentOrderGeneratedAt'];}
             $row['payments']=$payments;
             $row=$this->store->put('walkincustomers',$row);
             return success($row);
         });
+    }
+
+    private static function mealItems(mixed $items):array {
+        if (!is_array($items)||!array_is_list($items)||count($items)>3) throw new HttpError(400,'Enter up to three meal types');
+        $quantities=[];
+        foreach ($items as $item) {
+            $type=$item['mealType']??null;
+            $quantity=$item['quantity']??null;
+            if (!in_array($type,['Breakfast','Lunch','Dinner'],true)||isset($quantities[$type])||
+                !is_int($quantity)||$quantity<1||$quantity>9999) {
+                throw new HttpError(400,'Enter a whole quantity from 1 to 9999 for each distinct meal type');
+            }
+            $quantities[$type]=$quantity;
+        }
+        $canonical=[];
+        foreach (['Breakfast','Lunch','Dinner'] as $type) {
+            if (isset($quantities[$type])) $canonical[]=['mealType'=>$type,'quantity'=>$quantities[$type]];
+        }
+        return $canonical;
     }
 
     public function sendPayment(string $id, array $body): array {

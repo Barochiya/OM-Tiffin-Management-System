@@ -37,6 +37,14 @@ function fixture(url,method){
   if(p==='/walk-ins'&&method==='GET')return {success:true,data:walkRows};
   if(p==='/customer-portal/wallet'&&method==='GET')return {success:true,data:{active:true,balancePaise:12345,history:[]}};
   if(p==='/delivery-locations')return {success:true,data:[]};
+  if(p==='/expense-categories'&&method==='GET')return {success:true,data:{revision:0,items:[
+    {id:'vegetables',parent:null,name:'Vegetables',order:1,active:true},
+    {id:'vegetables/general-vegetables-all-vegetables',parent:'vegetables',name:'General Vegetables (All Vegetables)',order:0,active:true},
+    {id:'vegetables/potato',parent:'vegetables',name:'Potato',order:1,active:true},
+    {id:'gas',parent:null,name:'Gas',order:2,active:true},
+    {id:'gas/gas-bill',parent:'gas',name:'Gas Bill',order:0,active:true},
+    {id:'gas/gas-cylinder',parent:'gas',name:'Gas Cylinder',order:1,active:true},
+  ]}};
   if(p==='/expenses'){
     const summary={...financeSummary,totalQty:financeSummary.totalQty+financeReads++};
     const date=url.searchParams.get('from')||'2026-11-01';
@@ -45,7 +53,7 @@ function fixture(url,method){
       {...Object.fromEntries(Object.keys(summary).map(key=>[key,0])),date:'2026-11-02'},
       {...Object.fromEntries(Object.keys(summary).map(key=>[key,0])),date:'2026-11-30'},
     );
-    return {success:true,data:{summary,categories:{groceries:'Food & groceries'},entries:[],label:'Nov 2026',dateRange:{from:date,to:daily.at(-1).date},todayTiffins:summary.totalQty,snapshot:'fixture-snapshot',daily}};
+    return {success:true,data:{summary,categories:{groceries:'Food & groceries'},entries:[],categoryBreakdown:[],actualReceipts:[],salaryPayments:[],pgCharges:[],label:'Nov 2026',dateRange:{from:date,to:daily.at(-1).date},todayTiffins:summary.totalQty,snapshot:'fixture-snapshot',daily}};
   }
   if(p==='/whatsapp-inbox/payment-reviews'&&method==='GET')return {success:true,data:[{_id:id,customer:{customerName:'Audit'+ 'Customer'.repeat(24)},message:'Reference'.repeat(38),pendingBills:[{...bill,invoiceNo:'INVOICE-'+ '1234567890'.repeat(12)}]}]};
   if(p==='/whatsapp-inbox'&&method==='GET'){assert.equal(url.searchParams.get('includeOutgoing'),'true');return {success:true,data:chatFixture};}
@@ -178,14 +186,28 @@ async function context(viewport,authenticated=true){
       await page.getByRole('button',{name:'Refresh',exact:true}).click();
       await page.waitForFunction(previous=>Number([...document.querySelectorAll('dt')].find(node=>node.textContent==='Total Tiffins Served')?.nextElementSibling.textContent)>previous,before);
       await page.getByRole('button',{name:'Today',exact:true}).click();
-      await page.getByRole('button',{name:'Use billing dates'}).waitFor();
+      await page.getByText('Activity dates 2026-11-03 through 2026-11-03',{exact:false}).waitFor();
       const request=page.waitForRequest(req=>req.url().includes('/financial-report/pdf'));
       const download=page.waitForEvent('download');
-      await page.getByRole('button',{name:'Monthly report PDF'}).click();
+      await page.getByRole('button',{name:'Download PDF'}).click();
       const url=new URL((await request).url());
       assert.equal(url.searchParams.get('snapshot'),'fixture-snapshot');
       assert.equal(url.searchParams.get('from'),url.searchParams.get('to'));
-      assert.match((await download).suggestedFilename(),/Monthly-Financial-Report.*\.pdf$/);
+      assert.match((await download).suggestedFilename(),/Financial-Report.*\.pdf$/);
+      for(const [button,extension] of [['Download Excel','.xlsx'],['Download CSV','.csv']]){
+        const exported=page.waitForEvent('download');
+        await page.getByRole('button',{name:button}).click();
+        assert((await exported).suggestedFilename().endsWith(extension));
+      }
+      await page.getByRole('button',{name:'Add expense',exact:true}).click();
+      const dialog=page.getByRole('dialog');
+      await dialog.getByLabel('Category',{exact:true}).selectOption('vegetables');
+      assert.equal(await dialog.getByLabel('Subcategory',{exact:true}).inputValue(),'vegetables/general-vegetables-all-vegetables');
+      await dialog.getByLabel('Category',{exact:true}).selectOption('gas');
+      assert.equal(await dialog.getByLabel('Subcategory',{exact:true}).inputValue(),'');
+      assert.equal(await dialog.getByRole('option',{name:'Gas Bill',exact:true}).count(),1);
+      assert.equal(await dialog.getByRole('option',{name:'Gas Cylinder',exact:true}).count(),1);
+      await dialog.getByRole('button',{name:'Close expense form'}).click();
       await page.clock.setFixedTime(new Date('2026-12-31T18:30:00Z'));
       const january=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/expenses');
       await page.reload();
@@ -212,6 +234,8 @@ async function context(viewport,authenticated=true){
       const newOrder=p.getByRole('article').filter({hasText:'No Order Fixture'});
       await newOrder.getByRole('button',{name:'Record Payment'}).click();
       await newOrder.getByLabel('Payment type').selectOption('Pending');await newOrder.getByLabel('Total amount').fill('400');
+      await newOrder.getByLabel('Lunch quantity').fill('8');
+      await newOrder.getByLabel('Dinner quantity').fill('2');
       const before=writes.length;
       await newOrder.getByRole('button',{name:'Save pending order'}).click();
       await p.getByText('Order saved as pending. No payment or receipt created.').waitFor();
@@ -219,7 +243,7 @@ async function context(viewport,authenticated=true){
       assert.equal(calls.length,1);assert.equal(calls[0].method,'POST');assert.equal(calls[0].path,'/api/walk-ins/walk-new/payment');
       const {requestId,...payload}=JSON.parse(calls[0].body);
       assert.match(requestId,/^[a-f0-9-]{36}$/i);
-      assert.deepEqual(payload,{newOrder:false,amount:'0',total:'400',type:'Pending',method:'Cash',reference:''});
+      assert.deepEqual(payload,{newOrder:false,amount:'0',total:'400',type:'Pending',method:'Cash',reference:'',items:[{mealType:'Lunch',quantity:8},{mealType:'Dinner',quantity:2}]});
     }finally{await ctx.close();}
   });
   await check('wallet review needs loaded evidence; only explicit approval or rejection calls decision API',async()=>{

@@ -43,10 +43,13 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
     const metrics=report.expenseSummary;
     const live=!!report.dateRange;
     const summary=live?[
-      ['Total Tiffins Served',metrics.totalQty,true],['Total Tiffin Earnings',metrics.liveRevenuePaise/100],
+      ['Total Tiffins Served',metrics.totalQty,true],['Total Tiffin Earnings',(metrics.liveRevenuePaise+(metrics.walkInRevenuePaise||0))/100],
       ['Total Payment Received',metrics.paymentReceivedPaise/100],['Total Expenses',metrics.expensePaise/100],
       ['Pending Bill Generation',metrics.unbilledRevenuePaise/100],['Total Customer Dues',metrics.outstandingPaise/100],
       ['Estimated Business Profit / Loss',metrics.operatingResultPaise/100],['Cash Surplus / Deficit',metrics.cashResultPaise/100],
+      ['Regular Tiffin Earnings',metrics.liveRevenuePaise/100],['Walk-in Earnings',metrics.walkInRevenuePaise/100],
+      ['PG Earnings',metrics.pgRevenuePaise/100],['Total Business Earnings',metrics.businessRevenuePaise/100],
+      ['Actual Cash Outflow',metrics.cashOutflowPaise/100],['Worker Salary Expense',metrics.salaryExpensePaise/100],
     ]:[['Gross invoice revenue',total(revenues,'grossAmount')],['Approved collections',total(collections,'amount')],['Wallet closing balance',walletClosing],['Current invoice outstanding',total(dues,'outstanding')]];
     if(!live&&metrics)summary.push(['Recorded business expenses',metrics.expensePaise/100],['Net after recorded expenses',metrics.netEarningsPaise/100]);
     if(live){text('Activity dates: '+report.dateRange.from+' through '+report.dateRange.to+' (IST)',L,y,W,10,true);y+=24;}
@@ -57,10 +60,10 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
     cards(summary);
     text('Reporting basis',L,y,W,11,true,blue);y+=22;
     const notes=live?[
-      'Tiffin quantities and earnings use valid entries on the selected activity dates, including earned charges awaiting a bill. Pending Bill Generation shows the uncovered portion of those charges.',
-      'Total Payment Received follows verified receipt dates, including qualifying older-bill payments. Wallet funding and excess credits are excluded. Expenses follow their recorded dates.',
+      'Tiffin counts use verified meal quantities. Walk-in order values are included in earnings, with meal counts unavailable in the current order records.',
+      'Total Payment Received follows verified receipt dates, including qualifying older-bill payments. Wallet funding and excess credits are excluded.',
+      'Operating expenses follow their applicable period. Cash outflow follows actual payment dates. Historical expenses with unverified payment dates are excluded from cash.',
       'Customer dues are current unpaid invoice balances and may include prior months. Wallet figures use the selected billing period.',
-      'Estimated profit deducts recorded expenses from tiffin earnings. Cash surplus deducts the same expenses from verified payments received.',
     ]:['Revenue uses the actual invoice generation date. Carried balances are excluded.','Collections use approved payment receipt dates. Wallet funding and excess credits are separate from revenue.','Wallet figures reconcile the selected period. Outstanding invoices show the current amount due.','Net earnings use recorded business expenses only. Include all costs for a complete result.'];
     for(const note of notes){const h=height(note,W,9);text(note,L,y,W,9,false,muted);y+=h+9;}
     if(live&&(metrics.unpricedEntries||metrics.uncertainCoverageEntries)){
@@ -108,14 +111,31 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
     table('4. Outstanding report','Current unpaid invoice balances, excluding superseded carried invoices and cancelled invoices. This section is a current snapshot.',[
       {title:'Invoice',width:153,get:r=>r.invoice},{title:'Customer',width:240,get:r=>customer(r.customer)},{title:'Outstanding',width:122,align:'right',get:r=>money(r.outstanding)},
     ],[...dues].sort((a,b)=>b.outstanding-a.outstanding),'Current total invoice outstanding: '+money(total(dues,'outstanding')));
-    if(report.expenses)table('5. Business expenses','Saved, non-cancelled expense entries by expense date. Cancelled entries remain in the application audit history.',[
-      {title:'Date',width:73,get:r=>date(r.date+'T00:00:00+05:30')},{title:'Category',width:90,get:r=>String(r.category || 'other').replaceAll('_',' ')},{title:'Description',width:181,get:r=>r.title},{title:'Method',width:69,get:r=>r.paymentMethod},{title:'Expense',width:102,align:'right',get:r=>money(r.amountPaise/100)},
+    if(report.expenses)table('5. Business expenses','Recognized manual costs and canonical payroll obligations. Cancelled entries remain in the application audit history.',[
+      {title:'Period / date',width:75,get:r=>r.expensePeriod || r.date},{title:'Category / subcategory',width:130,get:r=>[r.categoryName || r.category,r.subcategoryName].filter(Boolean).join(' / ')},{title:'Source / description',width:122,get:r=>[r.source,r.title,r.quantity&&r.unit?r.quantity+' '+r.unit:null].filter(Boolean).join(' / ')},{title:'Paid date',width:83,get:r=>r.paymentDate},{title:'Expense',width:105,align:'right',get:r=>money(r.amountPaise/100)},
     ],[...report.expenses].sort((a,b)=>String(a.date).localeCompare(String(b.date))),'Total recorded expenses: '+money(Number(report.expenseSummary?.expensePaise || 0)/100)+' | Net after recorded expenses: '+money(Number(report.expenseSummary?.netEarningsPaise || 0)/100));
     if(live)table('6. Daily financial breakdown','Service quantities and earned revenue, actual receipts and recorded expenses by calendar day in IST.',[
       {title:'Date',width:66,get:r=>r.date},
       {title:'B/L/D/Total',width:61,get:r=>[r.breakfastQty,r.lunchQty,r.dinnerQty,r.totalQty].join('/')},
-      ...[['Earnings','liveRevenuePaise',65],['Unbilled','unbilledRevenuePaise',65],['Received','paymentReceivedPaise',65],['Expenses','expensePaise',65],['Profit/loss','operatingResultPaise',64],['Cash result','cashResultPaise',64]].map(([title,key,width])=>({title,width,align:'right',get:r=>money(r[key]/100)})),
-    ],report.daily,'Selected period totals appear on the summary pages. B/L/D = breakfast, lunch and dinner.');
+      ...[['Earnings','businessRevenuePaise',65],['Outflow','cashOutflowPaise',65],['Received','paymentReceivedPaise',65],['Expenses','expensePaise',65],['Profit/loss','operatingResultPaise',64],['Cash result','cashResultPaise',64]].map(([title,key,width])=>({title,width,align:'right',get:r=>money(r[key]/100)})),
+    ],report.daily,'Daily operating expenses: '+money((metrics.dailyExpensePaise??metrics.expensePaise)/100)+'. B/L/D = breakfast, lunch and dinner.');
+    if (report.monthlyAdjustments?.length) table('Monthly Adjustments','Month-only operating costs and payroll obligations use their original month. Payroll retains its own cycle dates.',[
+      {title:'Original month',width:80,get:r=>r.expensePeriod},{title:'Category / description',width:188,get:r=>[r.categoryName,r.title].filter(Boolean).join(' / ')},
+      {title:'Payroll cycle',width:150,get:r=>r.payroll?r.payroll.periodStart+' to '+r.payroll.periodEnd:'-'},
+      {title:'Amount',width:97,align:'right',get:r=>money(r.amountPaise/100)},
+    ],report.monthlyAdjustments,'Daily '+money(metrics.dailyExpensePaise/100)+' + monthly adjustments '+money(metrics.monthlyAdjustmentPaise/100)+' = operating expenses '+money(metrics.expensePaise/100));
+    if(report.actualReceipts)table('7. Actual receipts','Verified collections by payment date with original bill identities and billing periods.',[
+      {title:'Date / source',width:105,get:r=>date(r.receivedAt)+' / '+r.kind.replaceAll('-',' ')},
+      {title:'Customer',width:120,get:r=>r.customerName || customer(r.customer)},
+      {title:'Original bill / period',width:110,get:r=>[r.invoice,r.year&&r.month?r.year+'-'+String(r.month).padStart(2,'0'):null,r.cycle?'Cycle '+r.cycle:null].filter(Boolean).join(' / ')},
+      {title:'Method / reference',width:85,get:r=>[r.method,r.reference].filter(Boolean).join(' / ')},
+      {title:'Amount',width:95,align:'right',get:r=>money(r.amountPaise/100)},
+    ],report.actualReceipts,'Total verified receipts: '+money(metrics.paymentReceivedPaise/100));
+    if(report.salaryPayments?.length)table('8. Salary cash payments','Payments by actual date, with original payroll month and advance recovery shown separately.',[
+      {title:'Payment date',width:88,get:r=>r.date},{title:'Worker / month',width:128,get:r=>[r.name,r.month].filter(Boolean).join(' / ')},
+      {title:'Reference',width:123,get:r=>r.reference},{title:'Advance recovered',width:88,align:'right',get:r=>money(r.advanceRecoveredPaise/100)},
+      {title:'Cash paid',width:88,align:'right',get:r=>money(r.amountPaise/100)},
+    ],report.salaryPayments,'Total salary cash outflow: '+money(metrics.salaryCashPaise/100));
     const range=doc.bufferedPageRange();
     for(let i=range.start;i<range.start+range.count;i++){doc.switchToPage(i);doc.page.margins.bottom=0;doc.moveTo(L,796).lineTo(L+W,796).strokeColor(border).stroke();text('OM TIFFIN SERVICE | Financial statement',L,805,360,7,false,muted);text('Page '+(i+1)+' of '+range.count,430,805,125,7,false,muted,'right');}
     doc.end();

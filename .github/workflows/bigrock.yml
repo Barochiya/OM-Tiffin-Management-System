@@ -36,6 +36,7 @@ jobs:
         run: |
           npm ci --prefix frontend --ignore-scripts
           npm ci --prefix backend --ignore-scripts
+          node --test frontend/src/services/financeExport.test.js
           npm run lint --prefix frontend
           npm run test:audit
           npm run test:flows

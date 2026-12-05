@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { FaWalking } from 'react-icons/fa';
 import api from '../services/api';
 
+const mealTypes=['Breakfast','Lunch','Dinner'];
+
 export default function WalkInCustomers() {
   const [latest, setLatest] = useState(null);
   const [search, setSearch] = useState('');
@@ -10,6 +12,7 @@ export default function WalkInCustomers() {
   const [entry, setEntry] = useState({ name: '', phone: '' });
   const [selected, setSelected] = useState(null);
   const [payment, setPayment] = useState({ amount: '', total: '', type: 'Full', method: 'Cash', reference: '', requestId: '' });
+  const [mealQuantities,setMealQuantities]=useState({});
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,7 +68,7 @@ export default function WalkInCustomers() {
         {history.slice(row.orderPaymentStart??0).length>0 && row.whatsappStatus && <p className="col-span-2 text-sm text-slate-600">Latest payment message · {row.whatsappStatus}</p>}
       </div>}
         <button type="button" disabled={busy} className="mr-3 rounded border p-2" onClick={() => {
-          setSelected(row._id); setPayment({ newOrder: closed, amount: due ? String(due / 100) : '', total: !closed && row.totalPaise ? String(row.totalPaise / 100) : '', type: 'Full', method: 'Cash', reference: '', requestId: crypto.randomUUID() });
+          setSelected(row._id); setMealQuantities({}); setPayment({ newOrder: closed, amount: due ? String(due / 100) : '', total: !closed && row.totalPaise ? String(row.totalPaise / 100) : '', type: 'Full', method: 'Cash', reference: '', requestId: crypto.randomUUID() });
         }}>{closed ? "New Order" : "Record Payment"}</button>
       {!row.reviewSubmitted && <button type="button" disabled={busy} className="rounded border p-2" onClick={() => run(async () => {
         const { data } = await api.post('/walk-ins/' + row._id + '/review', { requestId: crypto.randomUUID() });
@@ -89,13 +92,18 @@ export default function WalkInCustomers() {
       </details>}
       {selected === row._id && <form className="grid gap-4 rounded-xl border bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-3" onSubmit={e => {
         e.preventDefault();
-        run(async () => { await api.post('/walk-ins/' + row._id + '/payment', payment); setSelected(null); setLatest(row._id); setNotice(payment.type==='Pending'?'Order saved as pending. No payment or receipt created.':'Payment saved. Choose Send Message or Send Receipt in Payment history.'); });
+        const items=mealTypes.filter(type=>mealQuantities[type]).map(type=>({mealType:type,quantity:Number(mealQuantities[type])}));
+        run(async () => { await api.post('/walk-ins/' + row._id + '/payment', {...payment,...(items.length?{items}:{})}); setSelected(null); setLatest(row._id); setNotice(payment.type==='Pending'?'Order saved as pending. No payment or receipt created.':'Payment saved. Choose Send Message or Send Receipt in Payment history.'); });
       }}>
         <label>Total amount<input className="block w-full rounded border p-2" type="number" required min="0.01" step="0.01" readOnly={Boolean(row.totalPaise) && !payment.newOrder} value={payment.total} onChange={e => setPayment({ ...payment, total: e.target.value, ...(payment.type==='Full'?{amount:String(Math.max(0,Number(e.target.value)-(payment.newOrder?0:paid/100)))}:{}) })} /></label>
         <label>Payment type<select className="block w-full rounded border p-2" value={payment.type} onChange={e => setPayment({ ...payment, type: e.target.value, reference:e.target.value==='Pending'?'':payment.reference, amount:e.target.value==='Pending'?'0':e.target.value==='Full'?String(Math.max(0,Number(payment.total)-(payment.newOrder?0:paid/100))):'' })}>{[['Full','Full — paid in full'],['Partial','Partial — some amount received'],['Pending','Pending — nothing received (₹0)']].filter(([type])=>type!=='Pending'||payment.newOrder||!row.totalPaise).map(([type,label])=><option key={type} value={type}>{label}</option>)}</select></label>
         <label>Received amount<input type="number" required min={payment.type==='Pending'?"0":"0.01"} readOnly={payment.type==='Pending'||payment.type==='Full'} max="999999.99" step="0.01" value={payment.amount} onChange={e => setPayment({ ...payment, amount: e.target.value })} className="block w-full rounded border p-2" /></label>
         <label>Method<select disabled={payment.type==='Pending'} value={payment.method} onChange={e => setPayment({ ...payment, method: e.target.value })} className="block rounded border p-2">{['Cash', 'UPI', 'Bank Transfer'].map(method => <option key={method}>{method}</option>)}</select></label>
         <label>Reference number (optional)<input disabled={payment.type==='Pending'} maxLength={160} value={payment.reference} onChange={e => setPayment({ ...payment, reference: e.target.value })} className="block w-full rounded border p-2" /></label>
+        {(payment.newOrder||(!row.totalPaise&&paid===0))&&<fieldset className="min-w-0 rounded border border-slate-300 p-3 sm:col-span-2 lg:col-span-3">
+          <legend className="px-1 font-medium">Meal quantities (optional)</legend>
+          <div className="grid gap-3 min-[400px]:grid-cols-3">{mealTypes.map(type=><label key={type}>{type}<input aria-label={type+' quantity'} type="number" min="1" max="9999" step="1" value={mealQuantities[type]??''} onChange={e=>setMealQuantities({...mealQuantities,[type]:e.target.value})} className="block w-full rounded border p-2" /></label>)}</div>
+        </fieldset>}
         <button disabled={busy} className="rounded bg-blue-700 p-2 text-white">{payment.type==='Pending'?'Save pending order':'Save Payment'}</button>
         <p className="text-sm text-slate-600 sm:col-span-2 lg:col-span-3">{payment.type==='Pending'?'No money received: this order will stay in the pending list. No receipt or message will be created.':'Record only money actually received. Sending a message or receipt is a separate action.'}</p><button type="button" onClick={() => setSelected(null)}>Cancel</button>
       </form>}

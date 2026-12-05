@@ -118,7 +118,12 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       {title:'Date',width:66,get:r=>r.date},
       {title:'B/L/D/Total',width:61,get:r=>[r.breakfastQty,r.lunchQty,r.dinnerQty,r.totalQty].join('/')},
       ...[['Earnings','businessRevenuePaise',65],['Outflow','cashOutflowPaise',65],['Received','paymentReceivedPaise',65],['Expenses','expensePaise',65],['Profit/loss','operatingResultPaise',64],['Cash result','cashResultPaise',64]].map(([title,key,width])=>({title,width,align:'right',get:r=>money(r[key]/100)})),
-    ],report.daily,'Selected period totals appear on the summary pages. B/L/D = breakfast, lunch and dinner.');
+    ],report.daily,'Daily operating expenses: '+money((metrics.dailyExpensePaise??metrics.expensePaise)/100)+'. B/L/D = breakfast, lunch and dinner.');
+    if (report.monthlyAdjustments?.length) table('Monthly Adjustments','Month-only operating costs and payroll obligations use their original month. Payroll retains its own cycle dates.',[
+      {title:'Original month',width:80,get:r=>r.expensePeriod},{title:'Category / description',width:188,get:r=>[r.categoryName,r.title].filter(Boolean).join(' / ')},
+      {title:'Payroll cycle',width:150,get:r=>r.payroll?r.payroll.periodStart+' to '+r.payroll.periodEnd:'-'},
+      {title:'Amount',width:97,align:'right',get:r=>money(r.amountPaise/100)},
+    ],report.monthlyAdjustments,'Daily '+money(metrics.dailyExpensePaise/100)+' + monthly adjustments '+money(metrics.monthlyAdjustmentPaise/100)+' = operating expenses '+money(metrics.expensePaise/100));
     if(report.actualReceipts)table('7. Actual receipts','Verified collections by payment date with original bill identities and billing periods.',[
       {title:'Date / source',width:105,get:r=>date(r.receivedAt)+' / '+r.kind.replaceAll('-',' ')},
       {title:'Customer',width:120,get:r=>r.customerName || customer(r.customer)},

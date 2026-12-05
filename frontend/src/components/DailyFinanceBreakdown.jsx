@@ -11,7 +11,7 @@ const count=value=>Number(value??0).toLocaleString('en-IN');
 const format=(key,value,money)=>key.endsWith('Paise')?money(value):count(value);
 const pageSize=15;
 
-export default function DailyFinanceBreakdown({daily,today,summary,money}){
+export default function DailyFinanceBreakdown({daily,monthlyAdjustments=[],today,summary,money}){
   const [page,setPage]=useState(0);
   const rows=daily.slice(page*pageSize,(page+1)*pageSize);
   const elapsed=daily.filter(row=>row.date<=today);
@@ -57,7 +57,7 @@ export default function DailyFinanceBreakdown({daily,today,summary,money}){
         <table className="w-full min-w-[980px] text-right text-sm tabular-nums">
           <thead className="bg-slate-50"><tr><th scope="col" className="p-3 text-left">Date</th>{fields.map(([key,label])=><th key={key} scope="col" className="p-3">{label}</th>)}</tr></thead>
           <tbody>{rows.map(row=><tr key={row.date} className="border-t border-slate-100"><th scope="row" className="p-3 text-left font-medium">{row.date}</th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,row[key],money)}</td>)}</tr>)}</tbody>
-          <tfoot className="bg-slate-50 font-bold"><tr><th scope="row" className="p-3 text-left">Selected Period Total</th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,summary[key],money)}</td>)}</tr></tfoot>
+          <tfoot className="bg-slate-50 font-bold"><tr><th scope="row" className="p-3 text-left">Daily Total</th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,key==='expensePaise'?(summary.dailyExpensePaise??summary[key]):key==='operatingResultPaise'?(summary.dailyOperatingResultPaise??summary[key]):summary[key],money)}</td>)}</tr></tfoot>
         </table>
       </div>
       {daily.length>pageSize&&<nav aria-label="Breakdown pages" className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
@@ -65,6 +65,19 @@ export default function DailyFinanceBreakdown({daily,today,summary,money}){
         <span>{page*pageSize+1}–{page*pageSize+rows.length} of {daily.length}</span>
         <button type="button" className="rounded-lg border px-3 py-2 disabled:opacity-40" disabled={(page+1)*pageSize>=daily.length} onClick={()=>setPage(page+1)}>Next dates</button>
       </nav>}
+    </section>
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+      <h2 className="text-lg font-bold text-slate-900">Monthly Adjustments</h2>
+      <p className="mt-1 text-sm text-slate-600">Month-only obligations appear in full-month selections with both billing cycles. Payroll keeps its own cycle dates.</p>
+      {!!monthlyAdjustments.length&&<ul className="mt-3 divide-y">
+        {monthlyAdjustments.map(row=><li key={row._id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{row.expensePeriod} · {row.categoryName}{row.title?' · '+row.title:''}{row.payroll?' · '+row.payroll.periodStart+' to '+row.payroll.periodEnd:''}</span><strong>{money(row.amountPaise)}</strong></li>)}
+      </ul>}
+      <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+        <dt>Daily operating expenses</dt><dd>{money(summary.dailyExpensePaise??summary.expensePaise)}</dd>
+        <dt>Monthly adjustments</dt><dd>{money(summary.monthlyAdjustmentPaise)}</dd>
+        <dt className="font-bold">Operating expense total</dt><dd className="font-bold">{money(summary.expensePaise)}</dd>
+        <dt>Estimated profit / loss after adjustments</dt><dd>{money(summary.operatingResultPaise)}</dd>
+      </dl>
     </section>
   </>;
 }

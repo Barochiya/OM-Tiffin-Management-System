@@ -234,6 +234,8 @@ async function context(viewport,authenticated=true){
       const newOrder=p.getByRole('article').filter({hasText:'No Order Fixture'});
       await newOrder.getByRole('button',{name:'Record Payment'}).click();
       await newOrder.getByLabel('Payment type').selectOption('Pending');await newOrder.getByLabel('Total amount').fill('400');
+      await newOrder.getByLabel('Lunch quantity').fill('8');
+      await newOrder.getByLabel('Dinner quantity').fill('2');
       const before=writes.length;
       await newOrder.getByRole('button',{name:'Save pending order'}).click();
       await p.getByText('Order saved as pending. No payment or receipt created.').waitFor();
@@ -241,7 +243,7 @@ async function context(viewport,authenticated=true){
       assert.equal(calls.length,1);assert.equal(calls[0].method,'POST');assert.equal(calls[0].path,'/api/walk-ins/walk-new/payment');
       const {requestId,...payload}=JSON.parse(calls[0].body);
       assert.match(requestId,/^[a-f0-9-]{36}$/i);
-      assert.deepEqual(payload,{newOrder:false,amount:'0',total:'400',type:'Pending',method:'Cash',reference:''});
+      assert.deepEqual(payload,{newOrder:false,amount:'0',total:'400',type:'Pending',method:'Cash',reference:'',items:[{mealType:'Lunch',quantity:8},{mealType:'Dinner',quantity:2}]});
     }finally{await ctx.close();}
   });
   await check('wallet review needs loaded evidence; only explicit approval or rejection calls decision API',async()=>{

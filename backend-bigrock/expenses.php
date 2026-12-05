@@ -125,6 +125,11 @@ final class Expenses {
         foreach(array_keys($this->emptyDay('')) as $metric){
             if(!in_array($metric,['date','expensePaise'],true))$data['expenseSummary'][$metric]=array_sum(array_column($days,$metric));
         }
+        $data['expenseSummary']['dailyExpensePaise']=array_sum(array_column($days,'expensePaise'));
+        $data['expenseSummary']['dailyOperatingResultPaise']=$data['expenseSummary']['operatingResultPaise'];
+        $data['expenseSummary']['monthlyAdjustmentPaise']=array_sum(array_column($data['monthlyAdjustments'],'amountPaise'));
+        $data['expenseSummary']['salaryExpensePaise']=array_sum(array_column(array_filter($data['monthlyAdjustments'],fn($row)=>$row['source']==='payroll'),'amountPaise'));
+        $data['expenseSummary']['operatingResultPaise']-=$data['expenseSummary']['monthlyAdjustmentPaise'];
         $data['expenseSummary']['generatedBillPaise']=$generated;
         $data['expenseSummary']['outstandingPaise']=array_sum(array_map(fn($row)=>Wallet::paise($row['outstanding']),$data['outstanding']));
         $snapshot=$data;
@@ -158,24 +163,36 @@ final class Expenses {
         return true;
     }
     private function addBusinessCostsAndPg(array &$days,array &$data,array $query):void {
-        $data['expenses']=[];$data['expenseEntries']=[];$data['salaryPayments']=[];$data['pgCharges']=[];
+        $data['expenses']=[];$data['expenseEntries']=[];$data['salaryPayments']=[];$data['pgCharges']=[];$data['monthlyAdjustments']=[];
         $data['missingExpensePaymentEvidence']=0;
         $data['expenseCatalog']=(new ExpenseCategories($this->store))->catalog();
         $names=array_column($data['expenseCatalog']['items'],'name','id');
+        $months=[];
+        if ($query['cycle']===null) {
+            foreach (array_keys($days) as $day) $months[substr($day,0,7)]=true;
+            if (isset($query['from'],$query['to'])) {
+                foreach (array_keys($months) as $month) {
+                    $last=(new \DateTimeImmutable($month.'-01'))->format('Y-m-t');
+                    if (!isset($days[$month.'-01'],$days[$last])) unset($months[$month]);
+                }
+            }
+        }
         foreach ($this->store->all('businessexpenses') as $row) {
             $row['source']='manual';
             $row['status']??='active';
-            $recognized=$row['date']??'';
-            if (!empty($row['expensePeriod'])&&!str_starts_with($recognized,$row['expensePeriod'])) $recognized=$row['expensePeriod'].'-01';
+            $month=$row['expensePeriod']??'';
+            $recognized=$month===''?($row['date']??null):null;
+            $operatingIncluded=$recognized!==null?isset($days[$recognized]):isset($months[$month]);
             $row['recognizedOn']=$recognized;
             $row['categoryName']=isset($row['subcategory'])?($names[$row['category']]??$row['category']):(self::CATEGORIES[$row['category']]??$row['category']);
             $row['subcategoryName']=$names[$row['subcategory']??'']??null;
             if (!$this->expenseMatches($row,$query)) continue;
             $paymentDate=$row['paymentDate']??'';
-            if (isset($days[$recognized])||isset($days[$paymentDate])) $data['expenseEntries'][]=$row;
+            if ($operatingIncluded||isset($days[$paymentDate])) $data['expenseEntries'][]=$row;
             if ($row['status']!=='active') continue;
-            if (isset($days[$recognized])) {
-                $days[$recognized]['expensePaise']+=(int)$row['amountPaise'];
+            if ($operatingIncluded) {
+                if ($recognized!==null) $days[$recognized]['expensePaise']+=(int)$row['amountPaise'];
+                else $data['monthlyAdjustments'][]=$row;
                 $data['expenses'][]=$row;
                 if (!in_array($row['paymentStatus']??null,['paid','unpaid'],true)) $data['missingExpensePaymentEvidence']++;
             }
@@ -183,15 +200,10 @@ final class Expenses {
                 $days[$paymentDate]['cashOutflowPaise']+=(int)$row['amountPaise'];
             }
         }
-        $months=array_unique(array_map(fn($day)=>substr($day,0,7),array_keys($days)));
-        foreach ((new Employees($this->store))->financePayroll($months) as $p) {
-            // Payroll cycles have their own dates. Keep obligations out of customer half-month filters.
-            $day=$p['month'].'-01';
-            if (!isset($days[$day])||$query['cycle']!==null) continue;
-            $row=['_id'=>'payroll-'.$p['employee'].'-'.$p['month'],'date'=>$day,'recognizedOn'=>$day,'amountPaise'=>$p['netPaise'],'category'=>'payroll','subcategory'=>'payroll/payroll','categoryName'=>'Worker Salary','subcategoryName'=>'Payroll','source'=>'payroll','status'=>'active','title'=>$p['name'],'expensePeriod'=>$p['month'],'payroll'=>array_diff_key($p,['payments'=>true])];
+        foreach ((new Employees($this->store))->financePayroll(array_keys($months)) as $p) {
+            $row=['_id'=>'payroll-'.$p['employee'].'-'.$p['month'],'date'=>null,'recognizedOn'=>null,'amountPaise'=>$p['netPaise'],'category'=>'payroll','subcategory'=>'payroll/payroll','categoryName'=>'Worker Salary','subcategoryName'=>'Payroll','source'=>'payroll','status'=>'active','title'=>$p['name'],'expensePeriod'=>$p['month'],'payroll'=>array_diff_key($p,['payments'=>true])];
             if (!$this->expenseMatches($row,$query)) continue;
-            $days[$day]['salaryExpensePaise']+=$p['netPaise'];
-            $days[$day]['expensePaise']+=$p['netPaise'];
+            $data['monthlyAdjustments'][]=$row;
             $data['expenses'][]=$row;
             $data['expenseEntries'][]=$row;
         }
@@ -334,9 +346,11 @@ final class Expenses {
         $cycles=[1=>['cycle'=>1,'incomePaise'=>0,'collectionPaise'=>0,'expensePaise'=>0,'netPaise'=>0],2=>['cycle'=>2,'incomePaise'=>0,'collectionPaise'=>0,'expensePaise'=>0,'netPaise'=>0]];
         $categories=[];$breakdown=[];
         foreach($report['expenses']as $row){
-            $c=(int)substr($row['recognizedOn'],8,2)<=15?1:2;
             $amount=(int)$row['amountPaise'];
-            if ($row['source']!=='payroll') $cycles[$c]['expensePaise']+=$amount;
+            if ($row['recognizedOn']!==null) {
+                $c=(int)substr($row['recognizedOn'],8,2)<=15?1:2;
+                $cycles[$c]['expensePaise']+=$amount;
+            }
             $category=$row['category'];$subcategory=$row['subcategory']??'';
             $categories[$category]=($categories[$category]??0)+$amount;
             $bucket=&$breakdown[$category][$subcategory];
@@ -349,7 +363,7 @@ final class Expenses {
         foreach($report['collections']as $row)$cycles[$row['cycle']]['collectionPaise']+=Wallet::paise($row['amount']);
         foreach($cycles as &$row)$row['netPaise']=$row['incomePaise']-$row['expensePaise'];unset($row);
         $entries=sorted($report['expenseEntries'],['date'=>-1,'createdAt'=>-1]);
-        return success(['year'=>$year,'month'=>$month,'cycle'=>$cycle,'label'=>$period['label'],'categories'=>self::CATEGORIES,'summary'=>$report['expenseSummary'],'daily'=>$report['daily'],'dateRange'=>$report['dateRange'],'todayTiffins'=>$report['todayTiffins'],'snapshot'=>$report['snapshot'],'cycles'=>array_values(array_filter($cycles,fn($row)=>$cycle===null||$row['cycle']===$cycle)),'invoices'=>$report['revenue'],'receipts'=>$report['collections'],'actualReceipts'=>$report['actualReceipts'],'salaryPayments'=>$report['salaryPayments'],'pgCharges'=>$report['pgCharges'],'customers'=>$report['customers'],'basisWarnings'=>$report['basisWarnings'],'categoryTotalsPaise'=>$categories,'categoryBreakdown'=>array_merge([], ...array_map('array_values',array_values($breakdown))),'missingExpensePaymentEvidence'=>$report['missingExpensePaymentEvidence'],'entries'=>$entries,'incomeBasis'=>'Original invoice billing month and cycle. Receipt dates are retained unchanged.','expenseBasis'=>'Operating costs follow the applicable expense period. Cash outflow requires recorded payment evidence.']);
+        return success(['year'=>$year,'month'=>$month,'cycle'=>$cycle,'label'=>$period['label'],'categories'=>self::CATEGORIES,'summary'=>$report['expenseSummary'],'daily'=>$report['daily'],'monthlyAdjustments'=>$report['monthlyAdjustments'],'dateRange'=>$report['dateRange'],'todayTiffins'=>$report['todayTiffins'],'snapshot'=>$report['snapshot'],'cycles'=>array_values(array_filter($cycles,fn($row)=>$cycle===null||$row['cycle']===$cycle)),'invoices'=>$report['revenue'],'receipts'=>$report['collections'],'actualReceipts'=>$report['actualReceipts'],'salaryPayments'=>$report['salaryPayments'],'pgCharges'=>$report['pgCharges'],'customers'=>$report['customers'],'basisWarnings'=>$report['basisWarnings'],'categoryTotalsPaise'=>$categories,'categoryBreakdown'=>array_merge([], ...array_map('array_values',array_values($breakdown))),'missingExpensePaymentEvidence'=>$report['missingExpensePaymentEvidence'],'entries'=>$entries,'incomeBasis'=>'Original invoice billing month and cycle. Receipt dates are retained unchanged.','expenseBasis'=>'Operating costs follow the applicable expense period. Cash outflow requires recorded payment evidence.']);
     }
     private function input(array $body):array {
         $date=dayKey((string)($body['date']??''));$today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');

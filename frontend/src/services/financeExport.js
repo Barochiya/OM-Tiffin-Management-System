@@ -15,6 +15,7 @@ export function financeSheets(report){
  ];
  return {
   Summary:[['Metric','Value'],['From',report.dateRange.from],['Through',report.dateRange.to],['Billing cycle',report.cycle ?? 'Both'],['Snapshot',report.snapshot],
+   ['Daily operating expenses',rupees(summary.dailyExpensePaise??summary.expensePaise)],['Monthly adjustments',rupees(summary.monthlyAdjustmentPaise)],
    ...moneyFields.map(([label,key])=>[label,rupees(summary[key])]),['Recorded tiffins',summary.totalQty],['Walk-in orders without meal counts',summary.walkInOrders],
    ['Expenses with unverified payment dates',report.missingExpensePaymentEvidence]],
   Categories:[['Category','Subcategory','Expenses (INR)','Entries','Recorded quantities'],
@@ -31,6 +32,8 @@ export function financeSheets(report){
    ...report.pgCharges.map(row=>[row._id,row.student,row.month,row.periodStart,row.periodEnd,rupees(row.feePaise),rupees(row.paidPaise)])],
   Daily:[['Date','Breakfast','Lunch','Dinner','Total tiffins',...moneyFields.slice(0,11).map(([name])=>name)],
    ...report.daily.map(row=>[row.date,row.breakfastQty,row.lunchQty,row.dinnerQty,row.totalQty,...moneyFields.slice(0,11).map(([,key])=>rupees(row[key]))])],
+  'Monthly Adjustments':[['Expense ID','Original month','Category','Description','Payroll cycle from','Payroll cycle through','Amount (INR)'],
+   ...(report.monthlyAdjustments??[]).map(row=>[row._id,row.expensePeriod,row.categoryName,row.title,row.payroll?.periodStart,row.payroll?.periodEnd,rupees(row.amountPaise)])],
  };
 }
 

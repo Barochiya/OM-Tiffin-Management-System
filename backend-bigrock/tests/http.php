@@ -27,6 +27,8 @@ echo "PASS financial write and reconciliation routes reject unauthenticated call
 check($app->handle("GET","/api/dashboard/financial-report/pdf",[],"")[0]===401);
 
 check($app->handle('GET','/api/expenses',[],'')[0]===401);
+check($app->handle('GET','/api/expense-categories',[],'')[0]===401);
+check($app->handle('PUT','/api/expense-categories',['Content-Type'=>'application/json'],'{}')[0]===401);
 check($app->handle('POST','/api/expenses',['Content-Type'=>'application/json'],'{}')[0]===401);
 check($app->handle('PUT','/api/expenses/123',['Content-Type'=>'application/json'],'{}')[0]===401);
 check($app->handle('POST','/api/expenses/123/cancel',['Content-Type'=>'application/json'],'{}')[0]===401);

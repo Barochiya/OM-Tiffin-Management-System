@@ -13,7 +13,7 @@ final class WalkIns {
         foreach(self::payments($row)as $index=>$payment){
             if(!empty($payment['unpaidOrderId'])||empty($payment['approvedBy'])||empty($payment['paymentDate']))continue;
             $first=isset($payment['paidAfterPaise'])?$payment['paidAfterPaise']===Wallet::paise($payment['amount']):$index===0;
-            if($first)$orders[]=['id'=>$payment['receiptNo']??'','generatedAt'=>$payment['invoiceGeneratedAt']??$payment['paymentDate'],'totalPaise'=>$payment['orderTotalPaise']??Wallet::paise($payment['amount'])];
+            if($first)$orders[]=['id'=>$payment['receiptNo']??'','generatedAt'=>$payment['invoiceGeneratedAt']??$payment['paymentDate'],'totalPaise'=>$payment['orderTotalPaise']??Wallet::paise($payment['amount'])]+array_intersect_key($payment,array_flip(['items','serviceDate']));
         }
         return $orders;
     }

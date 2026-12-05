@@ -3,8 +3,8 @@ import {Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, To
 
 const fields=[
   ['breakfastQty','Breakfast'],['lunchQty','Lunch'],['dinnerQty','Dinner'],['totalQty','Total Tiffins'],
-  ['liveRevenuePaise','Tiffin Earnings'],['unbilledRevenuePaise','Pending Bill Generation'],
-  ['paymentReceivedPaise','Payment Received'],['expensePaise','Expenses'],
+  ['businessRevenuePaise','Business Earnings'],['unbilledRevenuePaise','Pending Bill Generation'],
+  ['paymentReceivedPaise','Payment Received'],['expensePaise','Operating Expenses'],['cashOutflowPaise','Cash Outflow'],
   ['operatingResultPaise','Estimated Profit / Loss'],['cashResultPaise','Cash Surplus / Deficit'],
 ];
 const count=value=>Number(value??0).toLocaleString('en-IN');
@@ -17,7 +17,7 @@ export default function DailyFinanceBreakdown({daily,today,summary,money}){
   const elapsed=daily.filter(row=>row.date<=today);
   const charts=[
     {name:'Daily tiffin count',bars:[['breakfastQty','Breakfast','#b45309'],['lunchQty','Lunch','#2563eb'],['dinnerQty','Dinner','#7c3aed']],lines:[['totalQty','Total tiffins','#0f766e']]},
-    {name:'Daily earnings, expenses and payments',bars:[['liveRevenuePaise','Tiffin earnings','#2563eb'],['expensePaise','Expenses','#b45309']],lines:[['paymentReceivedPaise','Payment received','#047857'],['operatingResultPaise','Estimated profit / loss','#7c3aed']]},
+    {name:'Daily earnings, expenses and payments',bars:[['businessRevenuePaise','Business earnings','#2563eb'],['expensePaise','Operating expenses','#b45309']],lines:[['paymentReceivedPaise','Payment received','#047857'],['cashOutflowPaise','Cash outflow','#7c3aed']]},
   ];
   return <>
     <section className="grid gap-4 xl:grid-cols-2" aria-label="Daily finance charts">

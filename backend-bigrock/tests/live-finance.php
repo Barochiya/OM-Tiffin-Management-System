@@ -20,7 +20,7 @@ $id=$person['_id'];
 $entry=['customer'=>$id,'date'=>'2026-11-01','lunchQty'=>6,'dinnerQty'=>4];
 $billing->saveDaily($entry);
 $billing->saveDaily($entry);
-$expenses->save(['date'=>'2026-11-01','amount'=>'500','category'=>'groceries','title'=>'Synthetic food','requestId'=>'live-finance-test-0001'],'synthetic');
+$expenses->save(['date'=>'2026-11-01','amount'=>'500','category'=>'groceries','subcategory'=>'groceries/general-grocery','title'=>'Synthetic food','requestId'=>'live-finance-test-0001'],'synthetic');
 $before=$store->records;
 $a=$report($query);
 $expect($a['summary'],['lunchQty'=>6,'dinnerQty'=>4,'totalQty'=>10,'liveRevenuePaise'=>90000,'generatedBillPaise'=>0,'unbilledRevenuePaise'=>90000,'paymentReceivedPaise'=>0,'expensePaise'=>50000,'operatingResultPaise'=>40000,'cashResultPaise'=>-50000]);

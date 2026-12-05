@@ -172,7 +172,10 @@ final class Router {
         $this->route('POST','/meal-deliveries','admin',fn($p,$q,$b,$user)=>$deliveries->mark($b,$user['_id']));
         $this->route('PUT','/customer-portal/profile','customer',fn($p,$q,$b,$user)=>$profiles->update($user['customer'],$b));
         $expenses=new Expenses($store);
+        $expenseCategories=new ExpenseCategories($store);
         $this->route('GET','/expenses','admin',fn($p,$q)=>$expenses->report($q));
+        $this->route('GET','/expense-categories','admin',fn()=>success($expenseCategories->catalog()));
+        $this->route('PUT','/expense-categories','admin',fn($p,$q,$b,$u)=>$expenseCategories->save($b,$u['_id']));
         $this->route('POST','/expenses','admin',fn($p,$q,$b,$u)=>$expenses->save($b,$u['_id']));
         $this->route('PUT','/expenses/:id','admin',fn($p,$q,$b,$u)=>$expenses->save($b,$u['_id'],$p['id']));
         $this->route('POST','/expenses/:id/cancel','admin',fn($p,$q,$b,$u)=>$expenses->cancel($p['id'],$b,$u['_id']));

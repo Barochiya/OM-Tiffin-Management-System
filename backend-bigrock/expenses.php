@@ -40,10 +40,7 @@ final class Expenses {
             $id=$bill['_id'];
             $allBills[$id]=$bill;
             if(($bill['status']??'')==='Cancelled')continue;
-            foreach($bill['dailyDetails']??[] as $detail){
-                $day=substr((string)($detail['date']??''),0,10);
-                $coverage[$bill['customer']][$day][]=$detail;
-            }
+            $this->addInvoiceCoverage($coverage,$bill);
             $date=$bill['generatedAt']??$bill['createdAt']??null;
             $instant=$date?new \DateTimeImmutable($date):null;
             if($instant)$instant=$instant->setTimezone(new \DateTimeZone('Asia/Kolkata'));
@@ -72,14 +69,11 @@ final class Expenses {
         foreach($this->store->all('walkincustomers')as $person){
             $data['customers'][$person['_id']]=['name'=>$person['customerName']??'Walk-in'];
             $orders=[];$allOrders=[];
-            foreach(WalkIns::orders($person)as $order){
-                $billDay=$this->receiptDay($order['generatedAt']);
+            foreach(WalkIns::earnedOrders($person)as $order){
                 $day=$this->receiptDay($order['serviceDate']??$order['generatedAt']);
                 $c=(int)substr($day,8,2)<=15?1:2;
-                if (in_array(strtolower($order['status']??''),['cancelled','canceled','reversed','invalid','void'],true)) continue;
-                if(isset($allOrders[$order['id']]))continue;
                 $allOrders[$order['id']]=$order;
-                $meals=$this->walkInMeals($order);
+                $meals=WalkIns::mealQuantities($order);
                 if ($day===$today) $todayWalkInQty+=array_sum($meals);
                 if(isset($days[$day])){
                     $days[$day]['walkInRevenuePaise']+=(int)$order['totalPaise'];
@@ -138,22 +132,13 @@ final class Expenses {
         return $data;
     }
     private function receiptDay(?string $timestamp):string {
-        return $timestamp?(new \DateTimeImmutable($timestamp,new \DateTimeZone('Asia/Kolkata')))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('Y-m-d'):'';
+        if(!$timestamp)return '';
+        $timezone=new \DateTimeZone('Asia/Kolkata');
+        try{return (new \DateTimeImmutable($timestamp,$timezone))->setTimezone($timezone)->format('Y-m-d');}
+        catch(\Exception){return '';}
     }
     private function appliedPayment(array $payment):int {
         return max(0,(int)($payment['amountAppliedPaise']??(Wallet::paise($payment['amount'])-(int)($payment['excessWalletCreditPaise']??0))));
-    }
-    private function walkInMeals(array $order):array {
-        $meals=[];
-        foreach ($order['items']??[] as $item) {
-            $meal=strtolower((string)($item['mealType']??''));
-            $qty=filter_var($item['quantity']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-            if ($qty===false||!in_array($meal,['breakfast','lunch','dinner'],true)||
-                in_array(strtolower($item['status']??''),['cancelled','canceled','reversed','invalid','void'],true)) continue;
-            $key=$meal.'Qty';
-            $meals[$key]=($meals[$key]??0)+$qty;
-        }
-        return $meals;
     }
     private function expenseMatches(array $row,array $query):bool {
         foreach (['category','subcategory','source','paymentMethod','status'] as $key) {
@@ -263,12 +248,27 @@ final class Expenses {
         if (!$days) throw new HttpError(400,'The selected dates do not overlap the selected billing cycle.');
         return $days;
     }
+    public function regularMealDays(array $dates,array $bills):array {
+        $days=[];$coverage=[];$warnings=[];
+        foreach($dates as $date)$days[$date]=$this->emptyDay($date);
+        foreach($bills as $bill){
+            if(($bill['status']??'')!=='Cancelled')$this->addInvoiceCoverage($coverage,$bill);
+        }
+        $this->addTiffinActivity($days,$coverage,$warnings);
+        return $days;
+    }
+    private function addInvoiceCoverage(array &$coverage,array $bill):void {
+        foreach($bill['dailyDetails']??[] as $detail){
+            $day=$this->receiptDay($detail['date']??null);
+            if($day!=='')$coverage[$bill['customer']][$day][]=$detail;
+        }
+    }
     private function addTiffinActivity(array &$days,array $coverage,array &$warnings):void {
         $wallet=new Wallet($this->store);
-        $entries=sorted($this->store->find('dailyentries',fn($row)=>isset($days[substr((string)($row['date']??''),0,10)])),['createdAt'=>1,'_id'=>1]);
+        $entries=sorted($this->store->find('dailyentries',fn($row)=>isset($days[$this->receiptDay($row['date']??null)])),['createdAt'=>1,'_id'=>1]);
         $seen=[];
         foreach($entries as $entry){
-            $day=substr($entry['date'],0,10);
+            $day=$this->receiptDay($entry['date']);
             $customer=$entry['customer']??'';
             if(!$customer||in_array(strtolower((string)($entry['status']??'')),['cancelled','canceled','skipped','invalid'],true))continue;
             if(isset($seen[$customer][$day])){

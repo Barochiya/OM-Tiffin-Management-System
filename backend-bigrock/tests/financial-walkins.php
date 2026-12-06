@@ -49,11 +49,11 @@ $dateStore=new BillingMemoryStore();$datedWalk=new OMT\WalkIns($dateStore);$date
 $dated=$dateStore->put('walkincustomers',['customerName'=>'Dated synthetic','phone'=>'0000000001'],true);$yesterday=(new DateTimeImmutable($today,new DateTimeZone('Asia/Kolkata')))->modify('-1 day')->format('Y-m-d');
 $datedWalk->approve($dated['_id'],['amount'=>'180','total'=>'180','method'=>'UPI','type'=>'Full','requestId'=>'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','reference'=>'DATED-1','serviceDate'=>$yesterday,'paymentDate'=>$today,'backdateReason'=>'Synthetic missed entry','items'=>[['mealType'=>'Lunch','quantity'=>2,'rate'=>'90']]],'test-admin');
 $at=new DateTimeImmutable($today.'T18:00:00+05:30');$datedMetrics=$datedDashboard->get([],$at)[1];
-check($datedMetrics['todayMeals']===0.0&&$datedMetrics['todayMealAmount']===0.0&&$datedMetrics['todayCollection']===180.0&&$datedMetrics['mealRevenue']['previousCombinedRevenue']===180.0);
+check($datedMetrics['todayMeals']===0.0&&$datedMetrics['todayMealAmount']===0.0&&$datedMetrics['todayCollection']===180.0&&$datedMetrics['todayWalkInCollection']===180.0&&$datedMetrics['mealRevenue']['previousCombinedRevenue']===180.0);
 $datedOrder=OMT\WalkIns::orders($dateStore->get('walkincustomers',$dated['_id']))[0];check($datedOrder['serviceDate']===$yesterday&&abs(strtotime($datedOrder['generatedAt'])-time())<10);
 $unpaid=$dateStore->put('walkincustomers',['customerName'=>'Unpaid synthetic','phone'=>'0000000002'],true);
 $datedWalk->approve($unpaid['_id'],['amount'=>'0','total'=>'500','method'=>'Cash','type'=>'Pending','requestId'=>'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','reference'=>'','serviceDate'=>$today,'items'=>[['mealType'=>'Dinner','quantity'=>5,'rate'=>'100']]],'test-admin');
 $datedMetrics=$datedDashboard->get([],$at)[1];check($datedMetrics['todayMeals']===5.0&&$datedMetrics['todayMealAmount']===500.0&&$datedMetrics['todayCollection']===180.0);
-$datedReport=$datedDashboard->financialReport([])[1]['data'];check(array_sum(array_column($datedReport['outstanding'],'outstanding'))===500.0);
+$datedReport=$datedDashboard->financialReport([])[1]['data'];check(OMT\Wallet::paise(array_sum(array_column($datedReport['outstanding'],'outstanding')))===50000);
 denied(fn()=>$datedWalk->approve($unpaid['_id'],['amount'=>'10','total'=>'10','method'=>'Cash','type'=>'Full','requestId'=>'cccccccc-cccc-4ccc-8ccc-cccccccccccc','reference'=>'','serviceDate'=>$yesterday,'items'=>[['mealType'=>'Breakfast','quantity'=>1,'rate'=>'10']]],'test-admin'),400);
 echo "PASS service-date earned revenue, payment-date collection, truthful creation time, unpaid outstanding and mandatory backdate reason. Synthetic only.\n";

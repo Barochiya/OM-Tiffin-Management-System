@@ -237,7 +237,7 @@ const formatAmount = amount => new Intl.NumberFormat('en-IN',{style:'currency',c
   color: "text-emerald-600",
   bg: "bg-emerald-100",
   icon: <FaMoneyBillWave />,
-  subtitle: "Today's Received Amount",
+  subtitle: `Verified receipts · Walk-in ${formatAmount(dashboard?.todayWalkInCollection)}`,
   growth: dashboard?.growth?.collection,
 },
 

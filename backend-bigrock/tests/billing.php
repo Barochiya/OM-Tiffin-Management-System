@@ -88,20 +88,23 @@ echo "PASS customer payment status: no bill means No dues; actual unpaid/partial
 $dashStore=new BillingMemoryStore();$dash=new OMT\Dashboard($dashStore);
 $custom=$dashStore->put('tiffins',['customerName'=>'Custom','status'=>'Active','pricing'=>['pricingType'=>'custom','breakfastPrice'=>50,'lunchPrice'=>100,'dinnerPrice'=>80,'extraCharge'=>5]],true);
 $standard=$dashStore->put('tiffins',['customerName'=>'Standard','status'=>'Active'],true);
+$prepaid=$dashStore->put('tiffins',['customerName'=>'Prepaid','status'=>'Active'],true);
+$breakfast=$dashStore->put('tiffins',['customerName'=>'Breakfast','status'=>'Active'],true);
 $dashStore->put('prices',['breakfast'=>40,'lunch'=>90,'dinner'=>90],true);
+$wallet=new OMT\Wallet($dashStore);
 foreach([
- ['customer'=>$custom['_id'],'date'=>'2026-10-22T00:00:00Z','dinnerQty'=>1,'extraItems'=>[['description'=>'Extra','amount'=>10]]],
+ ['customer'=>$custom['_id'],'date'=>'2026-10-22T00:00:00Z','dinnerQty'=>1,'extraItems'=>[['description'=>'Extra','amount'=>10]],'entryRates'=>$wallet->rates($custom)],
  ['customer'=>$standard['_id'],'date'=>'2026-10-22T00:00:00Z','lunchQty'=>1,'walletBasis'=>['chargePaise'=>12345]],
- ['customer'=>$standard['_id'],'date'=>'2026-10-22T00:00:00Z','dinnerQty'=>1,'walletBasis'=>['chargePaise'=>0]],
- ['customer'=>$standard['_id'],'date'=>'2026-10-21T18:45:00Z','breakfastQty'=>1],
- ['customer'=>$standard['_id'],'date'=>'2026-10-21T00:00:00Z','dinnerQty'=>5],
+ ['customer'=>$prepaid['_id'],'date'=>'2026-10-22T00:00:00Z','dinnerQty'=>1,'walletBasis'=>['chargePaise'=>0]],
+ ['customer'=>$breakfast['_id'],'date'=>'2026-10-21T18:45:00Z','breakfastQty'=>1,'entryRates'=>$wallet->rates($breakfast)],
+ ['customer'=>$standard['_id'],'date'=>'2026-10-21T00:00:00Z','dinnerQty'=>5,'entryRates'=>$wallet->rates($standard)],
  ['customer'=>$standard['_id'],'date'=>'2026-10-23T00:00:00Z','dinnerQty'=>9],
 ] as $entry)$dashStore->put('dailyentries',$entry,true);
 $dashStore->put('payments',['customer'=>$standard['_id'],'status'=>'Success','amount'=>99,'paymentDate'=>'2026-10-22T01:00:00Z'],true);
 $metrics=$dash->get([],new DateTimeImmutable('2026-10-22T10:00:00+05:30'))[1];
 check($metrics['todayMeals']===4.0&&$metrics['todayMealAmount']===258.45&&$metrics['growth']['meals']['percent']===-20.0&&$metrics['todayCollection']===99.0);
 check($dash->get([],new DateTimeImmutable('2026-10-24T10:00:00+05:30'))[1]['todayMealAmount']==0);
-echo "PASS dashboard meal value: IST day boundary, custom/default prices, extras, saved charge including zero, day exclusion, unchanged count growth and independent collections.\n";
+echo "PASS dashboard meal value: IST day boundary, historical custom/default rates, extras, saved charge including zero, day exclusion and independent collections.\n";
 
 // Daily financial growth uses actual earned meal revenue, independently of quantity.
 $mealGrowth=function(float $previousRevenue,float $currentRevenue,float $previousQty=47,float $currentQty=47):array{
@@ -109,8 +112,9 @@ $mealGrowth=function(float $previousRevenue,float $currentRevenue,float $previou
  foreach([['2026-12-04',$previousQty,$previousRevenue],['2026-12-05',$currentQty,$currentRevenue]] as [$date,$quantity,$revenue])$store->put('dailyentries',['customer'=>$person['_id'],'date'=>$date,'lunchQty'=>$quantity,'walletBasis'=>['chargePaise'=>(int)round($revenue*100)]],true);
  return $dashboard->get([],new DateTimeImmutable('2026-12-05T18:00:00+05:30'))[1];
 };
-$up=$mealGrowth(4080,4120);$upOk=(float)$up['todayMeals']===47.0&&(float)$up['growth']['meals']['percent']===0.0&&(float)$up['mealRevenue']['difference']===40.0&&(float)$up['growth']['mealRevenue']['percent']===0.98;
-if(!$upOk)throw new RuntimeException('Meal growth fixture mismatch: '.json_encode(['todayMeals'=>$up['todayMeals'],'mealGrowth'=>$up['growth']['meals'],'mealRevenue'=>$up['mealRevenue'],'revenueGrowth'=>$up['growth']['mealRevenue']],JSON_THROW_ON_ERROR));
+$up=$mealGrowth(4080,4120);
+check($up['todayMeals']===47.0&&$up['growth']['meals']['difference']===0.0&&$up['growth']['meals']['percent']===0.0);
+check($up['mealRevenue']['previousCombinedRevenue']===4080.0&&$up['todayMealAmount']===4120.0&&$up['mealRevenue']['difference']===40.0&&$up['growth']['mealRevenue']['percent']===0.98);
 $down=$mealGrowth(4120,4080);check((float)$down['mealRevenue']['difference']===-40.0&&(float)$down['growth']['mealRevenue']['percent']===-0.97);
 $same=$mealGrowth(4120,4120);check((float)$same['mealRevenue']['difference']===0.0&&(float)$same['growth']['mealRevenue']['percent']===0.0);
 $new=$mealGrowth(0,4120);check($new['growth']['mealRevenue']['percent']===null&&$new['growth']['mealRevenue']['note']==='New revenue · no previous baseline');
@@ -126,7 +130,7 @@ $combinedStore->put('walkincustomers',['customerName'=>'Combined walk-in','unpai
  ['id'=>'walk-today','generatedAt'=>'2026-12-05T04:00:00Z','serviceDate'=>'2026-12-05','totalPaise'=>50000,'items'=>[['mealType'=>'Dinner','quantity'=>5,'ratePaise'=>10000,'lineAmountPaise'=>50000]]]
 ]],true);
 $combined=$combinedDash->get([],new DateTimeImmutable('2026-12-05T18:00:00+05:30'))[1];
-check($combined['todayMeals']===52.0&&$combined['todayMealAmount']===4620.0&&$combined['mealRevenue']['regularRevenue']===4120.0&&$combined['mealRevenue']['walkInRevenue']===500.0&&$combined['mealRevenue']['previousCombinedRevenue']===4280.0&&$combined['growth']['mealRevenue']['percent']===7.94);
+check($combined['todayMeals']===52.0&&$combined['todayMealAmount']===4620.0&&$combined['mealRevenue']['regularRevenue']===4120.0&&$combined['mealRevenue']['walkInRevenue']===500.0&&$combined['mealRevenue']['previousCombinedRevenue']===4280.0&&$combined['mealRevenue']['difference']===340.0&&$combined['growth']['mealRevenue']['percent']===7.94);
 echo "PASS regular plus Walk-in service-date meal counts and earned revenue reconcile without double counting. Synthetic only.\n";
 
 // Revenue uses the invoice generation date, with like-for-like previous-month cycles.

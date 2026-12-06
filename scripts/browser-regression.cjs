@@ -237,7 +237,7 @@ async function context(viewport,authenticated=true){
       await order.getByLabel('Payment status').selectOption('Pending');
       await order.getByLabel('Lunch quantity').fill('2');
       await order.getByRole('button',{name:'Add another meal item'}).click();
-      await order.getByLabel('Breakfast quantity').fill('2');await order.getByLabel('Breakfast rate').fill('110');
+      await order.getByLabel('Breakfast quantity').fill('3');await order.getByLabel('Breakfast rate').fill('0.1');
       const before=writes.length;
       await order.getByRole('button',{name:'Save Walk-in Order'}).click();
       await p.getByText('Walk-in order saved as unpaid.').waitFor();
@@ -245,8 +245,8 @@ async function context(viewport,authenticated=true){
       assert.equal(calls.length,1);assert.equal(calls[0].method,'POST');assert.equal(calls[0].path,'/api/walk-ins/walk-new/payment');
       const {requestId,...payload}=JSON.parse(calls[0].body);
       assert.match(requestId,/^[a-f0-9-]{36}$/i);
-      assert.equal(payload.newOrder,false);assert.equal(payload.amount,'0');assert.equal(payload.total,'400');assert.equal(payload.type,'Pending');assert.equal(payload.method,'Cash');assert.equal(payload.reference,'');assert.equal(payload.settlement,false);
-      assert.match(payload.serviceDate,/^\d{4}-\d{2}-\d{2}$/);assert.equal(payload.paymentDate,payload.serviceDate);assert.deepEqual(payload.items,[{mealType:'Lunch',quantity:2,rate:'90'},{mealType:'Breakfast',quantity:2,rate:'110'}]);
+      assert.equal(payload.newOrder,false);assert.equal(payload.amount,'0');assert.equal(payload.total,'180.3');assert.equal(payload.type,'Pending');assert.equal(payload.method,'Cash');assert.equal(payload.reference,'');assert.equal(payload.settlement,false);
+      assert.match(payload.serviceDate,/^\d{4}-\d{2}-\d{2}$/);assert.equal(payload.paymentDate,payload.serviceDate);assert.deepEqual(payload.items,[{mealType:'Lunch',quantity:2,rate:'90'},{mealType:'Breakfast',quantity:3,rate:'0.1'}]);
     }finally{await ctx.close();}
   });
   await check('wallet review needs loaded evidence; only explicit approval or rejection calls decision API',async()=>{

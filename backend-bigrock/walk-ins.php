@@ -13,9 +13,36 @@ final class WalkIns {
         foreach(self::payments($row)as $index=>$payment){
             if(!empty($payment['unpaidOrderId'])||empty($payment['approvedBy'])||empty($payment['paymentDate']))continue;
             $first=isset($payment['paidAfterPaise'])?$payment['paidAfterPaise']===Wallet::paise($payment['amount']):$index===0;
-            if($first)$orders[]=['id'=>$payment['receiptNo']??'','generatedAt'=>$payment['invoiceGeneratedAt']??$payment['paymentDate'],'totalPaise'=>$payment['orderTotalPaise']??Wallet::paise($payment['amount'])]+array_intersect_key($payment,array_flip(['items','serviceDate']));
+            if($first){
+                $generatedAt=$payment['invoiceGeneratedAt']??null;
+                if(!$generatedAt&&isset($payment['serviceDate']))$generatedAt=$payment['recordedAt']??null;
+                $orders[]=['id'=>$payment['receiptNo']??'','generatedAt'=>$generatedAt??$payment['paymentDate'],'totalPaise'=>$payment['orderTotalPaise']??Wallet::paise($payment['amount'])]+array_intersect_key($payment,array_flip(['items','serviceDate','status']));
+            }
         }
         return $orders;
+    }
+    public static function earnedOrders(array $row):array {
+        $orders=[];
+        foreach(self::orders($row) as $order){
+            if(in_array(strtolower((string)($order['status']??'')),['cancelled','canceled','reversed','invalid','void'],true))continue;
+            $id=$order['id']??'';
+            if($id!==''&&isset($orders[$id]))continue;
+            if($id==='')$orders[]=$order;
+            else $orders[$id]=$order;
+        }
+        return array_values($orders);
+    }
+    public static function mealQuantities(array $order):array {
+        $meals=[];
+        foreach ($order['items']??[] as $item) {
+            $meal=strtolower((string)($item['mealType']??''));
+            $qty=filter_var($item['quantity']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if ($qty===false||!in_array($meal,['breakfast','lunch','dinner'],true)||
+                in_array(strtolower((string)($item['status']??'')),['cancelled','canceled','reversed','invalid','void'],true)) continue;
+            $key=$meal.'Qty';
+            $meals[$key]=($meals[$key]??0)+$qty;
+        }
+        return $meals;
     }
     public function listing(array $query=[]):array {
         $rows=$this->store->all('walkincustomers');
@@ -77,10 +104,6 @@ final class WalkIns {
         if(mb_strlen($notes)>500||mb_strlen($backdateReason)>300)throw new HttpError(400,'Notes or backdated-entry reason is too long');
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
         if($serviceDate!==null&&$serviceDate<$today&&$backdateReason==='')throw new HttpError(400,'Enter a reason for a backdated service date');
-        if($items){
-            $calculated=array_sum(array_column($items,'lineAmountPaise'));
-            if($calculated!==$total)throw new HttpError(400,'Order total does not match the meal quantities and rates');
-        }
         return $this->store->transaction(function()use($id,$received,$total,$type,$key,$method,$reference,$actor,$newOrder,$items,$serviceDate,$paymentDate,$notes,$backdateReason){
             $row=$this->store->get('walkincustomers',$id)??throw new HttpError(404,'Walk-in entry not found');
             $payments=self::payments($row);
@@ -92,6 +115,7 @@ final class WalkIns {
                 if(Wallet::paise($payment['amount'])!==$received||($payment['paymentMethod']??'')!==$method||($payment['orderTotalPaise']??$total)!==$total||($payment['reference']??'')!==$reference||($payment['items']??[])!==$items||($payment['serviceDate']??null)!==$serviceDate||substr((string)($payment['paymentDate']??''),0,10)!==($paymentDate??''))throw new HttpError(409,'This request ID was already used with different payment, date or meal details');
                 return success($row);
             }
+            if($items&&array_sum(array_column($items,'lineAmountPaise'))!==$total)throw new HttpError(400,'Order total does not match the meal quantities and rates');
             PaymentEvidence::assertUnused($this->store,$reference);
             $startingAt=(int)($row['orderPaymentStart']??0);
             $paid=array_sum(array_map(fn($payment)=>Wallet::paise($payment['amount']),array_slice($payments,$startingAt)));

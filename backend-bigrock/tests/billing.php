@@ -103,6 +103,31 @@ check($metrics['todayMeals']===4.0&&$metrics['todayMealAmount']===258.45&&$metri
 check($dash->get([],new DateTimeImmutable('2026-10-24T10:00:00+05:30'))[1]['todayMealAmount']==0);
 echo "PASS dashboard meal value: IST day boundary, custom/default prices, extras, saved charge including zero, day exclusion, unchanged count growth and independent collections.\n";
 
+// Daily financial growth uses actual earned meal revenue, independently of quantity.
+$mealGrowth=function(float $previousRevenue,float $currentRevenue,float $previousQty=47,float $currentQty=47):array{
+ $store=new BillingMemoryStore();$dashboard=new OMT\Dashboard($store);$person=$store->put('tiffins',['customerName'=>'Growth fixture','status'=>'Active'],true);
+ foreach([['2026-12-04',$previousQty,$previousRevenue],['2026-12-05',$currentQty,$currentRevenue]] as [$date,$quantity,$revenue])$store->put('dailyentries',['customer'=>$person['_id'],'date'=>$date,'lunchQty'=>$quantity,'walletBasis'=>['chargePaise'=>(int)round($revenue*100)]],true);
+ return $dashboard->get([],new DateTimeImmutable('2026-12-05T18:00:00+05:30'))[1];
+};
+$up=$mealGrowth(4080,4120);check($up['todayMeals']===47.0&&$up['growth']['meals']['percent']===0.0&&$up['mealRevenue']['difference']===40.0&&$up['growth']['mealRevenue']['percent']===0.98);
+$down=$mealGrowth(4120,4080);check($down['mealRevenue']['difference']===-40.0&&$down['growth']['mealRevenue']['percent']===-0.97);
+$same=$mealGrowth(4120,4120);check($same['mealRevenue']['difference']===0.0&&$same['growth']['mealRevenue']['percent']===0.0);
+$new=$mealGrowth(0,4120);check($new['growth']['mealRevenue']['percent']===null&&$new['growth']['mealRevenue']['note']==='New revenue · no previous baseline');
+$zero=$mealGrowth(4120,0);check($zero['growth']['mealRevenue']['percent']===-100.0);
+$none=$mealGrowth(0,0);check($none['growth']['mealRevenue']['percent']===null&&$none['growth']['mealRevenue']['note']==='No revenue in either period');
+$split=$mealGrowth(4120,4080,47,48);check($split['growth']['meals']['percent']===2.13&&$split['growth']['mealRevenue']['percent']===-0.97);
+echo "PASS mandatory meal-revenue growth: positive, negative, unchanged, zero baselines and quantity/revenue divergence. Synthetic only.\n";
+
+$combinedStore=new BillingMemoryStore();$combinedDash=new OMT\Dashboard($combinedStore);$regular=$combinedStore->put('tiffins',['customerName'=>'Combined fixture','status'=>'Active'],true);
+foreach([['2026-12-04',47,408000],['2026-12-05',47,412000]] as [$date,$quantity,$paise])$combinedStore->put('dailyentries',['customer'=>$regular['_id'],'date'=>$date,'lunchQty'=>$quantity,'walletBasis'=>['chargePaise'=>$paise]],true);
+$combinedStore->put('walkincustomers',['customerName'=>'Combined walk-in','unpaidOrders'=>[
+ ['id'=>'walk-yesterday','generatedAt'=>'2026-12-05T03:00:00Z','serviceDate'=>'2026-12-04','totalPaise'=>20000,'items'=>[['mealType'=>'Lunch','quantity'=>2,'ratePaise'=>10000,'lineAmountPaise'=>20000]]],
+ ['id'=>'walk-today','generatedAt'=>'2026-12-05T04:00:00Z','serviceDate'=>'2026-12-05','totalPaise'=>50000,'items'=>[['mealType'=>'Dinner','quantity'=>5,'ratePaise'=>10000,'lineAmountPaise'=>50000]]]
+]],true);
+$combined=$combinedDash->get([],new DateTimeImmutable('2026-12-05T18:00:00+05:30'))[1];
+check($combined['todayMeals']===52.0&&$combined['todayMealAmount']===4620.0&&$combined['mealRevenue']['regularRevenue']===4120.0&&$combined['mealRevenue']['walkInRevenue']===500.0&&$combined['mealRevenue']['previousCombinedRevenue']===4280.0&&$combined['growth']['mealRevenue']['percent']===7.94);
+echo "PASS regular plus Walk-in service-date meal counts and earned revenue reconcile without double counting. Synthetic only.\n";
+
 // Revenue uses the invoice generation date, with like-for-like previous-month cycles.
 $periodStore=new BillingMemoryStore();$periodDash=new OMT\Dashboard($periodStore);
 foreach([[2026,9,1,100],[2026,9,2,200],[2026,10,1,150],[2026,10,2,450],[2025,12,1,50],[2026,1,1,100]] as [$year,$month,$cycle,$amount]){

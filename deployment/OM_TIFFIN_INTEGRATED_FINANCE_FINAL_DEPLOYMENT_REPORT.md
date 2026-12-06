@@ -23,6 +23,7 @@ Status as of 5 December 2026 IST. Local implementation and verification are reco
 - **Verified locally**. An isolated MySQL instance with networking disabled accepted the classification update, treated the same plan as idempotent, restored the original classification on targeted rollback, and rejected an expense modified after preview. Amounts, dates, row counts, and protected metadata were checked.
 - **Verified CI checkpoint**. [BigRock CI #78](https://github.com/Barochiya/OM-Tiffin-Management-System/actions/runs/47506055696) succeeded for the original PR candidate. It supplied PHP to the full audit that could not run directly with the Windows PATH. The corrected candidate requires its own CI run.
 - **Verified correction**. Synthetic Walk-in creation and settlement count 16 stored meals across two orders, with the other two orders flagged for missing meal evidence. Synthetic November daily expenses of ₹3,390 and Monthly Adjustments of ₹18,000 reconcile to ₹21,390 operating expenses. December cash outflow remains ₹18,000.
+- **Verified corrected candidate**. [BigRock CI #79](https://github.com/Barochiya/OM-Tiffin-Management-System/actions/runs/47508306716) succeeded for `14eab595156f057f1ee518bd833d8c7e27ae164a`. The 37 headless-browser groups passed, and PDF, XLSX and CSV agreed on the daily, adjustment and operating totals.
 
 ## Historical classification
 
@@ -34,6 +35,31 @@ Use the verified active private runtime configuration and the exact release’s 
 
 ## BigRock release and production evidence
 
-**Partial authenticated preflight**. cPanel confirmed `current-release.txt` at `e7879b15906d95f60229d36f9e5cb93ecdbb02f8`, retained active and prior private release directories, the installed puller and enable marker, and the existing OM Tiffin deployment and backup jobs. Direct SSH stopped at strict host-key verification because the host key was unavailable locally. Server-side health, fresh backup, restore probe and protected fingerprints are pending.
+**Partial authenticated preflight**. cPanel confirmed `current-release.txt` at `e7879b15906d95f60229d36f9e5cb93ecdbb02f8`, retained active and prior public and private release directories, the installed puller and enable marker, and the existing OM Tiffin deployment and backup jobs. The active Apache rule routes the API to the file for the same `e7879b1` revision. Direct SSH stopped at strict host-key verification because the host key was unavailable locally. Server-side health, fresh backup, restore probe and protected fingerprints are pending.
 
 **Pending**. Release publication and checksum, BigRock activation, live screenshots, authenticated financial reconciliation, and the production integrity audit. The main-branch workflow can publish a release for automatic hosting activation, so authenticated preflight must pass before merging. This checkpoint did not deploy code or change production business records.
+
+## Resume checkpoint, 5 December 2026 IST
+
+- GitHub confirmed that PR #4 remains open and draft, with mergeable head `14eab595156f057f1ee518bd833d8c7e27ae164a` and base `e7879b15906d95f60229d36f9e5cb93ecdbb02f8`. CI #79 is completed successfully for that head.
+- The owner reported a successful production backup and isolated restore probe for 5 tables, 9,867 rows and 321 uploads. The probe reported `allValuesMatched=true` and `originalTablesModified=false`. The backup path, timestamp, archive checksums and live protected-data baseline remain pending server readback.
+- The authenticated BigRock cPanel opened successfully. The prepared read-only preflight checks the active and rollback release pairs, validates the saved backup and records live database fingerprints without exposing individual records. Classification, merge, activation and live reconciliation remain pending.
+
+## Owner-executed production preflight
+
+- The owner reported successful health for active release `e7879b15906d95f60229d36f9e5cb93ecdbb02f8` and rollback release `273ef33970824e191b5bfb28c3b6a023764d0b5d`, with 297,700,610,048 bytes free.
+- Backup capture `2026-12-05T10:18:47+00:00` passed all five archive checksums, 321 upload checksums and the configuration checksum. The live configuration matched the archived configuration at preflight.
+- The read-only production snapshot contained 9,871 rows compared with 9,867 in the checkpoint backup. `omt_collections` (48), `omt_outbox` (1,583) and `omt_unique_keys` (0) matched. `omt_documents` (5,976) and `omt_operations` (2,264) differed. These counts do not explain the underlying records.
+- `bigrock-pr4-record-audit.sh` compares the two changed tables by primary key in a read-only snapshot and reports additions, removals, modifications and operation-response correlations without sharing raw records. Results are pending owner execution. The discrepancy gate precedes classification, PR merge and activation, and a fresh backup and restore probe are required for the classification snapshot.
+
+### Record audit retry
+
+- The first owner execution returned `Could not read a verified snapshot`. That version used the same message for database, JSON and type failures, so the production cause remains unconfirmed.
+- Local PHP reproduced a type failure in the original parser on valid JSON `null`. The corrected audit distinguishes SQL `NULL`, JSON `null`, scalar and structured responses. It preserves the raw row comparison and uses only structured operation responses for correlation. Archive rows are verified against the manifest column layout and production-style base64 encoding. Errors now identify the failing stage and safe diagnostic codes without raw exception text.
+- Bash syntax, PHP 8.3 syntax and the isolated fixture passed. The fixture covered a gzipped archive, live row fingerprints, one addition, removal, modification and unchanged row, operation matching, nullable responses and invalid base64 rejection. Production audit results remain pending.
+
+### Checkpoint type failure
+
+- Two subsequent owner executions reported `checkpoint` / `TypeError` before the protected-row comparison. The old checkpoint combined several strict PHP calls under one stage and recorded neither a line number nor a failing check. The exact production statement cannot be recovered from that output.
+- Local PHP reproduced a `TypeError` at the old `hash_file('sha256', getenv(...))` call when the environment variable was absent. The corrected script resolves the fixed private configuration path inside PHP and sets the runtime environment after checkpoint validation. File reads, hashes, scan results and manifest fields are type-checked before use. Failures report the individual checkpoint stage and PHP line without raw values or exception text.
+- The paste-ready script passed Bash syntax, PHP 8.3 lint and the full isolated Bash-to-PHP execution. Production-format manifest and restore-verification fixtures covered the complete checkpoint, including missing environment state, missing configuration, changed configuration and an invalid manifest digest. No production audit result or data change has been recorded at this checkpoint.

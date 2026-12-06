@@ -136,3 +136,92 @@ Custom activity dates control service activity, receipt-date cash, and recorded 
 Task 14 R passed against an isolated filesystem with the actual release installer, a simulated concurrent record appended during health preflight, and application symlink rollback. Configuration, upload and simulated database bytes were preserved. Authenticated production backup integrity, restore and rollback proof remain open.
 
 GitHub publication requires a push to `main` or a manual workflow dispatch targeting `main`. PR validation uses a separate concurrency group. Draft PR #2 remains the approval and CI record.
+
+## Authorized BigRock preflight attempt
+
+The owner confirmed that the shared Hemadri Life Science BigRock account hosts OM Tiffin Service. The authenticated BigRock dashboard showed the shared Multi Domain Linux Hosting order. Its **Go To cPanel** shortcut opened the BigRock redirect page, then returned to the BigRock login screen. Owner authentication and a visible cPanel session are required to continue.
+
+GitHub still shows draft PR #2 unmerged at `051c6d0aa2576b143409f7f49c1d0ba6bb4d1632`. BigRock validation run #73 succeeded for that SHA. The active production revision, domain document root, private and public release targets, runtime compatibility, backups, restoration, and production rollback are pending authenticated verification. No release was published or activated during this attempt. No production or unrelated hosting resources were modified. Post-deployment screenshots and live financial verification are pending activation.
+
+## Authenticated preflight and verified backup
+
+After owner sign-in, cPanel confirmed the hosting user `maapn1f6` and the OM Tiffin domain root `/home1/maapn1f6/omtiffinservices.com/current`. The live symlink, Apache API rule and private release marker all selected `b3ec9aa9241c052b467f0e77341d05b144622cbf`. The installer uses the private release marker and public Apache rule as serving evidence. It validates a separate artifact manifest at installation.
+
+- The installed deployment script and all 48 packaged runtime files matched the release baseline after CRLF normalization.
+- PHP 8.3.37, Percona MySQL 8.0.46, Node 24.21.0, successful PHP health, and a repeatable-read, read-only database transaction were verified. The business database was `maapn1f6_omtiffin` with five InnoDB tables.
+- cPanel showed 17.18 GB used of the 100 GB account quota. The hosting filesystem had 28 GB available when checked.
+- The existing deployment marker and OM Tiffin cron puller were present. API, writes, workers and external messaging were enabled. Visitor analytics used a separate configured database with both expected tables reachable. Existing bill and receipt designs had UPI QR configuration and WhatsApp had credentials configured. No payment or message was sent.
+- The prior rollback pair `469240453a1103124417bc91a67d2122dd55a73e` was present and passed read-only health. The active `b3ec9aa` pair is the immediate rollback target for this release.
+- The private backup `/home1/maapn1f6/omtiffin-private/backups/2026-12-02T14-15-44Z-bde156ee` captured five business tables with 9,470 rows and all 309 private PDF uploads. The database restore probe reproduced all values in connection-local temporary tables. Original tables were untouched.
+- The code archive includes the active frontend, backend, renderer, symlink, release pointers and installer. Package and data checksums passed. All 309 PDF checksums and the private configuration checksum matched the backup manifest. The isolated application extraction matched the archive contents and modes after preserving permissions.
+- The authorized preflight used OM Tiffin resources beneath the verified public and private directories. No unrelated hosting settings or data were accessed for changes.
+
+PR #2 was merged as `273ef33970824e191b5bfb28c3b6a023764d0b5d` after preflight. GitHub compared the production merge against candidate `051c6d0aa2576b143409f7f49c1d0ba6bb4d1632` and reported zero file differences. Main-branch BigRock publication is run #74.
+
+## December 2, 2026 closeout checkpoint (IST)
+
+- Prior authenticated production marker: `273ef33970824e191b5bfb28c3b6a023764d0b5d`. The public home page returned HTTP 200 over HTTPS at 20:29 IST. The HTTP check does not identify the serving revision.
+- Visitor Analytics patch `fddef3c1874bf1f95421ead4cbe5d508b0e5606e` passed CI #75. PR #3 was extended with Daily Expenses and Monthly Report PDF candidate `438d4f05d4a31459a14a308fd10019b9e5190eed`.
+- [BigRock CI #76](https://github.com/Barochiya/OM-Tiffin-Management-System/actions/runs/46909200202) passed for the exact candidate, including PHP and financial snapshot tests, code-only install and rollback isolation, and document design tests. Release publication was skipped on the pull request.
+- Local lint, production build, three billing-cycle tests, and 37 fixture browser checks passed. The checks include 13 finance page widths, India-time year rollover, elapsed-date charts, and PDF snapshot/filter forwarding. A synthetic PDF was rendered and its updated summary and breakdown inspected.
+- Authenticated Computer Use stopped while switching to the installer log because it could not verify the current Windows browser URL. Current release pointers, installer recovery, scheduler, backup integrity and rollback readiness remain pending a fresh hosting preflight. The earlier backup and restore-probe evidence above is historical.
+- The merge and release activation are pending the hosting preflight. Production reconciliation, post-deployment feature verification, screenshots and data-integrity readback remain outstanding. This checkpoint made no production data changes.
+
+## BigRock production closeout, December 2, 2026 (IST)
+
+The production website is serving `e7879b15906d95f60229d36f9e5cb93ecdbb02f8` on BigRock. The previous production revision was `273ef33970824e191b5bfb28c3b6a023764d0b5d`. This section supersedes the pending status above.
+
+### Release and preflight evidence
+
+- Authenticated cPanel identified the expected hosting account and OM Tiffin public and private release folders. Before activation, the marker, public symlink, Apache revision-specific API rule and PHP entry agreed on `273ef339`. Its server-side health check passed.
+- The refreshed installer log ended with successful `273ef339` activation after earlier immutable-release errors. The verified deployment cron runs every 20 minutes and the deployment marker was enabled. The previous public and private application files were present and passed read-only health checks.
+- Backup `2026-12-02T14-15-44Z-bde156ee` passed the release and database archive checksum checks, the gzip integrity check and all 309 uploaded-file hash checks. Its stored restore probe matched all 9,470 rows across five tables using temporary tables and recorded that original tables were untouched.
+- [PR #3](https://github.com/Barochiya/OM-Tiffin-Management-System/pull/3) merged after preflight with exact candidate `438d4f05d4a31459a14a308fd10019b9e5190eed`. The merge has no file differences from that candidate. [Candidate CI #76](https://github.com/Barochiya/OM-Tiffin-Management-System/actions/runs/46909200202) and [publication run #77](https://github.com/Barochiya/OM-Tiffin-Management-System/actions/runs/46912475386) succeeded.
+- [The immutable BigRock release](https://github.com/Barochiya/OM-Tiffin-Management-System/releases/tag/bigrock-e7879b15906d95f60229d36f9e5cb93ecdbb02f8) was published at 20:46:53 IST. Its ZIP SHA-256 was `d43067b21a55abcf0df0d30fc3417e4099f5f079fe9c4d48b73d5d5ed01cc69a`, matching the published checksum and GitHub asset digest. The manifest identifies `omtiffinservices.com`, format 1, the exact merge SHA and `codeOnly: true`.
+- The existing BigRock `deploy.py` activated the verified release and exited 0. The active marker, public symlink and revision-specific Apache PHP entry now agree on `e7879b1`. Server-side health returned `OM_TIFFIN_RELEASE_HEALTH_OK`. The public homepage and all four Daily Expenses and Visitor Analytics JS/CSS assets returned HTTP 200 and matched the verified archive byte for byte.
+- Application-only rollback points to the retained `273ef339` public and private pair. That pair passed preflight health and no rollback switch was needed. Both releases remain intact.
+
+### Live application checks
+
+- The authenticated Daily Expenses page selected December 2026 and Both cycles, with activity dates December 1–31 IST. The simplified cards, reporting explanations, advanced details control and daily breakdown rendered. Both charts showed only elapsed dates, December 1–2. The captured narrow window shows the sticky header briefly overlaying part of the content while scrolling.
+- The authenticated Monthly Report PDF downloaded successfully with 11 pages. Its first two pages were rendered and inspected, and all 13 main and advanced summary values matched the selected-period production report.
+- The authenticated Visitor Analytics page showed the corrected navy header, readable title and privacy description, chart groups and metric cards. Today's visits, unique visitors and recently active each displayed zero at this observation. CSV export was disabled for this session and no export was attempted.
+
+![Live Daily Expenses date and cycle selection](../../PG_Vistaar/omtiffin-release-e7879b1/live-daily-expenses.jpg)
+
+![Live financial cards and explanations](../../PG_Vistaar/omtiffin-release-e7879b1/live-financial-cards.jpg)
+
+![Live elapsed-date charts](../../PG_Vistaar/omtiffin-release-e7879b1/live-elapsed-date-charts.jpg)
+
+![Live Visitor Analytics](../../PG_Vistaar/omtiffin-release-e7879b1/live-visitor-analytics.jpg)
+
+[Live PDF summary](../../PG_Vistaar/omtiffin-release-e7879b1/live-report-01.png) · [Live PDF tiffin and advanced details](../../PG_Vistaar/omtiffin-release-e7879b1/live-report-02.png)
+
+### Read-only production reconciliation
+
+December 1–31, 2026 IST, both billing cycles. Independent aggregates of source bills, payments, walk-ins and expenses matched the report inside one repeatable-read, read-only snapshot. The active release also matched an independent join of qualifying tiffin entries to invoice details.
+
+| Metric | Verified amount or quantity |
+| --- | ---: |
+| Generated customer bills including carry-forward | ₹180.00 |
+| Prior-period balance carried forward | ₹90.00 |
+| Current-period customer bill charges | ₹90.00 |
+| Qualifying walk-in invoiced revenue | ₹570.00 |
+| Current-period invoiced revenue | ₹660.00 |
+| Tiffins served | 98 (6 breakfast, 45 lunch, 47 dinner) |
+| Charged extra line items | 4, separate from meal quantities |
+| Tiffin earnings | ₹8,580.00 |
+| Tiffin charges covered by invoice details | ₹90.00 |
+| Pending bill generation | ₹8,490.00 |
+| Verified payments by receipt date | ₹15,900.00 |
+| Current outstanding receivables snapshot | ₹27,650.00 |
+| Recorded expenses | ₹8,724.00 |
+| Estimated business profit / loss | −₹144.00 |
+| Cash surplus / deficit | ₹7,176.00 |
+| Receipts against selected-period bills | ₹750.00 |
+| Invoice-based net earnings / loss | −₹8,064.00 |
+| Bill-linked receipts less expenses | −₹7,974.00 |
+
+The pre- and post-activation read-only probes agreed on the business-document count and all report aggregates. The live configuration SHA-256 matched across activation. The installer logged that the database, configuration and uploads were untouched. These checks verify the observed deployment baseline and its reported totals. They do not constitute a byte-for-byte production database audit.
+
+During shell setup, a clipboard retry sent stale prompt text to the remote shell. Visible shell responses rejected it as commands. Subsequent verification used direct key entry, and the configuration fingerprint, business-document count and financial aggregates matched across activation. No financial record edits, production restores, or external test messages were performed.

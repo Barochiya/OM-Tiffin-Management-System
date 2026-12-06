@@ -184,6 +184,8 @@ const todayCollection =
 
 const todayMeals =
   dashboard?.todayMeals ?? 0;
+const mealRevenue = dashboard?.mealRevenue || {};
+const formatAmount = amount => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(amount || 0);
       // ======================================
   // KPI CARDS
   // ======================================
@@ -245,12 +247,20 @@ const todayMeals =
   color: "text-orange-600",
   bg: "bg-orange-100",
   icon: <FaUtensils />,
-  subtitle: <>Meals Recorded Today<span data-dashboard-meal-value={Number(dashboard?.todayMealAmount ?? 0)} className="block mt-2 text-lg font-bold text-orange-600">₹{Number(dashboard?.todayMealAmount ?? 0).toLocaleString("en-IN", {maximumFractionDigits: 2})}<span className="ml-1 text-xs font-normal text-slate-500">Today’s meal value</span></span></>,
+  subtitle: <><span>Regular {mealRevenue.regularMeals ?? todayMeals} · Walk-in {mealRevenue.walkInMeals ?? 0}</span><span className="mt-1 block text-xs text-slate-500">Quantity change vs previous calendar day</span></>,
   growth: dashboard?.growth?.meals,
+},
+{
+  title: "Today's Meal Revenue",
+  value: formatAmount(mealRevenue.combinedRevenue ?? dashboard?.todayMealAmount ?? 0),
+  color: "text-emerald-700",
+  bg: "bg-emerald-100",
+  icon: <FaMoneyBillWave />,
+  subtitle: <><span data-dashboard-meal-value={Number(mealRevenue.combinedRevenue ?? dashboard?.todayMealAmount ?? 0)}>Regular {formatAmount(mealRevenue.regularRevenue)} · Walk-in {formatAmount(mealRevenue.walkInRevenue)}</span><span className="mt-1 block text-xs text-slate-500">Yesterday {formatAmount(mealRevenue.previousCombinedRevenue)} · Difference {formatAmount(mealRevenue.difference)}</span></>,
+  growth: {...dashboard?.growth?.mealRevenue,digits:2},
 },
 ];
 
-const formatAmount = amount => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(amount || 0);
 const finance = dashboard?.financialSummary;
 const financialCards = finance ? [
   {title:'Collection / Received payments', key:'directCollections', color:'text-blue-600', bg:'bg-blue-100', icon:<FaMoneyBillWave />, note:"Today's total collection (all receipts): " + formatAmount(todayCollection)},
@@ -262,7 +272,7 @@ const financialCards = finance ? [
 const displayedCards = finance ? [
   cards[0], financialCards[0], cards[2],
   {...cards[1],title:'Total Customers / Active',value:String(stats.totalCustomers || 0)+' / '+String(stats.activeCustomers || 0),subtitle:'Registered customers / Currently active'},
-  ...financialCards.slice(1), cards[5],
+  ...financialCards.slice(1), cards[6], cards[5],
 ] : cards;
 
   return (

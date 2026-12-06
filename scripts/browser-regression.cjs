@@ -19,12 +19,12 @@ const payment={_id:id,customer,bill,amount:125,paymentMethod:'Bank',paymentDate:
 const menu={_id:id,name:'Audit Both Meal',description:'Fixture only',mealType:'Both',price:80,isAvailable:true,sortOrder:1};
 const settings={websiteEnabled:true,plansEnabled:true,menuEnabled:true,onlineOrdersEnabled:true,inquiriesEnabled:true,customerLoginEnabled:true,testimonialsEnabled:true,faqEnabled:true,contactEnabled:true,lunchEnabled:true,dinnerEnabled:true};
 const chatFixture=[{_id:'a1',phoneNumber:'9876543210',customer:{customerName:'Alice Shah'},message:'Lunch plan question',type:'text',direction:'incoming',inboxStatus:'read',createdAt:'2026-10-08T08:00:00Z'},{_id:'a2',phoneNumber:'+91 9876543210',customer:{customerName:'Alice Shah'},message:'Confirm dinner',type:'text',direction:'incoming',inboxStatus:'unread',createdAt:'2026-10-08T09:00:00Z'},{_id:'a3',phoneNumber:'919876543210',customer:{customerName:'Alice Shah'},message:'Dinner confirmed',type:'text',direction:'outgoing',inboxStatus:'read',createdAt:'2026-10-08T09:01:00Z'},{_id:'b1',phoneNumber:'9123456780',customer:{customerName:'Bob Patel'},message:'Payment query',type:'text',direction:'incoming',inboxStatus:'unread',createdAt:'2026-10-08T10:00:00Z'}];
-const createdAt='2026-11-20T08:00:00Z';
+const createdAt=new Date().toISOString();
 const financeSummary={lunchQty:6,dinnerQty:4,breakfastQty:0,totalQty:10,chargedExtraItems:0,liveRevenuePaise:90000,generatedBillPaise:0,incomePaise:0,unbilledRevenuePaise:90000,collectionPaise:0,paymentReceivedPaise:0,outstandingPaise:0,expensePaise:50000,operatingResultPaise:40000,cashResultPaise:-50000,netEarningsPaise:-50000,cashAfterExpensesPaise:-50000};
 let financeReads=0;
 const walkRows=[
-  {_id:'walk-due',customerName:'Due Fixture',phone:'9000000001',totalPaise:40000,payments:[{receiptNo:'WI-1',amount:100,paymentMethod:'Cash',paymentDate:createdAt}],reviewStatus:'Not sent'},
-  {_id:'walk-paid',customerName:'Paid Fixture',phone:'9000000002',totalPaise:10000,payment:{receiptNo:'WI-2',amount:100,paymentMethod:'UPI',paymentDate:createdAt},reviewStatus:'sent',reviewSubmitted:true},
+  {_id:'walk-due',customerName:'Due Fixture',phone:'9000000001',totalPaise:40000,payments:[{receiptNo:'WI-1',amount:100,paymentMethod:'Cash',paymentDate:createdAt,approvedBy:'fixture'}],reviewStatus:'Not sent'},
+  {_id:'walk-paid',customerName:'Paid Fixture',phone:'9000000002',totalPaise:10000,payment:{receiptNo:'WI-2',amount:100,paymentMethod:'UPI',paymentDate:createdAt,approvedBy:'fixture'},reviewStatus:'sent',reviewSubmitted:true},
   {_id:'walk-new',customerName:'No Order Fixture',phone:'9000000003',reviewStatus:'Not sent'},
 ];
 const walletRows=['approve','reject'].map((action,index)=>({_id:`wallet-${action}`,name:'Fixture'+ 'LongName'.repeat(10),userId:'AUDIT',phone:'9000000001',amountPaise:10000,createdAt,status:'pending',screenshots:[{_id:`proof-${index}`,whatsappTimestamp:createdAt}]}));
@@ -34,7 +34,7 @@ const errors=[],writes=[],notificationReadCategories=new Set();
 async function check(name,fn){await fn();checks++;console.log('PASS '+name);}
 function fixture(url,method){
   const p=url.pathname.replace(/^\/api/,'');
-  if(p==='/walk-ins'&&method==='GET')return {success:true,data:walkRows};
+  if(p==='/walk-ins'&&method==='GET')return {success:true,data:{rows:walkRows,defaultRates:{Breakfast:60,Lunch:90,Dinner:100},dateBasis:{earnedRevenue:'serviceDate',collections:'paymentDate'}}};
   if(p==='/customer-portal/wallet'&&method==='GET')return {success:true,data:{active:true,balancePaise:12345,history:[]}};
   if(p==='/delivery-locations')return {success:true,data:[]};
   if(p==='/expense-categories'&&method==='GET')return {success:true,data:{revision:0,items:[
@@ -95,7 +95,7 @@ function fixture(url,method){
   if(p.startsWith('/payments/pending/')||p.startsWith('/payments/customer/'))return [bill];
   if(p.startsWith('/payments/'))return payment;
   if(p==='/dashboard/notifications')return {total:3,categories:[{id:'orders',title:'Website orders awaiting confirmation',count:2,path:'/website-orders'},{id:'reviews',title:'Reviews awaiting approval',count:1,path:'/website-reviews'}],unavailable:[],updatedAt:new Date().toISOString()};
-  if(p==='/dashboard')return {period:{label:url.searchParams.get('month')==='10'?'Oct 2026':url.searchParams.get('year')==='2026'?'2026':'All time',chartYear:2026},availableYears:[2026,2025],growth:{revenue:url.searchParams.get('year')==='all' || !url.searchParams.get('year') ? {percent:null,label:'All-time successful collections'} : {percent:-25,label:'vs previous month'},active:{percent:100,share:true,label:'of registered customers'}},stats:{totalCustomers:1,activeCustomers:1,totalRevenue:125,totalPending:124},todayCollection:125,todayMeals:2,revenueChart:[],recentPayments:[],pendingBills:[],topCustomers:[]};
+  if(p==='/dashboard')return {period:{label:url.searchParams.get('month')==='10'?'Oct 2026':url.searchParams.get('year')==='2026'?'2026':'All time',chartYear:2026},availableYears:[2026,2025],growth:{revenue:url.searchParams.get('year')==='all' || !url.searchParams.get('year') ? {percent:null,label:'All-time successful collections'} : {percent:-25,label:'vs previous month'},active:{percent:100,share:true,label:'of registered customers'},meals:{percent:0,label:'meal quantity vs previous calendar day'},mealRevenue:{percent:0.98,label:'actual earned meal revenue vs previous calendar day'}},stats:{totalCustomers:1,activeCustomers:1,totalRevenue:125,totalPending:124},todayCollection:125,todayMeals:52,todayMealAmount:4620,mealRevenue:{regularRevenue:4120,walkInRevenue:500,combinedRevenue:4620,previousCombinedRevenue:4580,difference:40,regularMeals:47,walkInMeals:5},revenueChart:[],recentPayments:[],pendingBills:[],topCustomers:[]};
   if(p==='/visitor-analytics/dashboard')return {success:true,enabled:true,fullIpAuthorized:false,metrics:{todayVisits:1,todayUnique:1,active:1,yesterday:0,week:1,month:1,new:1,returning:0,guest:1,customers:0,mobile:0,tablet:0,desktop:1,averageDurationSeconds:30},devices:[{label:'Desktop',value:1}],browsers:[{label:'Chrome',value:1}],operatingSystems:[{label:'Windows',value:1}],daily:[{day:'2026-11-26',value:1}],hourly:[],monthly:[],pages:[{label:'/',value:1}]};
   if(p==='/visitor-analytics/logs')return {success:true,page:1,total:1,totalPages:1,data:[{visitId:'audit-visitor-session',firstVisit:'2026-11-26T08:00:00Z',lastActivity:'2026-11-26T08:00:30Z',durationSeconds:30,entryPage:'/',lastPage:'/menu',ip:'192.0.***.***',customerId:null,customerName:null,kind:'guest',device:'Desktop',os:'Windows',browser:'Chrome 130',screen:'1440x900',viewport:'1440x800',orientation:'landscape',country:'Unknown',state:'Unknown',city:'Unknown',returning:false,active:true}]};
   if(p.startsWith('/barcodes'))return {success:true,barcode:customer.barcode,customer,items:[{customer,barcode:customer.barcode}]};
@@ -228,22 +228,25 @@ async function context(viewport,authenticated=true){
       const search=p.getByRole('searchbox',{name:'Search walk-in customers'});
       await search.fill('+91 (90000) 00002');await p.getByText('Paid Fixture',{exact:true}).waitFor();assert.equal(await due.count(),0);
       await search.fill('  dUe  ');await due.waitFor();assert.equal(await p.getByText('Paid Fixture',{exact:true}).count(),0);
-      await search.fill('');await p.getByLabel('Filter payment status').selectOption('pending');assert.equal(await p.getByRole('article').count(),1);
-      await due.getByText('Payment history (1)').click();await due.getByRole('button',{name:'Send Receipt'}).waitFor();
+      await search.fill('');await p.getByLabel('Filter payment status').selectOption('partial');await due.waitFor();assert.equal(await p.getByText('Paid Fixture',{exact:true}).count(),0);
+      await due.getByText('Payment history (1)').click();await due.getByRole('button',{name:'Send receipt'}).waitFor();
       await p.getByLabel('Filter payment status').selectOption('all');
-      const newOrder=p.getByRole('article').filter({hasText:'No Order Fixture'});
-      await newOrder.getByRole('button',{name:'Record Payment'}).click();
-      await newOrder.getByLabel('Payment type').selectOption('Pending');await newOrder.getByLabel('Total amount').fill('400');
-      await newOrder.getByLabel('Lunch quantity').fill('8');
-      await newOrder.getByLabel('Dinner quantity').fill('2');
+      await p.getByLabel('Service date range').selectOption('all');
+      await p.getByLabel('Existing customer').selectOption('walk-new');await p.getByRole('button',{name:'New order'}).first().click();
+      const order=p.locator('form').filter({hasText:'Premium order entry'});
+      await order.getByLabel('Payment status').selectOption('Pending');
+      await order.getByLabel('Lunch quantity').fill('2');
+      await order.getByRole('button',{name:'Add another meal item'}).click();
+      await order.getByLabel('Breakfast quantity').fill('2');await order.getByLabel('Breakfast rate').fill('110');
       const before=writes.length;
-      await newOrder.getByRole('button',{name:'Save pending order'}).click();
-      await p.getByText('Order saved as pending. No payment or receipt created.').waitFor();
+      await order.getByRole('button',{name:'Save Walk-in Order'}).click();
+      await p.getByText('Walk-in order saved as unpaid.').waitFor();
       const calls=writes.slice(before).filter(r=>r.path.startsWith('/api/walk-ins'));
       assert.equal(calls.length,1);assert.equal(calls[0].method,'POST');assert.equal(calls[0].path,'/api/walk-ins/walk-new/payment');
       const {requestId,...payload}=JSON.parse(calls[0].body);
       assert.match(requestId,/^[a-f0-9-]{36}$/i);
-      assert.deepEqual(payload,{newOrder:false,amount:'0',total:'400',type:'Pending',method:'Cash',reference:'',items:[{mealType:'Lunch',quantity:8},{mealType:'Dinner',quantity:2}]});
+      assert.equal(payload.newOrder,false);assert.equal(payload.amount,'0');assert.equal(payload.total,'400');assert.equal(payload.type,'Pending');assert.equal(payload.method,'Cash');assert.equal(payload.reference,'');assert.equal(payload.settlement,false);
+      assert.match(payload.serviceDate,/^\d{4}-\d{2}-\d{2}$/);assert.equal(payload.paymentDate,payload.serviceDate);assert.deepEqual(payload.items,[{mealType:'Lunch',quantity:2,rate:'90'},{mealType:'Breakfast',quantity:2,rate:'110'}]);
     }finally{await ctx.close();}
   });
   await check('wallet review needs loaded evidence; only explicit approval or rejection calls decision API',async()=>{
@@ -299,7 +302,7 @@ async function context(viewport,authenticated=true){
       try{
         const p=await ctx.newPage();
         for(const [view,heading,control] of [
-          ['walk-ins','Walk-in Customers',p.getByLabel('Filter payment status')],
+          ['walk-ins','Walk-in Orders',p.getByLabel('Filter payment status')],
           ['wallet-payment-approvals','Wallet Payment Approvals',p.getByRole('textbox',{name:'Reference (optional) or reason for rejection'}).first()],
         ]){
           await p.goto(`${base}/customers?view=${view}`);

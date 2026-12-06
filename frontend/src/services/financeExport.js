@@ -16,7 +16,7 @@ export function financeSheets(report){
  return {
   Summary:[['Metric','Value'],['From',report.dateRange.from],['Through',report.dateRange.to],['Billing cycle',report.cycle ?? 'Both'],['Snapshot',report.snapshot],
    ['Daily operating expenses',rupees(summary.dailyExpensePaise??summary.expensePaise)],['Monthly adjustments',rupees(summary.monthlyAdjustmentPaise)],
-   ...moneyFields.map(([label,key])=>[label,rupees(summary[key])]),['Recorded tiffins',summary.totalQty],['Walk-in orders without meal counts',summary.walkInOrders],
+   ...moneyFields.map(([label,key])=>[label,rupees(summary[key])]),['Recorded tiffins',summary.totalQty],['Walk-in orders without meal counts',summary.walkInMissingMeals],
    ['Expenses with unverified payment dates',report.missingExpensePaymentEvidence]],
   Categories:[['Category','Subcategory','Expenses (INR)','Entries','Recorded quantities'],
    ...report.categoryBreakdown.map(row=>[row.categoryName,row.subcategoryName || 'Legacy / Unclassified',rupees(row.amountPaise),row.count,Object.entries(row.quantities).map(([unit,value])=>value/1000+' '+unit).join(', ')])],

@@ -17,7 +17,7 @@ final class WalkIns {
         }
         return $orders;
     }
-    public function listing():array {
+    public function listing(array $query=[]):array {
         $rows=$this->store->all('walkincustomers');
         $deliveries=sorted($this->store->all('reviewinvitationdeliveries'),['createdAt'=>-1]);
         foreach($rows as &$row){
@@ -31,18 +31,27 @@ final class WalkIns {
             $row['reviewSubmitted']=!empty($invite['submittedAt']);
         }
         unset($row);
-        return success(sorted($rows,['createdAt'=>-1]));
+        $prices=sorted($this->store->all('prices'),['createdAt'=>-1])[0]??[];
+        $defaults=[];
+        foreach(['Breakfast'=>'breakfast','Lunch'=>'lunch','Dinner'=>'dinner'] as $label=>$key){
+            if(isset($prices[$key])&&is_numeric($prices[$key]))$defaults[$label]=(float)$prices[$key];
+        }
+        return success(['rows'=>sorted($rows,['createdAt'=>-1]),'defaultRates'=>$defaults,'dateBasis'=>[
+            'earnedRevenue'=>'serviceDate','collections'=>'paymentDate','entryAudit'=>'generatedAt'
+        ]]);
     }
     public function add(array $body,string $actor):array {
         $name=trim(preg_replace('/\s+/u',' ',(string)($body['name']??''))??'');
         $phone=preg_replace('/\D/','',(string)($body['phone']??''));
         if(strlen($phone)===12&&str_starts_with($phone,'91'))$phone=substr($phone,2);
-        if($name===''||strlen($name)>240||!preg_match('/^[6-9]\d{9}$/D',$phone))throw new HttpError(400,'Enter a name and valid Indian mobile number');
-        return $this->store->transaction(function()use($name,$phone,$actor){
+        if(strlen($name)>240||($phone!==''&&!preg_match('/^[6-9]\d{9}$/D',$phone)))throw new HttpError(400,'Enter a valid Indian mobile number or leave it blank');
+        $anonymous=$name===''&&$phone==='';$name=$name?:'Walk-in Customer';
+        return $this->store->transaction(function()use($name,$phone,$actor,$anonymous){
             $this->store->prepareWalkInCollection();
-            $existing=$this->store->first('walkincustomers',fn($row)=>($row['phone']??null)===$phone);
+            $existing=$phone!==''?$this->store->first('walkincustomers',fn($row)=>($row['phone']??null)===$phone):($anonymous?$this->store->first('walkincustomers',fn($row)=>($row['anonymousWalkIn']??false)===true):null);
             if($existing)return success($existing);
-            return success($this->store->put('walkincustomers',['customerName'=>$name,'phone'=>$phone,'createdBy'=>$actor],true),null,201);
+            $document=['customerName'=>$name,'createdBy'=>$actor];if($phone!=='')$document['phone']=$phone;if($anonymous)$document['anonymousWalkIn']=true;
+            return success($this->store->put('walkincustomers',$document,true),null,201);
         });
     }
     public function approve(string $id,array $body,string $actor):array {
@@ -61,15 +70,26 @@ final class WalkIns {
         if(!in_array($type,['Advance','Partial','Full','Pending'],true)||!is_string($key)||!preg_match('/^[a-f0-9-]{36}$/iD',$key))throw new HttpError(400,'Invalid payment type or request ID');
         $newOrder=($body['newOrder']??false)===true;
         $items=self::mealItems($body['items']??[]);
-        return $this->store->transaction(function()use($id,$received,$total,$type,$key,$method,$reference,$actor,$newOrder,$items){
+        $serviceDate=self::businessDate($body['serviceDate']??null,'service date');
+        $paymentDate=$pending?null:(self::businessDate($body['paymentDate']??null,'payment date')??(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d'));
+        $notes=trim((string)($body['notes']??''));
+        $backdateReason=trim((string)($body['backdateReason']??''));
+        if(mb_strlen($notes)>500||mb_strlen($backdateReason)>300)throw new HttpError(400,'Notes or backdated-entry reason is too long');
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        if($serviceDate!==null&&$serviceDate<$today&&$backdateReason==='')throw new HttpError(400,'Enter a reason for a backdated service date');
+        if($items){
+            $calculated=array_sum(array_column($items,'lineAmountPaise'));
+            if($calculated!==$total)throw new HttpError(400,'Order total does not match the meal quantities and rates');
+        }
+        return $this->store->transaction(function()use($id,$received,$total,$type,$key,$method,$reference,$actor,$newOrder,$items,$serviceDate,$paymentDate,$notes,$backdateReason){
             $row=$this->store->get('walkincustomers',$id)??throw new HttpError(404,'Walk-in entry not found');
             $payments=self::payments($row);
             foreach($row['unpaidOrders']??[]as $order)if(($order['id']??'')===$key){
-                if($received!==0||$type!=='Pending'||$order['totalPaise']!==$total||($order['items']??[])!==$items)throw new HttpError(409,'This request was already used for a different order');
+                if($received!==0||$type!=='Pending'||$order['totalPaise']!==$total||($order['items']??[])!==$items||($order['serviceDate']??null)!==$serviceDate)throw new HttpError(409,'This request was already used for a different order');
                 return success($row);
             }
             foreach($payments as $payment)if(($payment['requestId']??null)===$key){
-                if(Wallet::paise($payment['amount'])!==$received||($payment['paymentMethod']??'')!==$method||($payment['orderTotalPaise']??$total)!==$total||($payment['reference']??'')!==$reference||($payment['items']??[])!==$items)throw new HttpError(409,'This request ID was already used with different payment or meal details');
+                if(Wallet::paise($payment['amount'])!==$received||($payment['paymentMethod']??'')!==$method||($payment['orderTotalPaise']??$total)!==$total||($payment['reference']??'')!==$reference||($payment['items']??[])!==$items||($payment['serviceDate']??null)!==$serviceDate||substr((string)($payment['paymentDate']??''),0,10)!==($paymentDate??''))throw new HttpError(409,'This request ID was already used with different payment, date or meal details');
                 return success($row);
             }
             PaymentEvidence::assertUnused($this->store,$reference);
@@ -84,6 +104,9 @@ final class WalkIns {
             }
             if($items&&(isset($row['totalPaise'])||$paid>0))throw new HttpError(400,'Meal details can only be recorded when starting an order');
             $mealDetails=$items?['items'=>$items]:[];
+            if($serviceDate!==null)$mealDetails['serviceDate']=$serviceDate;
+            if($notes!=='')$mealDetails['notes']=$notes;
+            if($backdateReason!=='')$mealDetails['backdateReason']=$backdateReason;
             if($type==='Pending'){
                 if(isset($row['totalPaise'])||$paid>0||$reference!=='')throw new HttpError(400,'Use Pending only for a new unpaid order, without a payment reference');
                 $at=gmdate(DATE_ATOM);$row['totalPaise']=$total;$row['currentUnpaidOrderId']=$key;$row['currentOrderGeneratedAt']=$at;
@@ -95,7 +118,7 @@ final class WalkIns {
             if((isset($row['totalPaise'])&&$row['totalPaise']!==$total)||(!isset($row['totalPaise'])&&$paid>0)||$received>$due||($type==='Full')!==($received===$due))throw new HttpError(400,'Check the total, outstanding amount and payment type');
             $row['totalPaise']=$total;
             $payments[]=['requestId'=>$key,'type'=>$type,'receiptNo'=>'WI-'.strtoupper($id).'-'.(count($payments)+1),'amount'=>$received/100,'paymentMethod'=>$method,
-                'paymentDate'=>gmdate(DATE_ATOM),'reference'=>$reference,'approvedBy'=>$actor,'remainingPaise'=>$due-$received,'orderTotalPaise'=>$total,'paidAfterPaise'=>$paid+$received]+$mealDetails;
+                'paymentDate'=>$paymentDate,'recordedAt'=>gmdate(DATE_ATOM),'reference'=>$reference,'approvedBy'=>$actor,'remainingPaise'=>$due-$received,'orderTotalPaise'=>$total,'paidAfterPaise'=>$paid+$received]+$mealDetails;
             if(!empty($row['currentUnpaidOrderId'])){$last=array_key_last($payments);$payments[$last]['unpaidOrderId']=$row['currentUnpaidOrderId'];$payments[$last]['invoiceGeneratedAt']=$row['currentOrderGeneratedAt'];}
             $row['payments']=$payments;
             $row=$this->store->put('walkincustomers',$row);
@@ -109,17 +132,29 @@ final class WalkIns {
         foreach ($items as $item) {
             $type=$item['mealType']??null;
             $quantity=$item['quantity']??null;
+            $rate=$item['rate']??null;
             if (!in_array($type,['Breakfast','Lunch','Dinner'],true)||isset($quantities[$type])||
-                !is_int($quantity)||$quantity<1||$quantity>9999) {
-                throw new HttpError(400,'Enter a whole quantity from 1 to 9999 for each distinct meal type');
+                !is_int($quantity)||$quantity<1||$quantity>9999||!is_scalar($rate)||
+                !preg_match('/^\d{1,6}(?:\.\d{1,2})?$/D',(string)$rate)) {
+                throw new HttpError(400,'Enter a whole quantity and a valid rate for each distinct meal type');
             }
-            $quantities[$type]=$quantity;
+            $ratePaise=Wallet::paise($rate);
+            $quantities[$type]=['quantity'=>$quantity,'ratePaise'=>$ratePaise,'lineAmountPaise'=>$quantity*$ratePaise];
         }
         $canonical=[];
         foreach (['Breakfast','Lunch','Dinner'] as $type) {
-            if (isset($quantities[$type])) $canonical[]=['mealType'=>$type,'quantity'=>$quantities[$type]];
+            if (isset($quantities[$type])) $canonical[]=['mealType'=>$type]+$quantities[$type];
         }
         return $canonical;
+    }
+
+    private static function businessDate(mixed $value,string $label):?string {
+        if($value===null||$value==='')return null;
+        if(!is_string($value))throw new HttpError(400,'Choose a valid '.$label);
+        $date=\DateTimeImmutable::createFromFormat('!Y-m-d',$value,new \DateTimeZone('Asia/Kolkata'));
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        if(!$date||$date->format('Y-m-d')!==$value||$value>$today)throw new HttpError(400,'Choose a valid '.$label.' that is not in the future');
+        return $value;
     }
 
     public function sendPayment(string $id, array $body): array {

@@ -75,7 +75,7 @@ final class Expenses {
             foreach(WalkIns::orders($person)as $order){
                 $billDay=$this->receiptDay($order['generatedAt']);
                 $day=$this->receiptDay($order['serviceDate']??$order['generatedAt']);
-                $c=(int)substr($billDay,8,2)<=15?1:2;
+                $c=(int)substr($day,8,2)<=15?1:2;
                 if (in_array(strtolower($order['status']??''),['cancelled','canceled','reversed','invalid','void'],true)) continue;
                 if(isset($allOrders[$order['id']]))continue;
                 $allOrders[$order['id']]=$order;
@@ -89,8 +89,8 @@ final class Expenses {
                     $days[$day]['walkInQty']+=array_sum($meals);
                     $days[$day]['totalQty']+=array_sum($meals);
                 }
-                if(!$matches(substr($billDay,0,4),substr($billDay,5,2),$c))continue;$orders[$order['id']]=$order;
-                $data['revenue'][]=['invoice'=>$order['id'],'billId'=>$order['id'],'customer'=>$person['_id'],'generatedAt'=>$order['generatedAt'],'grossAmount'=>$order['totalPaise']/100,'year'=>(int)substr($billDay,0,4),'month'=>(int)substr($billDay,5,2),'cycle'=>$c,'receivedPaise'=>0,'carryPaise'=>0];}
+                if(!$matches(substr($day,0,4),substr($day,5,2),$c))continue;$orders[$order['id']]=$order;
+                $data['revenue'][]=['invoice'=>$order['id'],'billId'=>$order['id'],'customer'=>$person['_id'],'generatedAt'=>$order['generatedAt'],'serviceDate'=>$order['serviceDate']??null,'grossAmount'=>$order['totalPaise']/100,'year'=>(int)substr($day,0,4),'month'=>(int)substr($day,5,2),'cycle'=>$c,'receivedPaise'=>0,'carryPaise'=>0];}
             $currentOrder=null;foreach(WalkIns::payments($person)as $index=>$payment){if(empty($payment['approvedBy']))continue;
                 $day=$this->receiptDay($payment['paymentDate']??null);
                 $amount=Wallet::paise($payment['amount']);
@@ -98,10 +98,10 @@ final class Expenses {
                 if(isset($days[$day])&&$amount>0){
                     $days[$day]['paymentReceivedPaise']+=$amount;
                     $days[$day]['walkInReceiptsPaise']+=$amount;
-                    $originalDay=$this->receiptDay($allOrders[$orderId]['generatedAt']??null);
+                    $originalDay=$this->receiptDay($allOrders[$orderId]['serviceDate']??$allOrders[$orderId]['generatedAt']??null);
                     $data['actualReceipts'][]=['id'=>$payment['receiptNo']??$person['_id'].'-'.$index,'kind'=>'walk-in-payment','customer'=>$person['_id'],'billId'=>$orderId,'invoice'=>$orderId,'year'=>$originalDay?(int)substr($originalDay,0,4):null,'month'=>$originalDay?(int)substr($originalDay,5,2):null,'cycle'=>$originalDay?((int)substr($originalDay,8,2)<=15?1:2):null,'amountPaise'=>$amount,'receivedAt'=>$payment['paymentDate'],'method'=>$payment['paymentMethod']??null,'reference'=>$payment['reference']??null];
                 }
-                if(!isset($orders[$orderId]))continue;$date=new \DateTimeImmutable($orders[$orderId]['generatedAt']);$c=(int)$date->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('j')<=15?1:2;
+                if(!isset($orders[$orderId]))continue;$date=new \DateTimeImmutable($orders[$orderId]['serviceDate']??$orders[$orderId]['generatedAt']);$c=(int)$date->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('j')<=15?1:2;
                 $data['collections'][]=['id'=>$payment['receiptNo']??'','customer'=>$person['_id'],'invoice'=>$orderId,'billId'=>$orderId,'receivedAt'=>$payment['paymentDate'],'amount'=>$payment['amount'],'kind'=>'walk-in-payment','reference'=>$payment['reference']??'','cycle'=>$c];}
         }
         $received=[];foreach($data['collections']as $row)$received[$row['billId']]=($received[$row['billId']]??0)+Wallet::paise($row['amount']);

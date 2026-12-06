@@ -49,7 +49,7 @@ final class Router {
         $announcements=new Announcements($store);
         $reviews=new ReviewInvitations($store,$settings);
         $walkIns=new WalkIns($store);
-        $this->route('GET','/walk-ins','admin',fn()=>$walkIns->listing());
+        $this->route('GET','/walk-ins','admin',fn($p,$q)=>$walkIns->listing($q));
         $this->route('POST','/walk-ins','admin',fn($p,$q,$b,$u)=>$walkIns->add($b,$u['_id']));
         $this->route('POST','/walk-ins/:id/payment','admin',fn($p,$q,$b,$u)=>$walkIns->approve($p['id'],$b,$u['_id']));
         $this->route('POST','/walk-ins/:id/payment/send','admin',fn($p,$q,$b)=>$walkIns->sendPayment($p['id'],$b));

@@ -109,13 +109,13 @@ $mealGrowth=function(float $previousRevenue,float $currentRevenue,float $previou
  foreach([['2026-12-04',$previousQty,$previousRevenue],['2026-12-05',$currentQty,$currentRevenue]] as [$date,$quantity,$revenue])$store->put('dailyentries',['customer'=>$person['_id'],'date'=>$date,'lunchQty'=>$quantity,'walletBasis'=>['chargePaise'=>(int)round($revenue*100)]],true);
  return $dashboard->get([],new DateTimeImmutable('2026-12-05T18:00:00+05:30'))[1];
 };
-$up=$mealGrowth(4080,4120);check($up['todayMeals']===47.0&&$up['growth']['meals']['percent']===0.0&&$up['mealRevenue']['difference']===40.0&&$up['growth']['mealRevenue']['percent']===0.98);
-$down=$mealGrowth(4120,4080);check($down['mealRevenue']['difference']===-40.0&&$down['growth']['mealRevenue']['percent']===-0.97);
-$same=$mealGrowth(4120,4120);check($same['mealRevenue']['difference']===0.0&&$same['growth']['mealRevenue']['percent']===0.0);
+$up=$mealGrowth(4080,4120);check((float)$up['todayMeals']===47.0&&(float)$up['growth']['meals']['percent']===0.0&&(float)$up['mealRevenue']['difference']===40.0&&(float)$up['growth']['mealRevenue']['percent']===0.98);
+$down=$mealGrowth(4120,4080);check((float)$down['mealRevenue']['difference']===-40.0&&(float)$down['growth']['mealRevenue']['percent']===-0.97);
+$same=$mealGrowth(4120,4120);check((float)$same['mealRevenue']['difference']===0.0&&(float)$same['growth']['mealRevenue']['percent']===0.0);
 $new=$mealGrowth(0,4120);check($new['growth']['mealRevenue']['percent']===null&&$new['growth']['mealRevenue']['note']==='New revenue · no previous baseline');
-$zero=$mealGrowth(4120,0);check($zero['growth']['mealRevenue']['percent']===-100.0);
+$zero=$mealGrowth(4120,0);check((float)$zero['growth']['mealRevenue']['percent']===-100.0);
 $none=$mealGrowth(0,0);check($none['growth']['mealRevenue']['percent']===null&&$none['growth']['mealRevenue']['note']==='No revenue in either period');
-$split=$mealGrowth(4120,4080,47,48);check($split['growth']['meals']['percent']===2.13&&$split['growth']['mealRevenue']['percent']===-0.97);
+$split=$mealGrowth(4120,4080,47,48);check((float)$split['growth']['meals']['percent']===2.13&&(float)$split['growth']['mealRevenue']['percent']===-0.97);
 echo "PASS mandatory meal-revenue growth: positive, negative, unchanged, zero baselines and quantity/revenue divergence. Synthetic only.\n";
 
 $combinedStore=new BillingMemoryStore();$combinedDash=new OMT\Dashboard($combinedStore);$regular=$combinedStore->put('tiffins',['customerName'=>'Combined fixture','status'=>'Active'],true);

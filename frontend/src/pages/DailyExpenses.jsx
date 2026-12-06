@@ -16,8 +16,10 @@ function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{const element=dialog.current,opener=document.activeElement;element.showModal();return()=>{element.close();if(opener?.isConnected)opener.focus();};},[]);
  const items=catalog?.items || [];
- const mains=items.filter(item=>item.parent===null&&item.id!=='payroll'&&((item.active&&items.some(child=>child.parent===item.id&&child.active))||item.id===entry?.category));
- const subcategories=items.filter(item=>item.parent===form.category&&(item.active||item.id===entry?.subcategory));
+ const mains=items.filter(item=>item.parent===null&&item.id!=='payroll'&&(item.active||item.id===entry?.category));
+ const activeChildren=items.filter(item=>item.parent===form.category&&item.active);
+ const historicalChild=form.category===entry?.category?entry?.subcategory:null;
+ const subcategories=items.filter(item=>item.parent===form.category&&(item.active||item.id===historicalChild));
  const legacy=entry&&!entry.subcategory&&form.category===entry.category;
  const change=event=>{
   const {name,value}=event.target;
@@ -45,8 +47,8 @@ function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
       {entry&&!mains.some(item=>item.id===entry.category)&&<option value={entry.category}>{categories[entry.category] || entry.category}</option>}
       {mains.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
      </select></label>
-     <label className="text-sm font-semibold">Subcategory<select aria-label="Subcategory" name="subcategory" value={form.subcategory} onChange={change} required={!legacy} disabled={!form.category} className={field}>
-      <option value="">{legacy?'Keep original classification':'Choose subcategory'}</option>
+     <label className="text-sm font-semibold">Subcategory<select aria-label="Subcategory" name="subcategory" value={form.subcategory} onChange={change} required={!legacy&&activeChildren.length>0} disabled={!subcategories.length} className={field}>
+      <option value="">{legacy?'Keep original classification':subcategories.length?'Choose subcategory':'No available subcategories'}</option>
       {subcategories.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
      </select></label>
     </div>
@@ -92,10 +94,11 @@ export default function DailyExpenses(){
   finally{if(current===version.current&&!quiet){foreground.current=false;setLoading(false);}}
  },[filters]);
  useEffect(()=>{load();let running=false;const refresh=async()=>{if(document.hidden||running)return;running=true;try{await load({quiet:true});}finally{running=false;}};const timer=setInterval(refresh,30000);window.addEventListener('focus',refresh);return()=>{version.current++;clearInterval(timer);window.removeEventListener('focus',refresh);};},[load]);
+ const updateCatalog=useCallback(next=>setCatalog(current=>!current||next.revision>=current.revision?next:current),[]);
  const loadCatalog=useCallback(async()=>{
-  try{setCatalog((await getExpenseCategories()).data);}
+  try{updateCatalog((await getExpenseCategories()).data);}
   catch(failure){setError(failure.response?.data?.message || 'Unable to load expense categories.');}
- },[]);
+ },[updateCatalog]);
  useEffect(()=>{loadCatalog();window.addEventListener('focus',loadCatalog);return()=>window.removeEventListener('focus',loadCatalog);},[loadCatalog]);
  const summary=report?.summary || {},categories=report?.categories || {};
  const entries=useMemo(()=>{const needle=search.trim().toLowerCase();return (report?.entries || []).filter(row=>!needle||[row.title,row.note,row.categoryName,row.subcategoryName,row.paymentMethod,row.date].some(value=>String(value || '').toLowerCase().includes(needle)));},[report,search]);
@@ -152,7 +155,7 @@ export default function DailyExpenses(){
  ];
  return <main className="daily-expenses mx-auto max-w-7xl space-y-6 p-2 sm:p-5">
   <header className="expense-hero rounded-3xl bg-gradient-to-r from-slate-900 via-blue-900 to-blue-700 p-6 text-white shadow-lg sm:p-8"><div className="flex flex-wrap items-center justify-between gap-4"><h1 className="text-3xl font-bold">Daily Expenses & Earnings</h1><div className="flex flex-wrap gap-2"><button type="button" disabled={!catalog} onClick={()=>{setManaging(value=>!value);loadCatalog();}} aria-expanded={managing} className="rounded-xl border border-blue-300 px-4 py-3 text-sm font-semibold">Manage Expense Categories</button><button type="button" disabled={!report||!catalog||loading} onClick={()=>setSelected({mode:'add'})} className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-blue-800 shadow disabled:opacity-50"><Plus size={18}/>Add expense</button></div></div></header>
-  {managing&&catalog&&<CategoryManager catalog={catalog} onSaved={setCatalog} onReload={loadCatalog}/>}
+  {managing&&catalog&&<CategoryManager catalog={catalog} onSaved={next=>{updateCatalog(next);load();}} onReload={loadCatalog}/>}
   <section aria-label="Expense report controls" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="mr-auto text-sm font-semibold">Report month<input type="month" value={month} max={getBusinessDate().slice(0,7)} min="2000-01" onChange={event=>{if(event.target.value)setMonth(event.target.value);}} className={field}/></label><label className="text-sm font-semibold">Billing cycle<select aria-label="Billing cycle" value={cycle} onChange={event=>setCycle(event.target.value)} className={field}><option value="all">Both cycles</option><option value="1">Cycle 1 · 1st–15th</option><option value="2">Cycle 2 · 16th–month end</option></select></label><button type="button" disabled={loading} onClick={load} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50"><RefreshCw size={16}/>{loading?'Loading…':'Refresh'}</button><button type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download('pdf')} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/>{exporting?'Preparing…':'Download PDF'}</button>{['xlsx','csv'].map(format=><button key={format} type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download(format)} className="rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Download {format==='xlsx'?'Excel':'CSV'}</button>)}</section>
   {error&&<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
   <form className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4" onSubmit={event=>{
@@ -182,7 +185,7 @@ export default function DailyExpenses(){
     <MetricCards items={advanced}/>
   </details>
   {(summary.unpricedEntries>0||summary.uncertainCoverageEntries>0)&&<p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">Partial totals. {summary.unpricedEntries} entries lack historical pricing evidence and {summary.uncertainCoverageEntries} have unresolved invoice coverage. See the entry details below.</p>}
-  {!!(report?.daily?.length||report?.monthlyAdjustments?.length)&&<DailyFinanceBreakdown key={report.dateRange.from+'-'+report.dateRange.to} daily={report.daily} monthlyAdjustments={report.monthlyAdjustments} today={getBusinessDate()} summary={summary} money={money}/>}
+  {!!(report?.daily?.length||report?.monthlyAdjustments?.length||report?.pgCharges?.length)&&<DailyFinanceBreakdown key={report.dateRange.from+'-'+report.dateRange.to} daily={report.daily} entries={report.entries} monthlyAdjustments={report.monthlyAdjustments} pgCharges={report.pgCharges} today={getBusinessDate()} summary={summary} money={money}/>}
   {summary.walkInMissingMeals>0&&<p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950">{summary.walkInMissingMeals} walk-in orders on the selected dates have no verified meal quantities. Their values are included in earnings.</p>}
   {report?.missingExpensePaymentEvidence>0&&<p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950">{report.missingExpensePaymentEvidence} operating expense entries have unverified payment dates and are excluded from cash outflow.</p>}
   <FinanceDetail report={report} catalog={catalog} filters={expenseFilters} onFilters={setExpenseFilters}/>
@@ -210,7 +213,7 @@ function FinanceDetail({report,catalog,filters,onFilters}){
     <label className="text-sm font-semibold">Entry status<select value={filters.status||''} onChange={event=>selection('status',event.target.value)} className={field}><option value="">All statuses</option><option value="active">Active</option><option value="cancelled">Cancelled</option></select></label>
    </div>
    {groups.length?<ul className="grid gap-4 md:grid-cols-2">{groups.map(row=><li key={row.category+'/'+row.subcategory} className="min-w-0 text-sm">
-    <div className="flex flex-wrap items-baseline justify-between gap-x-2"><span>{row.categoryName} · {row.subcategoryName || 'Legacy / Unclassified'}</span><strong>{money(row.amountPaise)}</strong></div>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2"><span>{row.categoryName}{row.subcategoryName&&' · '+row.subcategoryName}</span><strong>{money(row.amountPaise)}</strong></div>
     <div aria-hidden="true" className="my-1 h-2 rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-700" style={{width:row.amountPaise/maximum*100+'%'}}/></div>
     <p className="text-xs text-slate-600">{row.count} {row.count===1?'entry':'entries'}{Object.entries(row.quantities).map(([unit,value])=>' · '+Number(value/1000).toLocaleString('en-IN')+' '+unit).join('')}</p>
    </li>)}</ul>:<p className="text-sm text-slate-600">No operating expenses match these filters.</p>}
@@ -222,7 +225,7 @@ function FinanceDetail({report,catalog,filters,onFilters}){
      <thead><tr>{['Date received','Source / customer','Original bill','Bill period','Method / reference','Amount'].map(label=><th key={label} scope="col" className="p-2">{label}</th>)}</tr></thead>
      <tbody>{paymentRows.map(row=><tr key={row.kind+'-'+row.id} className="border-t">
       <td className="p-2">{new Date(row.receivedAt).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'})}</td>
-      <td className="p-2">{row.kind==='pg-payment'?'PG':row.kind==='walk-in-payment'?'Walk-in':'Regular'} · {row.customerName || report.customers?.[row.customer]?.name || row.customer || 'Unidentified'}</td>
+      <td className="p-2">{({'pg-payment':'PG','walk-in-payment':'Walk-in','employee-advance-repayment':'Employee advance repayment'})[row.kind]??'Regular'} · {row.customerName || report.customers?.[row.customer]?.name || row.customer || 'Unidentified'}</td>
       <td className="p-2">{row.invoice || 'Unallocated'}</td>
       <td className="p-2">{row.year&&row.month?row.year+'-'+String(row.month).padStart(2,'0'):'Unavailable'}{row.cycle?' · Cycle '+row.cycle:''}</td>
       <td className="p-2">{[row.method,row.reference].filter(Boolean).join(' · ') || 'Unavailable'}</td>
@@ -233,8 +236,8 @@ function FinanceDetail({report,catalog,filters,onFilters}){
    {!paymentRows.length&&<p className="p-2 text-sm text-slate-600">No verified receipts for these dates.</p>}
   </details>
   {!!report?.salaryPayments?.length&&<details className="rounded-2xl border border-slate-200 bg-white p-4">
-   <summary className="cursor-pointer text-lg font-bold">Salary Payments by Actual Payment Date</summary>
-   <ul className="mt-3 divide-y">{report.salaryPayments.map(row=><li className="py-2 text-sm" key={row.id}>{row.date} · {row.name || 'Worker'} · {row.month} payroll · {money(row.amountPaise)}{row.reference?' · '+row.reference:''}{row.advanceRecoveredPaise?' · Advance recovered '+money(row.advanceRecoveredPaise):''}</li>)}</ul>
+   <summary className="cursor-pointer text-lg font-bold">Payroll cash outflows by payment date</summary>
+   <ul className="mt-3 divide-y">{report.salaryPayments.map(row=><li className="py-2 text-sm" key={row.id}>{row.date} · {row.name || 'Worker'} · {row.kind==='advance'?'Salary advance':row.month+' payroll'} · {money(row.amountPaise)}{row.reference?' · '+row.reference:''}{row.advanceRecoveredPaise?' · Advance recovered '+money(row.advanceRecoveredPaise):''}</li>)}</ul>
   </details>}
  </>;
 }
@@ -263,20 +266,20 @@ function CategoryManager({catalog,onSaved,onReload}){
    <input type="search" aria-label="Search categories" placeholder="Search categories" value={search} onChange={event=>setSearch(event.target.value)} className="max-w-full rounded-xl border px-3 py-2"/>
    <button type="button" disabled={busy} onClick={()=>edit(blankCategory)} className="rounded-xl bg-blue-700 px-4 py-2 font-semibold text-white">Add category or subcategory</button>
   </div>
-  {draft&&<form onSubmit={submit} className="grid items-end gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
-   <label className="text-sm font-semibold">Display name<input className={field} maxLength={120} required value={draft.name} onChange={event=>setDraft({...draft,name:event.target.value})}/></label>
-   <label className="text-sm font-semibold">Parent category<select className={field} disabled={!!draft.id} value={draft.parent || ''} onChange={event=>setDraft({...draft,parent:event.target.value || null})}>
+  {draft&&<form aria-label="Category editor" onSubmit={submit} className="grid items-start gap-3 rounded-xl bg-slate-50 p-3 md:grid-cols-2">
+   <label className="min-w-0 text-sm font-semibold">Display name<input className={field+' block min-h-11 min-w-0'} maxLength={120} required value={draft.name} onChange={event=>setDraft({...draft,name:event.target.value})}/></label>
+   <label className="min-w-0 text-sm font-semibold">Parent category<select aria-label="Parent category" className={field+' block min-h-11 min-w-0'} disabled={!!draft.id} value={draft.parent || ''} onChange={event=>setDraft({...draft,parent:event.target.value || null})}>
     <option value="">Main category</option>{items.filter(item=>item.parent===null&&item.id!=='payroll').map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
    </select></label>
-   <label className="text-sm font-semibold">Display order<input type="number" className={field} required min="0" max="10000" value={draft.order} onChange={event=>setDraft({...draft,order:event.target.value===''?'':Number(event.target.value)})}/></label>
-   <label className="flex items-center gap-2 self-center text-sm font-semibold"><input type="checkbox" checked={draft.active} onChange={event=>setDraft({...draft,active:event.target.checked})}/>Active</label>
-   {error&&<p role="alert" className="text-sm text-red-700 sm:col-span-2">{error}</p>}
-   <div className="flex gap-2 sm:col-span-2"><button type="submit" disabled={busy} className="rounded-lg bg-blue-700 px-3 py-2 text-white">{busy?'Saving…':'Save category'}</button><button type="button" disabled={busy} onClick={()=>edit(null)} className="rounded-lg border px-3 py-2">Close editor</button></div>
+   <label className="min-w-0 text-sm font-semibold">Display order<input type="number" className={field+' block min-h-11 min-w-0'} required min="0" max="10000" value={draft.order} onChange={event=>setDraft({...draft,order:event.target.value===''?'':Number(event.target.value)})}/></label>
+   <label className="flex min-h-11 items-center gap-2 self-end text-sm font-semibold"><input type="checkbox" checked={draft.active} onChange={event=>setDraft({...draft,active:event.target.checked})}/>Active</label>
+   {error&&<p role="alert" className="text-sm text-red-700 md:col-span-2">{error}</p>}
+   <div className="flex flex-wrap gap-2 md:col-span-2"><button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-blue-700 px-3 py-2 text-white">{busy?'Saving…':'Save category'}</button><button type="button" disabled={busy} onClick={()=>edit(null)} className="min-h-11 rounded-lg border px-3 py-2">Close editor</button></div>
   </form>}
   <ul className="max-h-72 divide-y overflow-y-auto">
    {visible.map(item=><li key={item.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-    <span>{item.parent&&<span className="text-slate-600">{names[item.parent]} / </span>}{item.name} <span className="text-slate-600">· {item.active?'Active':'Inactive'}</span></span>
-    {item.id!=='payroll'&&item.parent!=='payroll'&&<button type="button" disabled={busy} onClick={()=>edit(item)} aria-label={'Edit '+item.name} className="rounded-lg border px-3 py-1">Edit</button>}
+    <span className="min-w-0 wrap-anywhere">{item.parent&&<span className="text-slate-600">{names[item.parent]} / </span>}{item.name} <span className="text-slate-600">· {item.active?'Active':'Inactive'}</span></span>
+    {item.id!=='payroll'&&item.parent!=='payroll'&&<button type="button" disabled={busy} onClick={()=>edit(item)} aria-label={'Edit '+item.name} className="min-h-11 shrink-0 rounded-lg border px-3 py-1">Edit</button>}
    </li>)}
   </ul>
  </section>;

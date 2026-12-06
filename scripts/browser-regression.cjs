@@ -22,6 +22,16 @@ const chatFixture=[{_id:'a1',phoneNumber:'9876543210',customer:{customerName:'Al
 const createdAt=new Date().toISOString();
 const financeSummary={lunchQty:6,dinnerQty:4,breakfastQty:0,totalQty:10,chargedExtraItems:0,liveRevenuePaise:90000,generatedBillPaise:0,incomePaise:0,unbilledRevenuePaise:90000,collectionPaise:0,paymentReceivedPaise:0,outstandingPaise:0,expensePaise:50000,operatingResultPaise:40000,cashResultPaise:-50000,netEarningsPaise:-50000,cashAfterExpensesPaise:-50000};
 let financeReads=0;
+let catalogRevision=0;
+let expenseCategories=[
+  {id:'vegetables',parent:null,name:'Vegetables',order:1,active:true},
+  {id:'vegetables/general-vegetables-all-vegetables',parent:'vegetables',name:'General Vegetables (All Vegetables)',order:0,active:true},
+  {id:'vegetables/potato',parent:'vegetables',name:'Potato',order:1,active:true},
+  {id:'gas',parent:null,name:'Gas',order:2,active:true},
+  {id:'gas/gas-bill',parent:'gas',name:'Gas Bill',order:0,active:true},
+  {id:'gas/gas-cylinder',parent:'gas',name:'Gas Cylinder',order:1,active:true},
+  {id:'fixture-bakery',parent:null,name:'Bakery',order:100,active:true},
+];
 const walkRows=[
   {_id:'walk-due',customerName:'Due Fixture',phone:'9000000001',totalPaise:40000,payments:[{receiptNo:'WI-1',amount:100,paymentMethod:'Cash',paymentDate:createdAt,approvedBy:'fixture'}],reviewStatus:'Not sent'},
   {_id:'walk-paid',customerName:'Paid Fixture',phone:'9000000002',totalPaise:10000,payment:{receiptNo:'WI-2',amount:100,paymentMethod:'UPI',paymentDate:createdAt,approvedBy:'fixture'},reviewStatus:'sent',reviewSubmitted:true},
@@ -32,19 +42,20 @@ const tinyPng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQ
 let server,browser,checks=0;
 const errors=[],writes=[],notificationReadCategories=new Set();
 async function check(name,fn){await fn();checks++;console.log('PASS '+name);}
-function fixture(url,method){
+function fixture(url,method,body){
   const p=url.pathname.replace(/^\/api/,'');
   if(p==='/walk-ins'&&method==='GET')return {success:true,data:{rows:walkRows,defaultRates:{Breakfast:60,Lunch:90,Dinner:100},dateBasis:{earnedRevenue:'serviceDate',collections:'paymentDate'}}};
   if(p==='/customer-portal/wallet'&&method==='GET')return {success:true,data:{active:true,balancePaise:12345,history:[]}};
   if(p==='/delivery-locations')return {success:true,data:[]};
-  if(p==='/expense-categories'&&method==='GET')return {success:true,data:{revision:0,items:[
-    {id:'vegetables',parent:null,name:'Vegetables',order:1,active:true},
-    {id:'vegetables/general-vegetables-all-vegetables',parent:'vegetables',name:'General Vegetables (All Vegetables)',order:0,active:true},
-    {id:'vegetables/potato',parent:'vegetables',name:'Potato',order:1,active:true},
-    {id:'gas',parent:null,name:'Gas',order:2,active:true},
-    {id:'gas/gas-bill',parent:'gas',name:'Gas Bill',order:0,active:true},
-    {id:'gas/gas-cylinder',parent:'gas',name:'Gas Cylinder',order:1,active:true},
-  ]}};
+  if(p==='/expense-categories'){
+    if(method==='PUT'){
+      const {revision,...draft}=JSON.parse(body);
+      assert.equal(revision,catalogRevision++);
+      draft.id??='new-fixture-category';
+      expenseCategories=[...expenseCategories.filter(item=>item.id!==draft.id),draft].sort((a,b)=>a.order-b.order);
+    }
+    return {success:true,data:{revision:catalogRevision,items:expenseCategories}};
+  }
   if(p==='/expenses'){
     const summary={...financeSummary,totalQty:financeSummary.totalQty+financeReads++};
     const date=url.searchParams.get('from')||'2026-11-01';
@@ -137,7 +148,7 @@ async function context(viewport,authenticated=true){
           return reply({json:{success:true,data:row}});
         }
         if(url.pathname.endsWith('/pdf'))return reply({status:200,contentType:'application/pdf',body:pdf});
-        return reply({status:200,contentType:'application/json',body:JSON.stringify(fixture(url,request.method()))});
+        return reply({status:200,contentType:'application/json',body:JSON.stringify(fixture(url,request.method(),request.postData()))});
       }catch(error){errors.push(error.message);return reply({status:500,body:JSON.stringify({message:error.message})});}
     }
     if(url.hostname==='127.0.0.1'&&url.port===auditPort)return route.continue();
@@ -201,6 +212,8 @@ async function context(viewport,authenticated=true){
       }
       await page.getByRole('button',{name:'Add expense',exact:true}).click();
       const dialog=page.getByRole('dialog');
+      await dialog.getByLabel('Category',{exact:true}).selectOption('fixture-bakery');
+      assert.equal(await dialog.getByLabel('Subcategory',{exact:true}).isDisabled(),true);
       await dialog.getByLabel('Category',{exact:true}).selectOption('vegetables');
       assert.equal(await dialog.getByLabel('Subcategory',{exact:true}).inputValue(),'vegetables/general-vegetables-all-vegetables');
       await dialog.getByLabel('Category',{exact:true}).selectOption('gas');
@@ -208,6 +221,34 @@ async function context(viewport,authenticated=true){
       assert.equal(await dialog.getByRole('option',{name:'Gas Bill',exact:true}).count(),1);
       assert.equal(await dialog.getByRole('option',{name:'Gas Cylinder',exact:true}).count(),1);
       await dialog.getByRole('button',{name:'Close expense form'}).click();
+      await page.getByRole('button',{name:'Manage Expense Categories'}).click();
+      const manager=page.getByRole('region',{name:'Manage Expense Categories'});
+      await manager.getByRole('button',{name:'Add category or subcategory'}).click();
+      const editor=manager.getByRole('form',{name:'Category editor'});
+      for(const width of [320,375,390,768,1024,1440]){
+        await page.setViewportSize({width,height:920});
+        const region=await editor.boundingBox();
+        const controls=await Promise.all(['Display name','Parent category','Display order'].map(label=>editor.getByLabel(label,{exact:true}).boundingBox()));
+        for(const control of controls)assert(control&&control.x>=region.x&&control.x+control.width<=region.x+region.width, `Category editor overflow at ${width}px`);
+        for(const [index,a] of controls.entries())for(const b of controls.slice(index+1))assert(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y,`Category editor overlap at ${width}px`);
+      }
+      await editor.getByLabel('Display name').fill('Synthetic main');
+      await editor.getByRole('button',{name:'Save category'}).click();
+      await manager.getByRole('button',{name:'Edit Synthetic main'}).click();
+      await editor.getByLabel('Display name').fill('Renamed main');
+      await editor.getByRole('button',{name:'Save category'}).click();
+      await manager.getByRole('button',{name:'Edit Renamed main'}).waitFor();
+      for(const active of [true,false,true]){
+        if(active!==expenseCategories.find(item=>item.id==='new-fixture-category').active){
+          await manager.getByRole('button',{name:'Edit Renamed main'}).click();
+          await editor.getByLabel('Active',{exact:true}).setChecked(active);
+          await editor.getByRole('button',{name:'Save category'}).click();
+          await editor.waitFor({state:'hidden'});
+        }
+        await page.getByRole('button',{name:'Add expense',exact:true}).click();
+        assert.equal(await dialog.getByRole('option',{name:'Renamed main',exact:true}).count(),Number(active));
+        await dialog.getByRole('button',{name:'Close expense form'}).click();
+      }
       await page.clock.setFixedTime(new Date('2026-12-31T18:30:00Z'));
       const january=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/expenses');
       await page.reload();

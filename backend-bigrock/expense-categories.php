@@ -64,12 +64,21 @@ final class ExpenseCategories {
         $items = array_column($this->catalog()['items'], null, 'id');
         $main = $items[$category] ?? null;
         $child = $items[$subcategory] ?? null;
-        if ($category === 'payroll' || !$main || $main['parent'] !== null || !$child || $child['parent'] !== $category) {
-            throw new HttpError(400, 'Choose a category and its subcategory');
+        if ($category === 'payroll' || !$main || $main['parent'] !== null) {
+            throw new HttpError(400, 'Choose a valid main category');
         }
-        if ((!$main['active'] || !$child['active']) &&
-            (($old['category'] ?? null) !== $category || ($old['subcategory'] ?? null) !== $subcategory)) {
-            throw new HttpError(400, 'Choose an active category and subcategory');
+        if (($old['category'] ?? null) === $category && ($old['subcategory'] ?? '') === $subcategory) return;
+        if (!$main['active']) throw new HttpError(400, 'Choose an active category');
+        if ($subcategory !== '') {
+            if (!$child || $child['parent'] !== $category || !$child['active']) {
+                throw new HttpError(400, 'Choose an active subcategory for this category');
+            }
+            return;
+        }
+        foreach ($items as $item) {
+            if ($item['parent'] === $category && $item['active']) {
+                throw new HttpError(400, 'Choose a subcategory');
+            }
         }
     }
 

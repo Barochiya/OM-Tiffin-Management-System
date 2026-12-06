@@ -121,9 +121,13 @@ final class Expenses {
         }
         $data['expenseSummary']['dailyExpensePaise']=array_sum(array_column($days,'expensePaise'));
         $data['expenseSummary']['dailyOperatingResultPaise']=$data['expenseSummary']['operatingResultPaise'];
+        $data['expenseSummary']['dailyBusinessRevenuePaise']=$data['expenseSummary']['businessRevenuePaise'];
+        $data['expenseSummary']['monthlyRevenueAdjustmentPaise']=array_sum(array_column($data['pgCharges'],'feePaise'));
+        $data['expenseSummary']['pgRevenuePaise']+=$data['expenseSummary']['monthlyRevenueAdjustmentPaise'];
+        $data['expenseSummary']['businessRevenuePaise']+=$data['expenseSummary']['monthlyRevenueAdjustmentPaise'];
         $data['expenseSummary']['monthlyAdjustmentPaise']=array_sum(array_column($data['monthlyAdjustments'],'amountPaise'));
         $data['expenseSummary']['salaryExpensePaise']=array_sum(array_column(array_filter($data['monthlyAdjustments'],fn($row)=>$row['source']==='payroll'),'amountPaise'));
-        $data['expenseSummary']['operatingResultPaise']-=$data['expenseSummary']['monthlyAdjustmentPaise'];
+        $data['expenseSummary']['operatingResultPaise']+=$data['expenseSummary']['monthlyRevenueAdjustmentPaise']-$data['expenseSummary']['monthlyAdjustmentPaise'];
         $data['expenseSummary']['generatedBillPaise']=$generated;
         $data['expenseSummary']['outstandingPaise']=array_sum(array_map(fn($row)=>Wallet::paise($row['outstanding']),$data['outstanding']));
         $snapshot=$data;
@@ -169,17 +173,18 @@ final class Expenses {
             $recognized=$month===''?($row['date']??null):null;
             $operatingIncluded=$recognized!==null?isset($days[$recognized]):isset($months[$month]);
             $row['recognizedOn']=$recognized;
-            $row['categoryName']=isset($row['subcategory'])?($names[$row['category']]??$row['category']):(self::CATEGORIES[$row['category']]??$row['category']);
+            $row['categoryName']=$names[$row['category']]??self::CATEGORIES[$row['category']]??$row['category'];
             $row['subcategoryName']=$names[$row['subcategory']??'']??null;
             if (!$this->expenseMatches($row,$query)) continue;
-            $paymentDate=$row['paymentDate']??'';
+            $paymentDate=$this->receiptDay($row['paymentDate']??null);
             if ($operatingIncluded||isset($days[$paymentDate])) $data['expenseEntries'][]=$row;
             if ($row['status']!=='active') continue;
             if ($operatingIncluded) {
                 if ($recognized!==null) $days[$recognized]['expensePaise']+=(int)$row['amountPaise'];
                 else $data['monthlyAdjustments'][]=$row;
                 $data['expenses'][]=$row;
-                if (!in_array($row['paymentStatus']??null,['paid','unpaid'],true)) $data['missingExpensePaymentEvidence']++;
+                $status=$row['paymentStatus']??null;
+                if ($status!=='unpaid'&&($status!=='paid'||$paymentDate==='')) $data['missingExpensePaymentEvidence']++;
             }
             if (($row['paymentStatus']??null)==='paid'&&isset($days[$paymentDate])) {
                 $days[$paymentDate]['cashOutflowPaise']+=(int)$row['amountPaise'];
@@ -201,15 +206,29 @@ final class Expenses {
             $days[$day]['cashOutflowPaise']+=$amount;
             $data['salaryPayments'][]=['id'=>$p['_id'],'name'=>$p['snapshot']['employee']['name']??null,'month'=>$p['month'],'date'=>$day,'method'=>$p['method']??null,'reference'=>$p['slipNo']??null,'amountPaise'=>$amount,'advanceRecoveredPaise'=>$p['advanceRecoveredPaise']??0];
         }
+        $employees=array_column($this->store->all('employees'),'name','_id');
+        foreach ($this->store->all('employeecash') as $movement) {
+            $day=$this->receiptDay($movement['date']??null);
+            $amount=(int)($movement['amountPaise']??0);
+            if (!isset($days[$day])||$amount<=0||in_array(strtolower($movement['status']??''),['cancelled','canceled','reversed','void'],true)) continue;
+            $name=$employees[$movement['employee']]??null;
+            $method=$movement['method']??null;
+            if ($movement['type']==='repayment') {
+                $days[$day]['paymentReceivedPaise']+=$amount;
+                $data['actualReceipts'][]=['id'=>$movement['_id'],'kind'=>'employee-advance-repayment','customerName'=>$name,'receivedAt'=>$day,'method'=>$method,'amountPaise'=>$amount];
+            } elseif ($movement['type']==='advance'&&$this->expenseMatches(['category'=>'payroll','subcategory'=>'payroll/payroll','source'=>'payroll','status'=>'active','paymentMethod'=>$method],$query)) {
+                $days[$day]['salaryAdvanceCashPaise']+=$amount;
+                $days[$day]['cashOutflowPaise']+=$amount;
+                $data['salaryPayments'][]=['id'=>$movement['_id'],'kind'=>'advance','name'=>$name,'month'=>null,'date'=>$day,'method'=>$method,'reference'=>$movement['_id'],'amountPaise'=>$amount,'advanceRecoveredPaise'=>0];
+            }
+        }
         $charges=[];
         foreach ($this->store->all('pgcharges') as $charge) {
             if (in_array(strtolower($charge['status']??''),['cancelled','canceled','void','reversed'],true)) continue;
             $id=$charge['_id'];
             $charges[$id]=$charge;
-            $day=$charge['periodStart']??'';
-            if ($day===''&&isset($days[($charge['month']??'').'-01'])) $data['basisWarnings'][]="PG charge $id has no stored service start date.";
-            if (!isset($days[$day])) continue;
-            $days[$day]['pgRevenuePaise']+=(int)$charge['feePaise'];
+            // PG charges are monthly fees. The cycle start is also the due date, with no daily allocation.
+            if (!isset($months[$charge['month']??''])) continue;
             $data['pgCharges'][]=only($charge,['_id','student','month','periodStart','periodEnd','feePaise','paidPaise']);
         }
         foreach ($this->store->all('pgpayments') as $p) {
@@ -227,7 +246,7 @@ final class Expenses {
         return ['date'=>$day,'breakfastQty'=>0,'lunchQty'=>0,'dinnerQty'=>0,'totalQty'=>0,'chargedExtraItems'=>0,
             'liveRevenuePaise'=>0,'unbilledRevenuePaise'=>0,'unpricedEntries'=>0,'uncertainCoverageEntries'=>0,
             'regularQty'=>0,'walkInQty'=>0,'walkInOrders'=>0,'walkInMissingMeals'=>0,'walkInRevenuePaise'=>0,'walkInReceiptsPaise'=>0,'pgRevenuePaise'=>0,'pgReceiptsPaise'=>0,'businessRevenuePaise'=>0,
-            'salaryExpensePaise'=>0,'salaryCashPaise'=>0,'cashOutflowPaise'=>0,
+            'salaryExpensePaise'=>0,'salaryCashPaise'=>0,'salaryAdvanceCashPaise'=>0,'cashOutflowPaise'=>0,
             'paymentReceivedPaise'=>0,'expensePaise'=>0,'operatingResultPaise'=>0,'cashResultPaise'=>0];
     }
     private function days(array $period,array $query):array {
@@ -442,6 +461,10 @@ final class Expenses {
             if(!is_int($body['revision']??null)||$body['revision']!==$row['revision'])throw new HttpError(409,'This expense changed. Refresh before editing');
             $this->validateClassification($input,$row);
             $before=only($row,array_keys($input));
+            if (isset($row['subcategory'])&&!isset($input['subcategory'])) {
+                $before['subcategory']=$row['subcategory'];
+                unset($row['subcategory']);
+            }
             $row=array_replace($row,$input);$row['revision']++;$row['updatedBy']=$actor;$row['mutationRequests'][$key]=$mutation;
             $row['history'][]=['action'=>'corrected','actor'=>$actor,'at'=>gmdate(DATE_ATOM),'reason'=>$reason,'before'=>$before];
             return success($this->store->put('businessexpenses',$row),'Expense corrected');

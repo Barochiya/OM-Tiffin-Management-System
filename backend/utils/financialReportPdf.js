@@ -60,7 +60,7 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
     cards(summary);
     text('Reporting basis',L,y,W,11,true,blue);y+=22;
     const notes=live?[
-      'Tiffin counts use verified meal quantities. Walk-in order values are included in earnings, with meal counts unavailable in the current order records.',
+      'Tiffin counts use recorded meal quantities. Walk-in order values are included even when historical meal counts are unavailable.',
       'Total Payment Received follows verified receipt dates, including qualifying older-bill payments. Wallet funding and excess credits are excluded.',
       'Operating expenses follow their applicable period. Cash outflow follows actual payment dates. Historical expenses with unverified payment dates are excluded from cash.',
       'Customer dues are current unpaid invoice balances and may include prior months. Wallet figures use the selected billing period.',
@@ -118,7 +118,12 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       {title:'Date',width:66,get:r=>r.date},
       {title:'B/L/D/Total',width:61,get:r=>[r.breakfastQty,r.lunchQty,r.dinnerQty,r.totalQty].join('/')},
       ...[['Earnings','businessRevenuePaise',65],['Outflow','cashOutflowPaise',65],['Received','paymentReceivedPaise',65],['Expenses','expensePaise',65],['Profit/loss','operatingResultPaise',64],['Cash result','cashResultPaise',64]].map(([title,key,width])=>({title,width,align:'right',get:r=>money(r[key]/100)})),
-    ],report.daily,'Daily operating expenses: '+money((metrics.dailyExpensePaise??metrics.expensePaise)/100)+'. B/L/D = breakfast, lunch and dinner.');
+    ],report.daily,'Daily business earnings: '+money((metrics.dailyBusinessRevenuePaise??metrics.businessRevenuePaise)/100)+' | Daily operating expenses: '+money((metrics.dailyExpensePaise??metrics.expensePaise)/100)+'. B/L/D = breakfast, lunch and dinner.');
+    if (report.pgCharges?.length&&metrics.monthlyRevenueAdjustmentPaise!=null) table('Monthly Adjustments - PG earnings','Monthly PG fees follow their original billing month. Service dates show the covered period.',[
+      {title:'Charge',width:135,get:r=>r._id},{title:'Original month',width:90,get:r=>r.month},
+      {title:'Service period',width:185,get:r=>[r.periodStart,r.periodEnd].filter(Boolean).join(' to ')||'Unavailable'},
+      {title:'Earned fee',width:105,align:'right',get:r=>money(r.feePaise/100)},
+    ],report.pgCharges,'Monthly PG earnings: '+money(metrics.monthlyRevenueAdjustmentPaise/100)+' | Total business earnings: '+money(metrics.businessRevenuePaise/100));
     if (report.monthlyAdjustments?.length) table('Monthly Adjustments','Month-only operating costs and payroll obligations use their original month. Payroll retains its own cycle dates.',[
       {title:'Original month',width:80,get:r=>r.expensePeriod},{title:'Category / description',width:188,get:r=>[r.categoryName,r.title].filter(Boolean).join(' / ')},
       {title:'Payroll cycle',width:150,get:r=>r.payroll?r.payroll.periodStart+' to '+r.payroll.periodEnd:'-'},
@@ -131,11 +136,11 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       {title:'Method / reference',width:85,get:r=>[r.method,r.reference].filter(Boolean).join(' / ')},
       {title:'Amount',width:95,align:'right',get:r=>money(r.amountPaise/100)},
     ],report.actualReceipts,'Total verified receipts: '+money(metrics.paymentReceivedPaise/100));
-    if(report.salaryPayments?.length)table('8. Salary cash payments','Payments by actual date, with original payroll month and advance recovery shown separately.',[
-      {title:'Payment date',width:88,get:r=>r.date},{title:'Worker / month',width:128,get:r=>[r.name,r.month].filter(Boolean).join(' / ')},
+    if(report.salaryPayments?.length)table('8. Payroll cash outflows','Salary payments and advances follow actual payment dates. Advances recovered through payroll are shown separately.',[
+      {title:'Payment date',width:88,get:r=>r.date},{title:'Worker / month',width:128,get:r=>[r.name,r.kind==='advance'?'Salary advance':r.month].filter(Boolean).join(' / ')},
       {title:'Reference',width:123,get:r=>r.reference},{title:'Advance recovered',width:88,align:'right',get:r=>money(r.advanceRecoveredPaise/100)},
       {title:'Cash paid',width:88,align:'right',get:r=>money(r.amountPaise/100)},
-    ],report.salaryPayments,'Total salary cash outflow: '+money(metrics.salaryCashPaise/100));
+    ],report.salaryPayments,'Salary payments: '+money(metrics.salaryCashPaise/100)+' | Paid advances: '+money((metrics.salaryAdvanceCashPaise??0)/100));
     const range=doc.bufferedPageRange();
     for(let i=range.start;i<range.start+range.count;i++){doc.switchToPage(i);doc.page.margins.bottom=0;doc.moveTo(L,796).lineTo(L+W,796).strokeColor(border).stroke();text('OM TIFFIN SERVICE | Financial statement',L,805,360,7,false,muted);text('Page '+(i+1)+' of '+range.count,430,805,125,7,false,muted,'right');}
     doc.end();

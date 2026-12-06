@@ -109,7 +109,8 @@ $mealGrowth=function(float $previousRevenue,float $currentRevenue,float $previou
  foreach([['2026-12-04',$previousQty,$previousRevenue],['2026-12-05',$currentQty,$currentRevenue]] as [$date,$quantity,$revenue])$store->put('dailyentries',['customer'=>$person['_id'],'date'=>$date,'lunchQty'=>$quantity,'walletBasis'=>['chargePaise'=>(int)round($revenue*100)]],true);
  return $dashboard->get([],new DateTimeImmutable('2026-12-05T18:00:00+05:30'))[1];
 };
-$up=$mealGrowth(4080,4120);check((float)$up['todayMeals']===47.0&&(float)$up['growth']['meals']['percent']===0.0&&(float)$up['mealRevenue']['difference']===40.0&&(float)$up['growth']['mealRevenue']['percent']===0.98);
+$up=$mealGrowth(4080,4120);$upOk=(float)$up['todayMeals']===47.0&&(float)$up['growth']['meals']['percent']===0.0&&(float)$up['mealRevenue']['difference']===40.0&&(float)$up['growth']['mealRevenue']['percent']===0.98;
+if(!$upOk)throw new RuntimeException('Meal growth fixture mismatch: '.json_encode(['todayMeals'=>$up['todayMeals'],'mealGrowth'=>$up['growth']['meals'],'mealRevenue'=>$up['mealRevenue'],'revenueGrowth'=>$up['growth']['mealRevenue']],JSON_THROW_ON_ERROR));
 $down=$mealGrowth(4120,4080);check((float)$down['mealRevenue']['difference']===-40.0&&(float)$down['growth']['mealRevenue']['percent']===-0.97);
 $same=$mealGrowth(4120,4120);check((float)$same['mealRevenue']['difference']===0.0&&(float)$same['growth']['mealRevenue']['percent']===0.0);
 $new=$mealGrowth(0,4120);check($new['growth']['mealRevenue']['percent']===null&&$new['growth']['mealRevenue']['note']==='New revenue · no previous baseline');

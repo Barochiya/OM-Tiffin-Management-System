@@ -33,7 +33,7 @@ final class Employees {
         return ['month'=>$month,'start'=>$start,'end'=>$end,'nextStart'=>$next,'days'=>(int)(new \DateTimeImmutable($start))->diff(new \DateTimeImmutable($next))->days,'day'=>$day];
     }
     private function currentMonth(array $e):string{$m=substr($this->today(),0,7);return $this->cycle($e,$m)['start']>$this->today()?(new \DateTimeImmutable($m.'-01'))->modify('-1 month')->format('Y-m'):$m;}
-    private function working(array $e,string $d):bool{return $d>=$e['joiningDate']&&$d<=$this->today()&&(!$e['endDate']||$d<=$e['endDate']);}
+    private function working(array $e,string $d):bool{return $d>=$e['joiningDate']&&$d<=$this->today()&&(empty($e['endDate'])||$d<=$e['endDate']);}
     public function listing():array{return success(['today'=>$this->today(),'employees'=>sorted($this->store->all('employees'),['name'=>1])]);}
     public function save(array $b,string $actor,?string $id=null):array{
         return $this->store->transaction(function()use($b,$actor,$id){
@@ -80,6 +80,18 @@ final class Employees {
         $settings=$this->store->first('employeepayroll',fn($p)=>$p['employee']===$e['_id']&&$p['month']===$month)??['revision'=>0,'allowancePaise'=>0,'deductionPaise'=>0,'note'=>''];
         $payments=sorted($this->store->find('salarypayments',fn($p)=>$p['employee']===$e['_id']&&$p['month']===$month),['createdAt'=>-1]);$paid=array_sum(array_map(fn($p)=>$p['amountPaise']+($p['advanceRecoveredPaise']??0),$payments));$gross=(int)round($gross);$absence=(int)round($absence);$net=max(0,$gross-$absence+$settings['allowancePaise']-$settings['deductionPaise']);
         $advance=$this->advanceBalance($e['_id']);$remaining=$net-$paid;return ['advanceOutstandingPaise'=>$advance,'advanceToRecoverPaise'=>min(max(0,$remaining),max(0,$advance)),'cashPayablePaise'=>max(0,$remaining-$advance),'month'=>$month,'periodStart'=>$period['start'],'periodEnd'=>$period['end'],'calendarDays'=>$days,'accruedDays'=>count($rows),'presentShifts'=>$present,'absentShifts'=>$absent,'grossPaise'=>$gross,'absenceDeductionPaise'=>$absence,'netPaise'=>$net,'paidPaise'=>$paid,'balancePaise'=>$net-$paid,'settings'=>$settings,'payments'=>$payments];
+    }
+    public function financePayroll(array $months): iterable {
+        foreach ($this->store->all('employees') as $employee) {
+            foreach ($months as $month) {
+                $period=$this->cycle($employee,$month);
+                if ($period['end']<$employee['joiningDate']||$period['start']>$this->today()) continue;
+                $attendance=$this->attendance($employee,$month);
+                if (!$attendance) continue;
+                $payroll=$this->payroll($employee,$month,$attendance);
+                yield ['employee'=>$employee['_id'],'name'=>$employee['name']]+$payroll;
+            }
+        }
     }
     public function detail(string $id,string $month):array{$e=$this->person($id);$current=$this->currentMonth($e);if($month==='current')$month=$current;$rows=$this->attendance($e,$month);$options=[];$first=substr($e['joiningDate'],0,7);if($this->cycle($e,$first)['start']>$e['joiningDate'])$first=(new \DateTimeImmutable($first.'-01'))->modify('-1 month')->format('Y-m');for($m=$first;$m<=max($current,substr($e['joiningDate'],0,7));$m=(new \DateTimeImmutable($m.'-01'))->modify('+1 month')->format('Y-m'))$options[]=$this->cycle($e,$m);return success(['loginAccount'=>(new EmployeeAccounts($this->store))->status($id),'employee'=>$e,'today'=>$this->today(),'currentCycleMonth'=>$current,'notifications'=>array_slice(sorted($this->store->find('employeenotifications',fn($n)=>$n['employee']===$id),['createdAt'=>-1]),0,100),'salaryPayments'=>sorted($this->store->find('salarypayments',fn($p)=>$p['employee']===$id),['createdAt'=>-1]),'cashEntries'=>sorted($this->store->find('employeecash',fn($a)=>$a['employee']===$id),['createdAt'=>-1]),'advanceRecoveries'=>array_values(array_filter($this->store->find('salarypayments',fn($p)=>$p['employee']===$id),fn($p)=>($p['advanceRecoveredPaise']??0)>0)),'cycles'=>array_reverse($options),'attendance'=>$rows,'payroll'=>$this->payroll($e,$month,$rows),'audit'=>array_slice(sorted($this->store->find('employeeaudit',fn($a)=>($a['target']??'')===$id||($a['after']['employee']??'')===$id),['createdAt'=>-1]),0,100)]);}
     public function adjustments(string $id,array $b,string $actor):array{

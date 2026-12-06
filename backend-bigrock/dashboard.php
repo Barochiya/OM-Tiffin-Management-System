@@ -3,14 +3,17 @@ declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/read-models.php';
 require_once __DIR__.'/wallet.php';
+require_once __DIR__.'/walk-ins.php';
+require_once __DIR__.'/expenses.php';
 final class Dashboard {
     private const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     public function __construct(private readonly Store $store){}
     private static function boundary(int $year,int $month=1):\DateTimeImmutable {
         return (new \DateTimeImmutable(sprintf('%04d-01-01 00:00:00',$year),new \DateTimeZone('Asia/Kolkata')))->modify(($month-1).' months');
     }
-    private static function change(float $current,float $previous,string $label):array {
-        return ['percent'=>$previous>0?floor(($current-$previous)/$previous*1000+0.5)/10:null,'label'=>$label,'note'=>$previous==0?($current>0?'No previous baseline':'No activity in either period'):'','previous'=>$previous];
+    private static function change(float $current,float $previous,string $label,int $digits=1):array {
+        $factor=10**$digits;
+        return ['percent'=>$previous>0?round(($current-$previous)/$previous*100*$factor)/$factor:null,'label'=>$label,'note'=>$previous==0?($current>0?'New revenue · no previous baseline':'No revenue in either period'):'','previous'=>$previous,'difference'=>$current-$previous];
     }
     public static function periods(array $query,?\DateTimeImmutable $now=null):array {
         $now=($now??new \DateTimeImmutable())->setTimezone(new \DateTimeZone('Asia/Kolkata'));
@@ -27,14 +30,14 @@ final class Dashboard {
     }
     private static function inPeriod(?string $value,?\DateTimeImmutable $start,?\DateTimeImmutable $end):bool {
         if($start===null)return true;if(!$value)return false;
-        try{$date=new \DateTimeImmutable($value);return $date>=$start&&$date<$end;}catch(\Throwable){return false;}
+        try{$date=new \DateTimeImmutable($value,new \DateTimeZone('Asia/Kolkata'));return $date>=$start&&$date<$end;}catch(\Throwable){return false;}
     }
     public function get(array $query,?\DateTimeImmutable $now=null):array {
         $p=self::periods($query,$now);$r=new ReadModels($this->store);
-        $customers=$this->store->all('tiffins');$payments=$this->store->all('payments');$entries=$this->store->all('dailyentries');
+        $customers=$this->store->all('tiffins');$payments=$this->store->all('payments');$walkIns=$this->store->all('walkincustomers');
         $successful=array_values(array_filter($payments,fn($d)=>($d['status']??null)==='Success'));
         $walkInPayments=[];
-        foreach($this->store->all('walkincustomers') as $customer){
+        foreach($walkIns as $customer){
             foreach(WalkIns::payments($customer) as $payment){
                 if(empty($payment['approvedBy'])||empty($payment['paymentDate']))continue;
                 $date=(new \DateTimeImmutable($payment['paymentDate']))->setTimezone(new \DateTimeZone('Asia/Kolkata'));
@@ -54,7 +57,6 @@ final class Dashboard {
         $collections=array_merge($successful,array_column($walkInPayments,'payment'),array_column($topUps,'payment'));
 
         $sum=function($start,$end)use($collections){$total=0.0;foreach($collections as $d)if(self::inPeriod($d['paymentDate']??$d['createdAt']??null,$start,$end))$total+=(float)($d['amount']??0);return $total;};
-        $mealSum=function($start,$end)use($entries){$total=0.0;foreach($entries as $d)if(self::inPeriod($d['date']??null,$start,$end))$total+=(float)($d['breakfastQty']??0)+(float)($d['lunchQty']??0)+(float)($d['dinnerQty']??0);return $total;};
         $bills=[];foreach($this->store->all('bills') as $bill)$bills[$bill['_id']]=$bill;
         $linked=[];$unassigned=0.0;$unassignedCount=0;
         foreach($successful as $payment){$bill=$bills[$payment['bill']??'']??null;
@@ -72,8 +74,9 @@ final class Dashboard {
             $gross=max(0,Wallet::paise($bill['totalAmount']??0)-Wallet::paise($bill['previousPendingAmount']??0));
             $linked[]=['payment'=>['amount'=>$gross/100,'customer'=>$bill['customer']??null], 'year'=>(int)$date->format('Y'),'month'=>(int)$date->format('n'),'cycle'=>(int)$date->format('j')<=15?1:2];
         }
-        foreach($this->store->all('walkincustomers')as $customer)foreach(WalkIns::orders($customer)as $order){
-            $date=(new \DateTimeImmutable($order['generatedAt']))->setTimezone(new \DateTimeZone('Asia/Kolkata'));
+        foreach($walkIns as $customer)foreach(WalkIns::earnedOrders($customer)as $order){
+            $earnedAt=$order['serviceDate']??$order['generatedAt'];
+            $date=(new \DateTimeImmutable($earnedAt))->setTimezone(new \DateTimeZone('Asia/Kolkata'));
             $linked[]=['payment'=>['amount'=>$order['totalPaise']/100,'customer'=>$customer['_id']],'year'=>(int)$date->format('Y'),'month'=>(int)$date->format('n'),'cycle'=>(int)$date->format('j')<=15?1:2];
         }
         $billSum=function(?int $year,?int $month,?int $cycle)use($linked){$total=0.0;foreach($linked as $item)if(($year===null||$item['year']===$year)&&($month===null||$item['month']===$month)&&($cycle===null||$item['cycle']===$cycle))$total+=(float)($item['payment']['amount']??0);return $total;};
@@ -95,15 +98,23 @@ final class Dashboard {
         foreach($bills as $bill)if($inReport($bill['generatedAt']??$bill['createdAt']??null))$walletApplied+=(int)($bill['walletAppliedPaise']??0);
         $walletNet=array_sum(array_column($this->store->all('walletaccounts'),'balancePaise'));
         $financialSummary=['grossInvoiceRevenue'=>$revenue,'directCollections'=>$collectionTotal/100,'approvedWalletFunding'=>$fundingTotal/100,'walletApplied'=>$walletApplied/100,'excessWalletCredits'=>$excessTotal/100,'currentWalletNet'=>$walletNet/100];
-        $today=$sum($p['todayStart'],$p['tomorrow']);$yesterday=$sum($p['yesterday'],$p['todayStart']);$meals=$mealSum($p['todayStart'],$p['tomorrow']);$previousMeals=$mealSum($p['yesterday'],$p['todayStart']);
-        $wallet=new Wallet($this->store);$people=[];foreach($customers as $person)$people[$person['_id']]=$person;$rates=[];$todayMealPaise=0;
-        foreach($entries as $entry){
-            if(!self::inPeriod($entry['date']??null,$p['todayStart'],$p['tomorrow']))continue;
-            if(isset($entry['walletBasis']['chargePaise'])){$todayMealPaise+=(int)$entry['walletBasis']['chargePaise'];continue;}
-            $customer=$entry['customer']??'';$rates[$customer]??=$wallet->rates($people[$customer]??[]);
-            $todayMealPaise+=$wallet->charge($entry,$rates[$customer]);
+        $today=$sum($p['todayStart'],$p['tomorrow']);$yesterday=$sum($p['yesterday'],$p['todayStart']);
+        $todayWalkInPaise=0;
+        foreach($walkInPayments as $item){
+            $payment=$item['payment'];
+            if(self::inPeriod($payment['paymentDate'],$p['todayStart'],$p['tomorrow']))$todayWalkInPaise+=Wallet::paise($payment['amount']);
         }
-        $todayMealAmount=$todayMealPaise/100;
+        $walkInDay=function($start,$end)use($walkIns){$quantity=0.0;$paise=0;$missing=0;foreach($walkIns as $customer)foreach(WalkIns::earnedOrders($customer)as $order){
+            if(!self::inPeriod($order['serviceDate']??$order['generatedAt']??null,$start,$end))continue;
+            $paise+=(int)($order['totalPaise']??0);$quantities=WalkIns::mealQuantities($order);$quantity+=array_sum($quantities);if(!$quantities)$missing++;
+        }return ['quantity'=>$quantity,'paise'=>$paise,'missingQuantity'=>$missing];};
+        $todayKey=$p['todayStart']->format('Y-m-d');$yesterdayKey=$p['yesterday']->format('Y-m-d');
+        $regular=(new Expenses($this->store))->regularMealDays([$todayKey,$yesterdayKey],$bills);
+        $regularToday=$regular[$todayKey];$regularYesterday=$regular[$yesterdayKey];
+        $walkInToday=$walkInDay($p['todayStart'],$p['tomorrow']);$walkInYesterday=$walkInDay($p['yesterday'],$p['todayStart']);
+        $meals=$regularToday['regularQty']+$walkInToday['quantity'];$previousMeals=$regularYesterday['regularQty']+$walkInYesterday['quantity'];
+        $todayMealPaise=$regularToday['liveRevenuePaise']+$walkInToday['paise'];$previousMealPaise=$regularYesterday['liveRevenuePaise']+$walkInYesterday['paise'];$todayMealAmount=$todayMealPaise/100.0;
+        $mealRevenue=['regularRevenue'=>$regularToday['liveRevenuePaise']/100.0,'walkInRevenue'=>$walkInToday['paise']/100.0,'combinedRevenue'=>$todayMealAmount,'previousCombinedRevenue'=>$previousMealPaise/100.0,'difference'=>($todayMealPaise-$previousMealPaise)/100.0,'regularMeals'=>$regularToday['regularQty'],'walkInMeals'=>$walkInToday['quantity'],'combinedMeals'=>$meals,'previousCombinedMeals'=>$previousMeals,'missingWalkInQuantity'=>$walkInToday['missingQuantity'],'unpricedRegularEntries'=>$regularToday['unpricedEntries']];
         $active=count(array_filter($customers,fn($d)=>($d['status']??null)==='Active'));$count=count($customers);
         $pending=array_map(fn($d)=>$r->populate($r->hydrate('bills',$d),'customer','tiffins'),$this->store->find('bills',fn($d)=>(float)($d['pendingAmount']??0)>0&&($d['carriedForward']??false)!==true));
         $recent=array_map(fn($d)=>$r->populate($r->hydrate('payments',$d),'customer','tiffins'),array_slice(sorted($payments,['createdAt'=>-1]),0,5));
@@ -123,7 +134,7 @@ final class Dashboard {
         arsort($top,SORT_NUMERIC);$topCustomers=[];foreach(array_slice($top,0,5,true)as $id=>$total){$item=['_id'=>$id?:null,'totalPaid'=>$total];$customer=$id?$this->store->get('tiffins',$id):null;if($customer)$item['customer']=$customer;$topCustomers[]=$item;}
         $years=array_values(array_unique($years));rsort($years,SORT_NUMERIC);
         $revenueGrowth=$p['start']&&$p['start']>$p['todayStart']?['percent'=>null,'label'=>'Future period']:($p['start']?self::change($revenue,$previous,($p['end']>$p['tomorrow']?'invoice period so far ':'invoice period ').$p['comparisonLabel'].($p['cycle']!==null?' · same cycle':' · both cycles')):['percent'=>null,'label'=>'All-time gross invoices and walk-in orders']);
-        return [200,['success'=>true,'stats'=>['totalCustomers'=>$count,'activeCustomers'=>$active,'totalRevenue'=>$revenue,'totalPending'=>array_sum(array_column($pending,'pendingAmount'))],'period'=>array_intersect_key($p,array_flip(['year','month','cycle','label','chartYear'])),'availableYears'=>$years,'financialSummary'=>$financialSummary,'reportingBasis'=>'invoice_generated_at','undatedInvoices'=>$undatedInvoices,'unassignedPayments'=>['count'=>$unassignedCount,'amount'=>$unassigned],'growth'=>['revenue'=>$revenueGrowth,'active'=>['percent'=>$count?floor($active/$count*1000+0.5)/10:0,'label'=>'of registered customers','share'=>true],'pending'=>['percent'=>null,'label'=>'Current balance; historical balances unavailable'],'customers'=>['percent'=>null,'label'=>'Registered customers (current total)'],'collection'=>self::change($today,$yesterday,'today so far vs yesterday'),'meals'=>self::change($meals,$previousMeals,'today so far vs yesterday')],'todayCollection'=>$today,'todayMeals'=>$meals,'todayMealAmount'=>$todayMealAmount,'revenueChart'=>$chart,'recentPayments'=>$recent,'pendingBills'=>$pending,'topCustomers'=>$topCustomers]];
+        return [200,['success'=>true,'stats'=>['totalCustomers'=>$count,'activeCustomers'=>$active,'totalRevenue'=>$revenue,'totalPending'=>array_sum(array_column($pending,'pendingAmount'))],'period'=>array_intersect_key($p,array_flip(['year','month','cycle','label','chartYear'])),'availableYears'=>$years,'financialSummary'=>$financialSummary,'reportingBasis'=>'invoice_generated_at_and_walk_in_service_date','undatedInvoices'=>$undatedInvoices,'unassignedPayments'=>['count'=>$unassignedCount,'amount'=>$unassigned],'growth'=>['revenue'=>$revenueGrowth,'active'=>['percent'=>$count?floor($active/$count*1000+0.5)/10:0,'label'=>'of registered customers','share'=>true],'pending'=>['percent'=>null,'label'=>'Current balance; historical balances unavailable'],'customers'=>['percent'=>null,'label'=>'Registered customers (current total)'],'collection'=>self::change($today,$yesterday,'today’s receipts vs yesterday'),'meals'=>self::change($meals,$previousMeals,'meal quantity vs previous calendar day',2),'mealRevenue'=>self::change($todayMealAmount,$previousMealPaise/100,'actual earned meal revenue vs previous calendar day',2)],'todayCollection'=>$today,'todayWalkInCollection'=>$todayWalkInPaise/100.0,'todayMeals'=>$meals,'todayMealAmount'=>$todayMealAmount,'mealRevenue'=>$mealRevenue,'revenueChart'=>$chart,'recentPayments'=>$recent,'pendingBills'=>$pending,'topCustomers'=>$topCustomers]];
     }
     public function financialReport(array $query):array {
         $period=self::periods($query);
@@ -145,7 +156,7 @@ final class Dashboard {
             if($included($payment['paymentDate']))$collections[]=['id'=>$payment['receiptNo']??'','customer'=>$customer['_id'],'receivedAt'=>$payment['paymentDate'],'amount'=>$payment['amount'],'kind'=>'walk-in-payment','reference'=>$payment['reference']??''];
         }
         foreach($this->store->all('walkincustomers')as $customer){
-            foreach(WalkIns::orders($customer)as $order)if($included($order['generatedAt']))$revenue[]=['invoice'=>$order['id'],'customer'=>$customer['_id'],'generatedAt'=>$order['generatedAt'],'grossAmount'=>$order['totalPaise']/100];
+            foreach(WalkIns::earnedOrders($customer)as $order){$earnedAt=$order['serviceDate']??$order['generatedAt'];if($included($earnedAt))$revenue[]=['invoice'=>$order['id'],'customer'=>$customer['_id'],'generatedAt'=>$order['generatedAt'],'serviceDate'=>$order['serviceDate']??null,'grossAmount'=>$order['totalPaise']/100];}
             $paid=array_sum(array_map(fn($item)=>Wallet::paise($item['amount']),array_slice(WalkIns::payments($customer),(int)($customer['orderPaymentStart']??0))));
             $due=($customer['totalPaise']??$paid)-$paid;
             if($due>0)$outstanding[]=['invoice'=>'Walk-in order','customer'=>$customer['_id'],'outstanding'=>$due/100];

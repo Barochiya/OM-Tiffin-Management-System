@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/billing.php';
+require_once dirname(__DIR__).'/expenses.php';
 $s=new BillingMemoryStore();$walk=new OMT\WalkIns($s);
 $person=$s->put('walkincustomers',['customerName'=>'Synthetic walk-in','phone'=>'0000000000'],true);$id=$person['_id'];
 $body=['amount'=>'200','total'=>'400','method'=>'Cash','type'=>'Partial','requestId'=>'11111111-1111-4111-8111-111111111111','reference'=>'WI-TEST-1'];
@@ -16,16 +17,43 @@ check(array_sum(array_column($dashboard->financialReport([])[1]['data']['collect
 check(count($s->all('tiffins'))===0&&count($s->all('walletaccounts'))===0);
 echo "PASS walk-in installments, repeat orders, idempotency, changed-payload rejection, global UTR detection, safe excess rejection without a linked wallet, and order revenue recognized once without creating subscriptions.\n";
 $p=['amount'=>'0','total'=>'400','method'=>'Cash','type'=>'Pending','newOrder'=>true,'requestId'=>'44444444-4444-4444-8444-444444444444','reference'=>''];
+$today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+$mealItems=[['mealType'=>'Lunch','quantity'=>10,'rate'=>'20'],['mealType'=>'Dinner','quantity'=>4,'rate'=>'50']];
+$p['serviceDate']=$today;
 $beforePayments=OMT\WalkIns::payments($s->get('walkincustomers',$id));$beforeEvents=$s->events;
-$walk->approve($id,$p,'test-admin');$pending=$s->get('walkincustomers',$id);check($pending['totalPaise']===40000&&OMT\WalkIns::payments($pending)===$beforePayments&&$s->events===$beforeEvents);
-$before=$s->records;$walk->approve($id,$p,'test-admin');check($s->records===$before);
-denied(fn()=>$walk->approve($id,[...$p,'total'=>'500'],'test-admin'),409);
+$walk->approve($id,$p+['items'=>$mealItems],'test-admin');$pending=$s->get('walkincustomers',$id);check($pending['totalPaise']===40000&&OMT\WalkIns::payments($pending)===$beforePayments&&$s->events===$beforeEvents);
+$before=$s->records;$walk->approve($id,$p+['items'=>array_reverse($mealItems)],'test-admin');check($s->records===$before);
+denied(fn()=>$walk->approve($id,[...$p,'total'=>'500','items'=>$mealItems],'test-admin'),409);
+denied(fn()=>$walk->approve($id,$p+['items'=>[['mealType'=>'Lunch','quantity'=>3,'rate'=>'20']]],'test-admin'),409);
+denied(fn()=>$walk->approve($id,[...$p,'newOrder'=>false,'amount'=>'100','type'=>'Partial','requestId'=>'55555555-5555-4555-8555-555555555555','items'=>$mealItems],'test-admin'),400);
 denied(fn()=>$walk->approve($id,[...$p,'amount'=>'1','requestId'=>'55555555-5555-4555-8555-555555555555'],'test-admin'),400);
 check($dashboard->get([])[1]['stats']['totalRevenue']===900.0);
 $report=$dashboard->financialReport([])[1]['data'];check(array_sum(array_column($report['collections'],'amount'))===500&&array_sum(array_column($report['outstanding'],'outstanding'))===400);
 $walk->approve($id,[...$p,'newOrder'=>false,'amount'=>'100','type'=>'Partial','requestId'=>'55555555-5555-4555-8555-555555555555'],'test-admin');
 $walk->approve($id,[...$p,'newOrder'=>false,'amount'=>'300','type'=>'Full','requestId'=>'66666666-6666-4666-8666-666666666666'],'test-admin');
 check($dashboard->get([])[1]['stats']['totalRevenue']===900.0);$report=$dashboard->financialReport([])[1]['data'];check(array_sum(array_column($report['collections'],'amount'))===900&&count($report['outstanding'])===0);
-$walk->approve($id,[...$p,'amount'=>'50','total'=>'50','type'=>'Full','requestId'=>'77777777-7777-4777-8777-777777777777'],'test-admin');
+$walk->approve($id,[...$p,'amount'=>'50','total'=>'50','type'=>'Full','requestId'=>'77777777-7777-4777-8777-777777777777','items'=>[['mealType'=>'Breakfast','quantity'=>2,'rate'=>'25']]],'test-admin');
 check($dashboard->get([])[1]['stats']['totalRevenue']===950.0);
+$summary=(new OMT\Expenses($s))->report([])[1]['data']['summary'];
+check($summary['walkInOrders']===4&&$summary['walkInMissingMeals']===2);
+check($summary['walkInQty']===16&&$summary['totalQty']===16&&$summary['breakfastQty']===2&&$summary['lunchQty']===10&&$summary['dinnerQty']===4);
 echo "PASS unpaid order records zero collection/no receipt/no queue, pending outstanding, duplicate protection, later partial/full settlement and unchanged revenue recognition; synthetic only.\n";
+
+$calculated=$s->get('walkincustomers',$id)['payments'][array_key_last($s->get('walkincustomers',$id)['payments'])]['items'][0];
+check($calculated['ratePaise']===2500&&$calculated['lineAmountPaise']===5000);
+denied(fn()=>$walk->approve($id,[...$p,'amount'=>'100','total'=>'100','type'=>'Full','requestId'=>'88888888-8888-4888-8888-888888888888','items'=>[['mealType'=>'Lunch','quantity'=>2,'rate'=>'90']]],'test-admin'),400);
+denied(fn()=>$walk->approve($id,[...$p,'amount'=>'90','total'=>'90','type'=>'Full','requestId'=>'99999999-9999-4999-8999-999999999999','serviceDate'=>'2099-01-01','items'=>[['mealType'=>'Lunch','quantity'=>1,'rate'=>'90']]],'test-admin'),400);
+echo "PASS per-line rate persistence, authoritative server recalculation, manipulated total rejection and future-date rejection. Synthetic only.\n";
+
+$dateStore=new BillingMemoryStore();$datedWalk=new OMT\WalkIns($dateStore);$datedDashboard=new OMT\Dashboard($dateStore);
+$dated=$dateStore->put('walkincustomers',['customerName'=>'Dated synthetic','phone'=>'0000000001'],true);$yesterday=(new DateTimeImmutable($today,new DateTimeZone('Asia/Kolkata')))->modify('-1 day')->format('Y-m-d');
+$datedWalk->approve($dated['_id'],['amount'=>'180','total'=>'180','method'=>'UPI','type'=>'Full','requestId'=>'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','reference'=>'DATED-1','serviceDate'=>$yesterday,'paymentDate'=>$today,'backdateReason'=>'Synthetic missed entry','items'=>[['mealType'=>'Lunch','quantity'=>2,'rate'=>'90']]],'test-admin');
+$at=new DateTimeImmutable($today.'T18:00:00+05:30');$datedMetrics=$datedDashboard->get([],$at)[1];
+check($datedMetrics['todayMeals']===0.0&&$datedMetrics['todayMealAmount']===0.0&&$datedMetrics['todayCollection']===180.0&&$datedMetrics['todayWalkInCollection']===180.0&&$datedMetrics['mealRevenue']['previousCombinedRevenue']===180.0);
+$datedOrder=OMT\WalkIns::orders($dateStore->get('walkincustomers',$dated['_id']))[0];check($datedOrder['serviceDate']===$yesterday&&abs(strtotime($datedOrder['generatedAt'])-time())<10);
+$unpaid=$dateStore->put('walkincustomers',['customerName'=>'Unpaid synthetic','phone'=>'0000000002'],true);
+$datedWalk->approve($unpaid['_id'],['amount'=>'0','total'=>'500','method'=>'Cash','type'=>'Pending','requestId'=>'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','reference'=>'','serviceDate'=>$today,'items'=>[['mealType'=>'Dinner','quantity'=>5,'rate'=>'100']]],'test-admin');
+$datedMetrics=$datedDashboard->get([],$at)[1];check($datedMetrics['todayMeals']===5.0&&$datedMetrics['todayMealAmount']===500.0&&$datedMetrics['todayCollection']===180.0);
+$datedReport=$datedDashboard->financialReport([])[1]['data'];check(OMT\Wallet::paise(array_sum(array_column($datedReport['outstanding'],'outstanding')))===50000);
+denied(fn()=>$datedWalk->approve($unpaid['_id'],['amount'=>'10','total'=>'10','method'=>'Cash','type'=>'Full','requestId'=>'cccccccc-cccc-4ccc-8ccc-cccccccccccc','reference'=>'','serviceDate'=>$yesterday,'items'=>[['mealType'=>'Breakfast','quantity'=>1,'rate'=>'10']]],'test-admin'),400);
+echo "PASS service-date earned revenue, payment-date collection, truthful creation time, unpaid outstanding and mandatory backdate reason. Synthetic only.\n";

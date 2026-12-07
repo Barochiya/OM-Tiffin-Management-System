@@ -11,7 +11,7 @@ const count=value=>Number(value??0).toLocaleString('en-IN');
 const format=(key,value,money)=>key.endsWith('Paise')?money(value):count(value);
 const pageSize=15;
 
-export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustments=[],pgCharges=[],today,summary,money}){
+export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustments=[],pgCharges=[],today,summary,money,dayLabel}){
   const [page,setPage]=useState(0);
   const rows=daily.slice(page*pageSize,(page+1)*pageSize);
   const elapsed=daily.filter(row=>row.date<=today);
@@ -60,12 +60,13 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
         </div>)}
       </div>
     </section>
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-      <h2 className="p-4 text-lg font-bold text-slate-900">Daily financial breakdown</h2>
-      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Daily financial breakdown table">
-        <table className="w-full min-w-[980px] text-right text-sm tabular-nums">
-          <thead className="bg-slate-50"><tr><th scope="col" className="p-3 text-left">Date</th>{fields.map(([key,label])=><th key={key} scope="col" className="p-3">{label}</th>)}</tr></thead>
-          <tbody>{rows.map(row=><tr key={row.date} className="border-t border-slate-100"><th scope="row" className="p-3 text-left font-medium">{row.date}</th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,row[key],money)}</td>)}</tr>)}</tbody>
+    <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+      <h2 className="px-4 pt-4 pb-2 text-lg font-bold text-slate-900">Daily financial breakdown</h2>
+      <p id="expense-table-hint" className="expense-table-hint px-4 pb-3 text-sm text-slate-600">Scroll horizontally to see all columns.</p>
+      <div className="expense-table-scroll" tabIndex={0} role="region" aria-label="Daily financial breakdown table" aria-describedby="expense-table-hint">
+        <table className="w-full min-w-[74rem] text-right text-sm tabular-nums">
+          <thead className="bg-slate-50 text-slate-700"><tr><th scope="col" className="p-3 text-left">Date</th>{fields.map(([key,label])=><th key={key} scope="col" className="p-3 text-xs">{label}</th>)}</tr></thead>
+          <tbody>{rows.map(row=><tr key={row.date} className="border-t border-slate-200 even:bg-slate-50/60"><th scope="row" className="whitespace-nowrap p-3 text-left font-medium"><time dateTime={row.date}>{dayLabel(row.date)}</time></th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,row[key],money)}</td>)}</tr>)}</tbody>
           <tfoot className="bg-slate-50 font-bold"><tr><th scope="row" className="p-3 text-left">Daily Total</th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,({
             expensePaise:summary.dailyExpensePaise,
             operatingResultPaise:summary.dailyOperatingResultPaise,
@@ -76,7 +77,7 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
       <div className="divide-y border-t px-4" aria-label="Daily earnings and expense sources">
         {rows.filter(row=>row.businessRevenuePaise||row.expensePaise||row.totalQty||row.walkInOrders).map(row=>
           <details key={row.date} className="py-2">
-            <summary className="cursor-pointer py-2 text-sm font-semibold">{row.date} · Earnings and expense sources</summary>
+            <summary className="cursor-pointer py-2 text-sm font-semibold">{dayLabel(row.date)} · Earnings and expense sources</summary>
             <div className="grid gap-4 py-2 text-sm md:grid-cols-2">
               <dl className="space-y-2">
                 {[
@@ -100,23 +101,70 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
         <button type="button" className="rounded-lg border px-3 py-2 disabled:opacity-40" disabled={(page+1)*pageSize>=daily.length} onClick={()=>setPage(page+1)}>Next dates</button>
       </nav>}
     </section>
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+    <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="text-lg font-bold text-slate-900">Monthly Adjustments</h2>
-      <p className="mt-1 text-sm text-slate-600">Period-only earnings and expenses appear in full-month selections with both billing cycles.</p>
-      {!!pgCharges.length&&<ul className="mt-3 divide-y">
-        {pgCharges.map(row=><li key={row._id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>PG fee · {row.month}{row.periodStart&&row.periodEnd?' · '+row.periodStart+' to '+row.periodEnd:''}</span><strong>{money(row.feePaise)}</strong></li>)}
-      </ul>}
-      {!!monthlyAdjustments.length&&<ul className="mt-3 divide-y">
-        {monthlyAdjustments.map(row=><li key={row._id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{row.expensePeriod} · {row.categoryName}{row.title?' · '+row.title:''}{row.payroll?' · '+row.payroll.periodStart+' to '+row.payroll.periodEnd:''}</span><strong>{money(row.amountPaise)}</strong></li>)}
-      </ul>}
-      <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-        <dt>Daily business earnings</dt><dd>{money(summary.dailyBusinessRevenuePaise??summary.businessRevenuePaise)}</dd>
-        <dt>Monthly PG earnings</dt><dd>{money(summary.monthlyRevenueAdjustmentPaise)}</dd>
-        <dt className="font-bold">Total business earnings</dt><dd className="font-bold">{money(summary.businessRevenuePaise)}</dd>
-        <dt>Daily operating expenses</dt><dd>{money(summary.dailyExpensePaise??summary.expensePaise)}</dd>
-        <dt>Monthly expense adjustments</dt><dd>{money(summary.monthlyAdjustmentPaise)}</dd>
-        <dt className="font-bold">Operating expense total</dt><dd className="font-bold">{money(summary.expensePaise)}</dd>
-        <dt>Estimated profit / loss after adjustments</dt><dd>{money(summary.operatingResultPaise)}</dd>
+      <p className="mt-1 text-sm text-slate-600">Monthly entries appear when the selection includes the full month and both billing cycles.</p>
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <section className="min-w-0 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
+          <h3 className="font-bold text-blue-950">Monthly Earnings</h3>
+          <ul className="mt-2 divide-y divide-blue-100">
+            {pgCharges.map(row=><li key={row._id} className="py-2">
+              <details>
+                <summary className="cursor-pointer py-1 text-sm font-semibold wrap-anywhere">
+                  <span className="inline-flex w-[calc(100%_-_1.25rem)] flex-wrap items-baseline justify-between gap-x-3 align-top">
+                    <span>{row.customerName||'PG customer name unavailable'}</span>
+                    <span className="tabular-nums">{money(row.feePaise)}</span>
+                  </span>
+                </summary>
+                <dl className="mt-2 space-y-1 rounded-lg bg-white p-3 text-sm">
+                  <div className="flex flex-wrap justify-between gap-x-3"><dt>Source</dt><dd>PG monthly fee</dd></div>
+                  <div className="flex flex-wrap justify-between gap-x-3"><dt>Original billing month</dt><dd>{row.month}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-x-3"><dt>Service period</dt><dd>{row.periodStart&&row.periodEnd?`${dayLabel(row.periodStart)} to ${dayLabel(row.periodEnd)}`:'Unavailable'}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-x-3 wrap-anywhere"><dt>Charge reference</dt><dd>{row._id}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-x-3"><dt>Received against charge</dt><dd className="tabular-nums">{money(row.paidPaise)}</dd></div>
+                </dl>
+              </details>
+            </li>)}
+          </ul>
+          {!pgCharges.length&&<p className="py-2 text-sm text-slate-600">No monthly earnings in this selection.</p>}
+          <p className="mt-2 flex flex-wrap justify-between gap-x-3 border-t border-blue-100 pt-3 text-sm font-semibold"><span>Monthly earnings subtotal</span><span className="tabular-nums">{money(summary.monthlyRevenueAdjustmentPaise)}</span></p>
+        </section>
+        <section className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <h3 className="font-bold text-slate-900">Monthly Expense Adjustments</h3>
+          <ul className="mt-2 divide-y divide-slate-200">
+            {monthlyAdjustments.map(row=><li key={row._id} className="py-2">
+              <details>
+                <summary className="cursor-pointer py-1 text-sm font-semibold wrap-anywhere">
+                  <span className="inline-flex w-[calc(100%_-_1.25rem)] flex-wrap items-baseline justify-between gap-x-3 align-top">
+                    <span>{row.categoryName}</span>
+                    <span className="tabular-nums">{money(row.amountPaise)}</span>
+                  </span>
+                </summary>
+                <dl className="mt-2 space-y-1 rounded-lg bg-white p-3 text-sm wrap-anywhere">
+                  <div className="flex flex-wrap justify-between gap-x-3"><dt>Expense source</dt><dd>{row.title||(row.payroll?'Payroll':'Manual expense')}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-x-3"><dt>Expense month</dt><dd>{row.expensePeriod}</dd></div>
+                  {row.payroll&&<div className="flex flex-wrap justify-between gap-x-3"><dt>Payroll cycle</dt><dd>{dayLabel(row.payroll.periodStart)} to {dayLabel(row.payroll.periodEnd)}</dd></div>}
+                </dl>
+              </details>
+            </li>)}
+          </ul>
+          {!monthlyAdjustments.length&&<p className="py-2 text-sm text-slate-600">No monthly expense adjustments in this selection.</p>}
+          <p className="mt-2 flex flex-wrap justify-between gap-x-3 border-t border-slate-200 pt-3 text-sm font-semibold"><span>Monthly expense subtotal</span><span className="tabular-nums">{money(summary.monthlyAdjustmentPaise)}</span></p>
+        </section>
+      </div>
+      <h3 className="mt-5 font-bold text-slate-900">Final Financial Summary</h3>
+      <dl className="mt-2 divide-y divide-slate-200 text-sm">
+        {[
+          ['Daily Business Earnings',summary.dailyBusinessRevenuePaise??summary.businessRevenuePaise],
+          ['Monthly Earnings',summary.monthlyRevenueAdjustmentPaise],
+          ['Total Business Earnings',summary.businessRevenuePaise,true],
+          ['Daily Operating Expenses',summary.dailyExpensePaise??summary.expensePaise],
+          ['Monthly Expense Adjustments',summary.monthlyAdjustmentPaise],
+          ['Total Operating Expenses',summary.expensePaise,true],
+          ['Estimated Operating Profit or Loss',summary.operatingResultPaise,true],
+        ].map(([label,amount,total])=><div key={label} className={'flex flex-wrap justify-between gap-x-4 px-2 py-2 '+(total?'bg-slate-50 font-bold':'')}>
+          <dt>{label}</dt><dd className="tabular-nums">{money(amount)}</dd>
+        </div>)}
       </dl>
     </section>
   </>;

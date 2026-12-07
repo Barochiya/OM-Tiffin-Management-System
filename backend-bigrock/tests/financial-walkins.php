@@ -34,8 +34,10 @@ $walk->approve($id,[...$p,'newOrder'=>false,'amount'=>'300','type'=>'Full','requ
 check($dashboard->get([])[1]['stats']['totalRevenue']===900.0);$report=$dashboard->financialReport([])[1]['data'];check(array_sum(array_column($report['collections'],'amount'))===900&&count($report['outstanding'])===0);
 $walk->approve($id,[...$p,'amount'=>'50','total'=>'50','type'=>'Full','requestId'=>'77777777-7777-4777-8777-777777777777','items'=>[['mealType'=>'Breakfast','quantity'=>2,'rate'=>'25']]],'test-admin');
 check($dashboard->get([])[1]['stats']['totalRevenue']===950.0);
-$summary=(new OMT\Expenses($s))->report([])[1]['data']['summary'];
+$finance=(new OMT\Expenses($s))->report([])[1]['data'];
+$summary=$finance['summary'];
 check($summary['walkInOrders']===4&&$summary['walkInMissingMeals']===2);
+check(count(array_unique(array_column($finance['walkInMealEvidenceGaps'],'id')))===2);
 check($summary['walkInQty']===16&&$summary['totalQty']===16&&$summary['breakfastQty']===2&&$summary['lunchQty']===10&&$summary['dinnerQty']===4);
 echo "PASS unpaid order records zero collection/no receipt/no queue, pending outstanding, duplicate protection, later partial/full settlement and unchanged revenue recognition; synthetic only.\n";
 
@@ -49,6 +51,7 @@ $dateStore=new BillingMemoryStore();$datedWalk=new OMT\WalkIns($dateStore);$date
 $dated=$dateStore->put('walkincustomers',['customerName'=>'Dated synthetic','phone'=>'0000000001'],true);$yesterday=(new DateTimeImmutable($today,new DateTimeZone('Asia/Kolkata')))->modify('-1 day')->format('Y-m-d');
 $datedWalk->approve($dated['_id'],['amount'=>'180','total'=>'180','method'=>'UPI','type'=>'Full','requestId'=>'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','reference'=>'DATED-1','serviceDate'=>$yesterday,'paymentDate'=>$today,'backdateReason'=>'Synthetic missed entry','items'=>[['mealType'=>'Lunch','quantity'=>2,'rate'=>'90']]],'test-admin');
 $at=new DateTimeImmutable($today.'T18:00:00+05:30');$datedMetrics=$datedDashboard->get([],$at)[1];
+check((new OMT\Expenses($dateStore))->report([])[1]['data']['walkInMealEvidenceGaps']===[]);
 check($datedMetrics['todayMeals']===0.0&&$datedMetrics['todayMealAmount']===0.0&&$datedMetrics['todayCollection']===180.0&&$datedMetrics['todayWalkInCollection']===180.0&&$datedMetrics['mealRevenue']['previousCombinedRevenue']===180.0);
 $datedOrder=OMT\WalkIns::orders($dateStore->get('walkincustomers',$dated['_id']))[0];check($datedOrder['serviceDate']===$yesterday&&abs(strtotime($datedOrder['generatedAt'])-time())<10);
 $unpaid=$dateStore->put('walkincustomers',['customerName'=>'Unpaid synthetic','phone'=>'0000000002'],true);

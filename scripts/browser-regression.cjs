@@ -59,12 +59,19 @@ function fixture(url,method,body){
   if(p==='/expenses'){
     const summary={...financeSummary,totalQty:financeSummary.totalQty+financeReads++};
     const date=url.searchParams.get('from')||'2026-11-01';
+    const fullMonth=!url.searchParams.has('from')&&url.searchParams.get('cycle')==='all';
+    const bakery={_id:'bakery-expense',title:'Bakery supplies',category:'fixture-bakery',categoryName:'Bakery',date,recognizedOn:date,amountPaise:34500,source:'manual',status:'active',paymentStatus:'unknown'};
+    const legacy={...bakery,_id:'legacy-expense',title:'Historical supplies',category:'groceries',categoryName:'Food & groceries'};
+    const pgCharges=fullMonth?[{_id:'fixture-pg-charge',customerName:'PG fixture customer',month:'2026-11',periodStart:'2026-10-29',periodEnd:'2026-11-28',feePaise:810000,paidPaise:0}]:[];
+    summary.walkInMissingMeals=fullMonth?1:0;
+    summary.monthlyRevenueAdjustmentPaise=fullMonth?810000:0;
     const daily=[{...summary,date}];
     if(!url.searchParams.has('from'))daily.push(
       {...Object.fromEntries(Object.keys(summary).map(key=>[key,0])),date:'2026-11-02'},
       {...Object.fromEntries(Object.keys(summary).map(key=>[key,0])),date:'2026-11-30'},
     );
-    return {success:true,data:{summary,categories:{groceries:'Food & groceries'},entries:[],categoryBreakdown:[],actualReceipts:[],salaryPayments:[],pgCharges:[],label:'Nov 2026',dateRange:{from:date,to:daily.at(-1).date},todayTiffins:summary.totalQty,snapshot:'fixture-snapshot',daily}};
+    return {success:true,data:{summary,categories:{groceries:'Food & groceries'},entries:fullMonth?[bakery,legacy]:[],categoryBreakdown:[],actualReceipts:[],salaryPayments:[],pgCharges,label:'Nov 2026',dateRange:{from:date,to:daily.at(-1).date},todayTiffins:summary.totalQty,snapshot:'fixture-snapshot',daily,
+      missingExpensePaymentEvidence:fullMonth?2:0,expensePaymentEvidenceGaps:fullMonth?[bakery,legacy]:[],walkInMealEvidenceGaps:fullMonth?[{id:'fixture-walk-in',date}]:[]}};
   }
   if(p==='/whatsapp-inbox/payment-reviews'&&method==='GET')return {success:true,data:[{_id:id,customer:{customerName:'Audit'+ 'Customer'.repeat(24)},message:'Reference'.repeat(38),pendingBills:[{...bill,invoiceNo:'INVOICE-'+ '1234567890'.repeat(12)}]}]};
   if(p==='/whatsapp-inbox'&&method==='GET'){assert.equal(url.searchParams.get('includeOutgoing'),'true');return {success:true,data:chatFixture};}
@@ -180,6 +187,21 @@ async function context(viewport,authenticated=true){
       assert.equal(defaultFilters.get('month'),'11');
       assert.equal(defaultFilters.get('cycle'),'all');
       await page.getByRole('heading',{name:'Daily financial breakdown'}).waitFor();
+      const warnings=page.getByRole('region',{name:'Financial data warnings'});
+      await warnings.getByText('1 Walk-in order with unverified meal quantity',{exact:true}).waitFor();
+      await warnings.getByText('2 operating expenses with unverified payment dates',{exact:true}).waitFor();
+      await warnings.getByText('Affected records',{exact:true}).first().click();
+      await warnings.getByText(/fixture-walk-in/).waitFor();
+      await page.getByText('PG fixture customer',{exact:false}).click();
+      await page.getByText('29 Oct 2026 to 28 Nov 2026',{exact:true}).waitFor();
+      const bakery=page.getByRole('article').filter({has:page.getByRole('heading',{name:'Bakery supplies'})});
+      await bakery.getByText('Bakery',{exact:true}).waitFor();
+      assert.equal(await bakery.getByText('Legacy / Unclassified').count(),0);
+      await page.getByRole('article').filter({hasText:'Historical supplies'}).getByText('Legacy / Unclassified').waitFor();
+      const table=page.getByRole('region',{name:'Daily financial breakdown table'});
+      await table.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
+      assert(await table.evaluate(node=>node.scrollLeft>0));
+      await table.evaluate(node=>{node.scrollLeft=0;});
       const chart=page.getByRole('group',{name:'Daily tiffin count'});
       await chart.locator('svg.recharts-surface').first().waitFor();
       await chart.getByText('11-02',{exact:true}).waitFor();
@@ -189,6 +211,18 @@ async function context(viewport,authenticated=true){
         await page.waitForFunction(()=>document.documentElement.scrollWidth<=window.innerWidth);
         const refresh=await page.getByRole('button',{name:'Refresh',exact:true}).boundingBox();
         assert(refresh&&refresh.x>=0&&refresh.x+refresh.width<=width+1,`Refresh overflow at ${width}px`);
+        const hero=page.locator('.expense-hero');
+        assert.equal(await hero.evaluate(node=>getComputedStyle(node).position),'static',`Sticky hero at ${width}px`);
+        const bounds=await hero.boundingBox();
+        for(const button of await hero.getByRole('button').all()){
+          const action=await button.boundingBox();
+          assert(action&&action.height>=44&&action.x>=bounds.x&&action.x+action.width<=bounds.x+bounds.width+1,`Hero action overflow at ${width}px`);
+        }
+        if(process.env.FINANCE_UI_EVIDENCE_DIR&&[390,1440].includes(width)){
+          const monthly=page.getByRole('heading',{name:'Monthly Adjustments',exact:true}).locator('..');
+          await hero.screenshot({path:path.join(process.env.FINANCE_UI_EVIDENCE_DIR,`daily-expenses-header-${width}.png`)});
+          await monthly.screenshot({path:path.join(process.env.FINANCE_UI_EVIDENCE_DIR,`monthly-adjustments-${width}.png`)});
+        }
       }
       await page.getByText('Advanced Financial Details',{exact:true}).click();
       await page.getByText('Current-period Invoiced Revenue',{exact:true}).waitFor();
@@ -198,6 +232,7 @@ async function context(viewport,authenticated=true){
       await page.waitForFunction(previous=>Number([...document.querySelectorAll('dt')].find(node=>node.textContent==='Total Tiffins Served')?.nextElementSibling.textContent)>previous,before);
       await page.getByRole('button',{name:'Today',exact:true}).click();
       await page.getByText('Activity dates 2026-11-03 through 2026-11-03',{exact:false}).waitFor();
+      assert.equal(await warnings.count(),0);
       const request=page.waitForRequest(req=>req.url().includes('/financial-report/pdf'));
       const download=page.waitForEvent('download');
       await page.getByRole('button',{name:'Download PDF'}).click();
@@ -212,6 +247,11 @@ async function context(viewport,authenticated=true){
       }
       await page.getByRole('button',{name:'Add expense',exact:true}).click();
       const dialog=page.getByRole('dialog');
+      for(const width of [320,375,390,768,1024,1440,1920]){
+        await page.setViewportSize({width,height:920});
+        const bounds=await dialog.boundingBox();
+        assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1&&bounds.y>=0&&bounds.y+bounds.height<=921,`Expense dialog overflow at ${width}px`);
+      }
       await dialog.getByLabel('Category',{exact:true}).selectOption('fixture-bakery');
       assert.equal(await dialog.getByLabel('Subcategory',{exact:true}).isDisabled(),true);
       await dialog.getByLabel('Category',{exact:true}).selectOption('vegetables');

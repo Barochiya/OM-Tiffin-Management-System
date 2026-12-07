@@ -162,8 +162,8 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
           ['Monthly Expense Adjustments',summary.monthlyAdjustmentPaise],
           ['Total Operating Expenses',summary.expensePaise,true],
           ['Estimated Operating Profit or Loss',summary.operatingResultPaise,true],
-        ].map(([label,amount,total])=><div key={label} className={'flex flex-wrap justify-between gap-x-4 px-2 py-2 '+(total?'bg-slate-50 font-bold':'')}>
-          <dt>{label}</dt><dd className="tabular-nums">{money(amount)}</dd>
+        ].map(([label,amount,total])=><div key={label} className={'grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 px-2 py-2 '+(total?'bg-slate-50 font-bold':'')}>
+          <dt>{label}</dt><dd className="whitespace-nowrap text-right tabular-nums">{money(amount)}</dd>
         </div>)}
       </dl>
     </section>

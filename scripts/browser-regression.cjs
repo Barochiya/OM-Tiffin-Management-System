@@ -64,8 +64,12 @@ function fixture(url,method,body){
     const legacy={...bakery,_id:'legacy-expense',title:'Historical supplies',category:'groceries',categoryName:'Food & groceries'};
     const pgCharges=fullMonth?[{_id:'fixture-pg-charge',customerName:'PG fixture customer',month:'2026-11',periodStart:'2026-10-29',periodEnd:'2026-11-28',feePaise:810000,paidPaise:0}]:[];
     summary.walkInMissingMeals=fullMonth?1:0;
-    summary.monthlyRevenueAdjustmentPaise=fullMonth?810000:0;
-    const daily=[{...summary,date}];
+    summary.dailyBusinessRevenuePaise=summary.liveRevenuePaise;
+    summary.monthlyRevenueAdjustmentPaise=pgCharges.reduce((total,charge)=>total+charge.feePaise,0);
+    summary.businessRevenuePaise=summary.dailyBusinessRevenuePaise+summary.monthlyRevenueAdjustmentPaise;
+    summary.dailyOperatingResultPaise=summary.dailyBusinessRevenuePaise-summary.expensePaise;
+    summary.operatingResultPaise=summary.businessRevenuePaise-summary.expensePaise;
+    const daily=[{...summary,date,businessRevenuePaise:summary.dailyBusinessRevenuePaise,operatingResultPaise:summary.dailyOperatingResultPaise}];
     if(!url.searchParams.has('from'))daily.push(
       {...Object.fromEntries(Object.keys(summary).map(key=>[key,0])),date:'2026-11-02'},
       {...Object.fromEntries(Object.keys(summary).map(key=>[key,0])),date:'2026-11-30'},
@@ -220,8 +224,11 @@ async function context(viewport,authenticated=true){
         }
         if(process.env.FINANCE_UI_EVIDENCE_DIR&&[390,1440].includes(width)){
           const monthly=page.getByRole('heading',{name:'Monthly Adjustments',exact:true}).locator('..');
+          await page.setViewportSize({width,height:1240});
           await hero.screenshot({path:path.join(process.env.FINANCE_UI_EVIDENCE_DIR,`daily-expenses-header-${width}.png`)});
+          await monthly.evaluate(node=>node.scrollIntoView({block:'center'}));
           await monthly.screenshot({path:path.join(process.env.FINANCE_UI_EVIDENCE_DIR,`monthly-adjustments-${width}.png`)});
+          await page.setViewportSize({width,height:920});
         }
       }
       await page.getByText('Advanced Financial Details',{exact:true}).click();

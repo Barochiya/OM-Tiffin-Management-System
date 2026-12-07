@@ -6,10 +6,32 @@ import {getBusinessDate} from '../utils/businessDate';
 import {getExpenseReport,saveExpense,cancelExpense,getExpenseCategories,saveExpenseCategory} from '../services/expenseService';
 import {downloadFinancialReportPdf} from '../services/dashboardService';
 const money=paise=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(Number(paise || 0)/100);
-const dayLabel=value=>new Date(value+'T00:00:00+05:30').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
-const field='mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
+const dayLabel=value=>new Date(value+'T00:00:00+05:30').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'});
+const field='mt-1 min-h-11 min-w-0 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
 const units={kg:'Kilogram',g:'Gram',l:'Litre',ml:'Millilitre',piece:'Piece',packet:'Packet',bag:'Bag',bottle:'Bottle',cylinder:'Cylinder',other:'Other'};
 const vegetableDefault='vegetables/general-vegetables-all-vegetables';
+function expenseClassification(row,catalog){
+ if(row.subcategoryName)return row.subcategoryName;
+ if(row.subcategory)return 'Historical subcategory · '+row.subcategory;
+ if(!catalog)return null;
+ const main=catalog.items.find(item=>item.id===row.category&&item.parent===null);
+ return !main||catalog.items.some(item=>item.parent===main.id&&item.active)?'Legacy / Unclassified':null;
+}
+
+function EvidenceWarning({count,label,description,records,getKey,renderRecord}){
+ if(!count)return null;
+ return <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+  <p className="font-semibold">{count} {label}</p>
+  <p className="mt-1">{description}</p>
+  {!!records?.length&&<details className="mt-2">
+   <summary className="cursor-pointer font-medium underline underline-offset-2">Affected records</summary>
+   <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto pl-4 list-disc wrap-anywhere">
+    {records.map(row=><li key={getKey(row)}>{renderRecord(row)}</li>)}
+   </ul>
+  </details>}
+ </div>;
+}
+
 function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
  const dialog=useRef(null),titleId=useId(),inFlight=useRef(false),request=useRef(null);
  const [form,setForm]=useState(()=>({date:entry?.date || (month===getBusinessDate().slice(0,7)?getBusinessDate():month+'-01'),amount:entry?String(entry.amountPaise/100):'',title:entry?.title || '',category:entry?.category || '',subcategory:entry?.subcategory || '',paymentMethod:entry?.paymentMethod || 'Cash',paymentStatus:entry?(entry.paymentStatus || 'unknown'):'paid',paymentDate:entry?.paymentDate || '',expensePeriod:entry?.expensePeriod || '',quantity:entry?.quantity || '',unit:entry?.unit || '',supplier:entry?.supplier || '',reference:entry?.reference || '',note:entry?.note || '',reason:''}));
@@ -69,7 +91,7 @@ function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
     <label className="block text-sm font-semibold">Note (optional)<textarea name="note" value={form.note} onChange={change} rows={2} maxLength={500} className={field}/></label>
    </>}
    {(entry||mode==='cancel')&&<label className="block text-sm font-semibold">Reason for {mode==='cancel'?'cancellation':'correction'}<textarea name="reason" value={form.reason} onChange={change} required minLength={5} maxLength={500} rows={2} className={field}/></label>}
-   <div className="flex flex-wrap justify-end gap-3 border-t pt-4"><button type="button" disabled={busy} onClick={onClose} className="rounded-xl border px-4 py-3 font-semibold">Close</button><button type="submit" disabled={busy} className={'rounded-xl px-5 py-3 font-semibold text-white disabled:opacity-50 '+(mode==='cancel'?'bg-red-700':'bg-blue-700')}>{busy?'Saving…':mode==='cancel'?'Cancel entry':entry?'Save correction':'Save expense'}</button></div>
+   <div className="flex flex-wrap justify-end gap-3 border-t pt-4"><button type="button" disabled={busy} onClick={onClose} className="rounded-xl border px-4 py-3 font-semibold">{mode==='cancel'?'Keep expense':'Cancel'}</button><button type="submit" disabled={busy} className={'rounded-xl px-5 py-3 font-semibold text-white disabled:opacity-50 '+(mode==='cancel'?'bg-red-700':'bg-blue-700')}>{busy?'Saving…':mode==='cancel'?'Cancel entry':entry?'Save correction':'Save expense'}</button></div>
   </form>
  </dialog>;
 }
@@ -154,11 +176,17 @@ export default function DailyExpenses(){
   ['Bill-linked Receipts Less Expenses',summary.cashAfterExpensesPaise,'Receipts linked to the selected bills minus recorded expenses.','result'],
  ];
  return <main className="daily-expenses mx-auto max-w-7xl space-y-6 p-2 sm:p-5">
-  <header className="expense-hero rounded-3xl bg-gradient-to-r from-slate-900 via-blue-900 to-blue-700 p-6 text-white shadow-lg sm:p-8"><div className="flex flex-wrap items-center justify-between gap-4"><h1 className="text-3xl font-bold">Daily Expenses & Earnings</h1><div className="flex flex-wrap gap-2"><button type="button" disabled={!catalog} onClick={()=>{setManaging(value=>!value);loadCatalog();}} aria-expanded={managing} className="rounded-xl border border-blue-300 px-4 py-3 text-sm font-semibold">Manage Expense Categories</button><button type="button" disabled={!report||!catalog||loading} onClick={()=>setSelected({mode:'add'})} className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-blue-800 shadow disabled:opacity-50"><Plus size={18}/>Add expense</button></div></div></header>
+  <header className="expense-hero">
+   <h1>Daily Expenses & Earnings</h1>
+   <div className="expense-hero-actions">
+    <button type="button" disabled={!catalog} onClick={()=>{setManaging(value=>!value);loadCatalog();}} aria-expanded={managing}>Manage Expense Categories</button>
+    <button type="button" disabled={!report||!catalog||loading} onClick={()=>setSelected({mode:'add'})}><Plus size={18} aria-hidden="true"/>Add expense</button>
+   </div>
+  </header>
   {managing&&catalog&&<CategoryManager catalog={catalog} onSaved={next=>{updateCatalog(next);load();}} onReload={loadCatalog}/>}
   <section aria-label="Expense report controls" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="mr-auto text-sm font-semibold">Report month<input type="month" value={month} max={getBusinessDate().slice(0,7)} min="2000-01" onChange={event=>{if(event.target.value)setMonth(event.target.value);}} className={field}/></label><label className="text-sm font-semibold">Billing cycle<select aria-label="Billing cycle" value={cycle} onChange={event=>setCycle(event.target.value)} className={field}><option value="all">Both cycles</option><option value="1">Cycle 1 · 1st–15th</option><option value="2">Cycle 2 · 16th–month end</option></select></label><button type="button" disabled={loading} onClick={load} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50"><RefreshCw size={16}/>{loading?'Loading…':'Refresh'}</button><button type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download('pdf')} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/>{exporting?'Preparing…':'Download PDF'}</button>{['xlsx','csv'].map(format=><button key={format} type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download(format)} className="rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Download {format==='xlsx'?'Excel':'CSV'}</button>)}</section>
   {error&&<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
-  <form className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4" onSubmit={event=>{
+  <form className="expense-activity-controls flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4" onSubmit={event=>{
     event.preventDefault();
     const values=new FormData(event.currentTarget);
     setScope('range');setRange({from:values.get('from'),to:values.get('to')||values.get('from')});
@@ -185,13 +213,68 @@ export default function DailyExpenses(){
     <MetricCards items={advanced}/>
   </details>
   {(summary.unpricedEntries>0||summary.uncertainCoverageEntries>0)&&<p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">Partial totals. {summary.unpricedEntries} entries lack historical pricing evidence and {summary.uncertainCoverageEntries} have unresolved invoice coverage. See the entry details below.</p>}
-  {!!(report?.daily?.length||report?.monthlyAdjustments?.length||report?.pgCharges?.length)&&<DailyFinanceBreakdown key={report.dateRange.from+'-'+report.dateRange.to} daily={report.daily} entries={report.entries} monthlyAdjustments={report.monthlyAdjustments} pgCharges={report.pgCharges} today={getBusinessDate()} summary={summary} money={money}/>}
-  {summary.walkInMissingMeals>0&&<p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950">{summary.walkInMissingMeals} walk-in orders on the selected dates have no verified meal quantities. Their values are included in earnings.</p>}
-  {report?.missingExpensePaymentEvidence>0&&<p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950">{report.missingExpensePaymentEvidence} operating expense entries have unverified payment dates and are excluded from cash outflow.</p>}
+  {(summary.walkInMissingMeals>0||report?.missingExpensePaymentEvidence>0)&&<section aria-label="Financial data warnings" className="grid gap-2" aria-live="polite">
+   <EvidenceWarning count={summary.walkInMissingMeals} label={summary.walkInMissingMeals===1?'Walk-in order with unverified meal quantity':'Walk-in orders with unverified meal quantities'}
+    description="Earnings include these orders. Recorded meal totals exclude the unknown quantities."
+    records={report.walkInMealEvidenceGaps} getKey={row=>row.id} renderRecord={row=>`${row.id} · ${dayLabel(row.date)}`}/>
+   <EvidenceWarning count={report.missingExpensePaymentEvidence} label={report.missingExpensePaymentEvidence===1?'operating expense with an unverified payment date':'operating expenses with unverified payment dates'}
+    description="Verified cash outflow excludes these expenses and may be incomplete."
+    records={report.expensePaymentEvidenceGaps} getKey={row=>row._id} renderRecord={row=>`${row.title||row.categoryName} · ${row.expensePeriod||(row.date?dayLabel(row.date):'Date unavailable')} · ${row._id}`}/>
+  </section>}
+  {!!(report?.daily?.length||report?.monthlyAdjustments?.length||report?.pgCharges?.length)&&<DailyFinanceBreakdown key={report.dateRange.from+'-'+report.dateRange.to} daily={report.daily} entries={report.entries} monthlyAdjustments={report.monthlyAdjustments} pgCharges={report.pgCharges} today={getBusinessDate()} summary={summary} money={money} dayLabel={dayLabel}/>}
   <FinanceDetail report={report} catalog={catalog} filters={expenseFilters} onFilters={setExpenseFilters}/>
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><header className="border-b p-5"><h2 className="text-lg font-bold text-slate-900">Billing cycle overview</h2><p className="mt-1 text-sm text-slate-500">Receipt totals follow the linked invoice, including payments received later. Expenses use their actual date.</p></header><div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="bg-slate-50 text-slate-600"><tr>{['Bill cycle','Invoice income','Received against bills','Expenses','Net earnings'].map(label=><th key={label} className="px-5 py-3 font-semibold">{label}</th>)}</tr></thead><tbody>{(report?.cycles||[]).map(row=><tr key={row.cycle} className="border-t"><td className="px-5 py-4 font-medium">{month} · Cycle {row.cycle}</td><td className="px-5 py-4 text-blue-700">{money(row.incomePaise)}</td><td className="px-5 py-4">{money(row.collectionPaise)}</td><td className="px-5 py-4 text-orange-700">{money(row.expensePaise)}</td><td className="px-5 py-4 font-semibold text-emerald-700">{money(row.netPaise)}</td></tr>)}</tbody></table></div></section>
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><header className="border-b p-5"><h2 className="text-lg font-bold text-slate-900">Bills & payment dates</h2><p className="mt-1 text-sm text-slate-500">Open a bill to see exactly when its money was received. Walk-in earnings use service date; customer invoices use generation date.</p></header>{(report?.basisWarnings||[]).map(warning=><p key={warning} className="mx-5 my-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{warning}</p>)}<div className="divide-y">{(report?.invoices||[]).map((bill,index)=><details key={bill.billId||index} className="p-5"><summary className="cursor-pointer font-medium text-slate-800">{report.customers?.[bill.customer]?.name||'Customer'} · {bill.invoice} · Cycle {bill.cycle}<span className="mt-2 block text-sm font-normal text-slate-500">{bill.serviceDate?'Served '+new Date(bill.serviceDate+'T00:00:00+05:30').toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'}):'Generated '+(bill.generatedAt?new Date(bill.generatedAt).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'}):'Date unavailable')} · Earned income {money(Number(bill.grossAmount)*100)} · Received {money(bill.receivedPaise)}{bill.carryPaise>0?' · Prior balance carried '+money(bill.carryPaise):''}</span></summary><ul className="mt-3 space-y-2 rounded-xl bg-slate-50 p-4 text-sm">{(report.receipts||[]).filter(receipt=>receipt.billId===bill.billId).map(receipt=><li key={receipt.id}>{money(Number(receipt.amount)*100)} · Received {new Date(receipt.receivedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} · {receipt.reference||'No reference'}</li>)}{!(report.receipts||[]).some(receipt=>receipt.billId===bill.billId)&&<li className="text-slate-500">No direct receipt recorded for this bill.</li>}</ul></details>)}{!report?.invoices?.length&&<p className="p-6 text-sm text-slate-500">No invoices for this bill period.</p>}</div></section>
-  <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><header className="flex flex-wrap items-center justify-between gap-3 border-b p-5"><div><h2 className="text-lg font-bold text-slate-900">All Expenses</h2><p className="mt-1 text-sm text-slate-500">Corrections and cancellations preserve the original history.</p></div><input aria-label="Search expense entries" type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Search expenses" className="rounded-xl border border-slate-300 px-3 py-2 text-sm"/></header><div className="divide-y divide-slate-100">{entries.map(row=><article key={row._id} className={'p-5 '+(row.status==='cancelled'?'bg-slate-50':'')}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-semibold text-slate-900">{row.title || row.subcategoryName || row.categoryName}<span className={'ml-2 rounded-full px-2 py-1 text-xs '+(row.status==='cancelled'?'bg-slate-200 text-slate-600':'bg-blue-50 text-blue-700')}>{row.status==='cancelled'?'Cancelled':row.categoryName || categories[row.category] || row.category}</span></p><p className="mt-2 text-sm text-slate-500">{row.date?dayLabel(row.date)+' · ':''}{row.subcategoryName || 'Legacy / Unclassified'}{row.source==='payroll'?' · Payroll':row.paymentDate?' · Paid '+row.paymentDate:row.paymentStatus==='unpaid'?' · Unpaid':' · Payment unverified'}{row.expensePeriod?' · Period '+row.expensePeriod:''}{row.quantity?' · '+row.quantity+' '+row.unit:''}{row.note?' · '+row.note:''}</p></div><div className="flex items-center gap-3"><strong className={'text-lg '+(row.status==='cancelled'?'text-slate-400 line-through':'text-slate-900')}>{money(row.amountPaise)}</strong>{row.status!=='cancelled'&&row.source!=='payroll'&&<><button type="button" aria-label={'Correct '+row.title} onClick={()=>setSelected({mode:'edit',entry:row})} className="rounded-lg border p-2 text-blue-700"><Pencil size={16}/></button><button type="button" aria-label={'Cancel '+row.title} onClick={()=>setSelected({mode:'cancel',entry:row})} className="rounded-lg border p-2 text-red-700"><X size={16}/></button></>}</div></div>{row.source==='payroll'?<p className="mt-2 text-sm text-slate-600">Payroll cycle {row.payroll.periodStart} through {row.payroll.periodEnd} · Payable {money(row.payroll.balancePaise)} · Settled {money(row.payroll.paidPaise)}</p>:<details className="mt-3 text-xs text-slate-500"><summary className="cursor-pointer font-medium">Entry history ({row.history?.length || 0})</summary><ul className="mt-2 space-y-1">{(row.history || []).map((event,index)=><li key={index}>{event.action} · {new Date(event.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}{event.reason?' · '+event.reason:''}</li>)}</ul></details>}</article>)}{!entries.length&&<div className="p-10 text-center"><ReceiptText className="mx-auto mb-3 text-blue-400" size={32}/><h3 className="font-semibold text-slate-800">No expense entries</h3><p className="mt-1 text-sm text-slate-500">Use Add expense to record your first cost for this month.</p></div>}</div></section>
+  <section className="min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm">
+   <header className="flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:p-5">
+    <div>
+     <h2 className="text-lg font-bold text-slate-900">All Expenses</h2>
+     <p className="mt-1 text-sm text-slate-500">Corrections and cancellations preserve the original history.</p>
+    </div>
+    <input aria-label="Search expense entries" type="search" value={search} onChange={event=>setSearch(event.target.value)}
+     placeholder="Search expenses" className="min-h-11 w-full min-w-0 rounded-xl border border-slate-300 px-3 text-sm sm:w-64"/>
+   </header>
+   <div className="divide-y divide-slate-100">
+    {entries.map(row=>{
+     const classification=expenseClassification(row,catalog);
+     const cancelled=row.status==='cancelled';
+     const payroll=row.source==='payroll';
+     const category=row.categoryName||categories[row.category]||row.category;
+     return <article key={row._id} className={'p-4 sm:p-5 '+(cancelled?'bg-slate-50':'')}>
+      <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+       <div className="min-w-0 wrap-anywhere">
+        <div className="flex flex-wrap items-center gap-2">
+         <h3 className="font-semibold text-slate-900">{row.title||row.subcategoryName||category}</h3>
+         {category&&<span className="rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">{category}</span>}
+         {cancelled&&<span className="rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">Cancelled</span>}
+        </div>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
+         {classification&&<span>{classification}</span>}
+         {row.date&&<span>Expense date <time dateTime={row.date}>{dayLabel(row.date)}</time></span>}
+         {payroll?<span>Payroll</span>:row.paymentDate?<span>Paid <time dateTime={row.paymentDate}>{dayLabel(row.paymentDate)}</time></span>:<span>{row.paymentStatus==='unpaid'?'Unpaid':'Payment unverified'}</span>}
+         {row.expensePeriod&&<span>Period {row.expensePeriod}</span>}
+         {row.quantity&&<span>{row.quantity} {row.unit}</span>}
+        </div>
+        {row.note&&<p className="mt-2 text-sm text-slate-600">{row.note}</p>}
+       </div>
+       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+        <strong className={'mr-2 text-lg tabular-nums '+(cancelled?'text-slate-500 line-through':'text-slate-900')}>{money(row.amountPaise)}</strong>
+        {!cancelled&&!payroll&&<>
+         <button type="button" aria-label={'Correct '+row.title} onClick={()=>setSelected({mode:'edit',entry:row})} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold text-blue-700"><Pencil size={15} aria-hidden="true"/>Edit</button>
+         <button type="button" aria-label={'Cancel '+row.title} onClick={()=>setSelected({mode:'cancel',entry:row})} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold text-red-700"><X size={15} aria-hidden="true"/>Cancel</button>
+        </>}
+       </div>
+      </div>
+      {payroll?<p className="mt-3 text-sm text-slate-600">Payroll cycle {row.payroll.periodStart} through {row.payroll.periodEnd} · Payable {money(row.payroll.balancePaise)} · Settled {money(row.payroll.paidPaise)}</p>
+       :<details className="mt-3 text-sm text-slate-600">
+        <summary className="cursor-pointer py-1 font-medium">Entry history ({row.history?.length||0})</summary>
+        {!!row.history?.length&&<ul className="mt-2 space-y-1 wrap-anywhere">{row.history.map((event,index)=><li key={index}>{event.action} · {new Date(event.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}{event.reason?' · '+event.reason:''}</li>)}</ul>}
+       </details>}
+     </article>;
+    })}
+    {!entries.length&&<div className="p-8 text-center"><ReceiptText className="mx-auto mb-3 text-blue-400" size={32}/><h3 className="font-semibold text-slate-800">No matching expense entries</h3></div>}
+   </div>
+  </section>
   {selected&&<ExpenseDialog entry={selected.entry} mode={selected.mode} month={month} categories={categories} catalog={catalog} onClose={()=>setSelected(null)} onSaved={saved}/>}
  </main>;
 }

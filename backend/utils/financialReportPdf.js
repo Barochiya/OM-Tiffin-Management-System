@@ -66,6 +66,14 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       'Customer dues are current unpaid invoice balances and may include prior months. Wallet figures use the selected billing period.',
     ]:['Revenue uses the actual invoice generation date. Carried balances are excluded.','Collections use approved payment receipt dates. Wallet funding and excess credits are separate from revenue.','Wallet figures reconcile the selected period. Outstanding invoices show the current amount due.','Net earnings use recorded business expenses only. Include all costs for a complete result.'];
     for(const note of notes){const h=height(note,W,9);text(note,L,y,W,9,false,muted);y+=h+9;}
+    if(live){
+      const warnings=[];
+      const missingMeals=metrics.walkInMissingMeals ?? 0;
+      const missingPaymentDates=report.missingExpensePaymentEvidence ?? 0;
+      if(missingMeals>0)warnings.push(`${missingMeals} Walk-in ${missingMeals===1?'order with unverified meal quantity':'orders with unverified meal quantities'}.`);
+      if(missingPaymentDates>0)warnings.push(`${missingPaymentDates} operating ${missingPaymentDates===1?'expense with an unverified payment date':'expenses with unverified payment dates'}. Verified cash outflow may be incomplete.`);
+      for(const warning of warnings){const h=height(warning,W,9,true);text(warning,L,y,W,9,true,'#92400e');y+=h+7;}
+    }
     if(live&&(metrics.unpricedEntries||metrics.uncertainCoverageEntries)){
       text('Partial totals: '+metrics.unpricedEntries+' entries lack pricing evidence and '+metrics.uncertainCoverageEntries+' have unresolved invoice coverage.',L,y,W,9,true,'#92400e');
     }
@@ -118,7 +126,7 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       {title:'Date',width:66,get:r=>r.date},
       {title:'B/L/D/Total',width:61,get:r=>[r.breakfastQty,r.lunchQty,r.dinnerQty,r.totalQty].join('/')},
       ...[['Earnings','businessRevenuePaise',65],['Outflow','cashOutflowPaise',65],['Received','paymentReceivedPaise',65],['Expenses','expensePaise',65],['Profit/loss','operatingResultPaise',64],['Cash result','cashResultPaise',64]].map(([title,key,width])=>({title,width,align:'right',get:r=>money(r[key]/100)})),
-    ],report.daily,'Daily business earnings: '+money((metrics.dailyBusinessRevenuePaise??metrics.businessRevenuePaise)/100)+' | Daily operating expenses: '+money((metrics.dailyExpensePaise??metrics.expensePaise)/100)+'. B/L/D = breakfast, lunch and dinner.');
+    ],report.daily,'Daily business earnings: '+money((metrics.dailyBusinessRevenuePaise??metrics.businessRevenuePaise)/100)+' | Daily operating expenses: '+money((metrics.dailyExpensePaise??metrics.expensePaise)/100)+' | Monthly expense adjustments: '+money(metrics.monthlyAdjustmentPaise/100)+'. B/L/D = breakfast, lunch and dinner.');
     if (report.pgCharges?.length&&metrics.monthlyRevenueAdjustmentPaise!=null) table('Monthly Adjustments - PG earnings','Monthly PG fees follow their original billing month. Service dates show the covered period.',[
       {title:'Charge',width:135,get:r=>r._id},{title:'Original month',width:90,get:r=>r.month},
       {title:'Service period',width:185,get:r=>[r.periodStart,r.periodEnd].filter(Boolean).join(' to ')||'Unavailable'},

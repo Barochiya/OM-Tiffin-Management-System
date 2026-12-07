@@ -1,1 +1,112 @@
-.om-admin-shell .daily-expenses>.expense-hero{background:linear-gradient(115deg,#12243e 0%,#173c73 62%,#2457db 100%)!important;color:#fff!important;border:1px solid #25487a;border-radius:24px;padding:28px 30px;box-shadow:0 12px 32px #173c7317}.om-admin-shell .daily-expenses>.expense-hero h1{color:#fff!important;font-size:30px;line-height:1.2;margin:0}.om-admin-shell .daily-expenses>.expense-hero p{color:#dbeafe!important;line-height:1.6}.om-admin-shell .daily-expenses>.expense-hero button{background:#fff!important;color:#173c73!important;border:1px solid #fff;padding:12px 18px;border-radius:12px;font-size:14px;flex-shrink:0}.daily-expenses>[aria-label="Expense report controls"]{padding:18px 22px;box-shadow:0 3px 14px #17243b05}.daily-expenses>[aria-label="Expense report controls"]>label{max-width:260px}.daily-expenses table th{font-size:12px;letter-spacing:.02em}.daily-expenses table td{font-variant-numeric:tabular-nums}.daily-expenses button:focus-visible{outline:3px solid #93c5fd;outline-offset:3px}.daily-expenses button:disabled{opacity:.5;cursor:not-allowed}@media(max-width:640px){.om-admin-shell .daily-expenses>.expense-hero{padding:22px 20px;border-radius:18px}.om-admin-shell .daily-expenses>.expense-hero h1{font-size:24px}.om-admin-shell .daily-expenses>.expense-hero button{width:100%;justify-content:center}.daily-expenses>[aria-label="Expense report controls"]>label{max-width:none;width:100%}.daily-expenses>[aria-label="Expense report controls"]>button{flex:1;justify-content:center}.daily-expenses [aria-label="Monthly earnings summary"]{grid-template-columns:1fr}}
+.daily-expenses {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+/* The shared mobile stylesheet makes all header elements sticky. */
+.om-admin-shell .daily-expenses header {
+  position: static !important;
+  z-index: auto !important;
+}
+
+.om-admin-shell .daily-expenses > .expense-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: clamp(16px, 3vw, 24px);
+  border: 1px solid #25487a;
+  border-radius: 20px;
+  background: linear-gradient(115deg, #12243e, #173c73 62%, #2457db);
+  box-shadow: 0 8px 22px #173c7317;
+}
+
+.om-admin-shell .daily-expenses > .expense-hero h1 {
+  margin: 0;
+  color: #fff;
+  font-size: clamp(1.375rem, 3vw, 1.875rem);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.expense-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.om-admin-shell .daily-expenses .expense-hero-actions button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #ffffff14;
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.om-admin-shell .daily-expenses .expense-hero-actions button:last-child {
+  background: #fff;
+  color: #173c73;
+}
+
+.daily-expenses :is([aria-label="Expense report controls"], .expense-activity-controls) > :is(label, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.daily-expenses [aria-label="Expense report controls"] > button {
+  min-height: 44px;
+  justify-content: center;
+}
+
+.daily-expenses :is(button, summary, [tabindex="0"]):focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: -2px;
+}
+
+.daily-expenses button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.expense-table-scroll {
+  overflow-x: auto;
+}
+
+.expense-table-scroll th {
+  line-height: 1.35;
+  vertical-align: bottom;
+}
+
+.expense-table-hint {
+  display: none;
+}
+
+@container (max-width: 74rem) {
+  .expense-table-hint {
+    display: block;
+  }
+}
+
+@container (max-width: 34rem) {
+  .expense-hero-actions {
+    width: 100%;
+  }
+
+  .expense-hero-actions button,
+  .daily-expenses [aria-label="Expense report controls"] > button {
+    flex: 1 1 auto;
+  }
+
+  .daily-expenses :is([aria-label="Expense report controls"], .expense-activity-controls) > label {
+    flex: 1 1 9rem;
+  }
+}

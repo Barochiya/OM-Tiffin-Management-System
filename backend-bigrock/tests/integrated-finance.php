@@ -49,6 +49,7 @@ $store->put('businessexpenses',['date'=>'2026-11-20','category'=>'utilities','ti
 $worker=$store->put('employees',['name'=>'Synthetic worker','joiningDate'=>'2026-11-01','salaryCycleDay'=>1,'active'=>true,'terms'=>[['from'=>'2026-11-01','salaryPaise'=>1500000,'shifts'=>['Lunch'],'deductAbsence'=>false]]],true);
 $store->put('salarypayments',['employee'=>$worker['_id'],'month'=>'2026-11','date'=>'2026-12-05','amountPaise'=>1500000,'slipNo'=>'SAL-SYNTHETIC','method'=>'Bank transfer','snapshot'=>['employee'=>['name'=>'Synthetic worker']]],true);
 $pg=$store->put('pgcharges',['student'=>'synthetic-pg','month'=>'2026-11','periodStart'=>'2026-11-01','periodEnd'=>'2026-11-30','feePaise'=>200000,'paidPaise'=>200000],true);
+$store->put('pgstudents',['_id'=>'synthetic-pg','name'=>'Synthetic PG customer'],true);
 $store->put('pgpayments',['student'=>'synthetic-pg','charge'=>$pg['_id'],'month'=>'2026-11','date'=>'2026-12-05','amountPaise'=>200000,'method'=>'UPI','receiptNo'=>'PG-SYNTHETIC'],true);
 $store->put('walkincustomers',['customerName'=>'Synthetic walk-in','unpaidOrders'=>[['id'=>'walk-in-1','generatedAt'=>'2026-11-12','totalPaise'=>360000,'items'=>[['mealType'=>'Lunch','quantity'=>10]]]]],true);
 $before=$store->records;
@@ -65,6 +66,7 @@ check(count($november['monthlyAdjustments'])===2&&array_column($november['monthl
 check($november['monthlyAdjustments'][1]['payroll']['periodStart']==='2026-11-01');
 check($november['summary']['walkInRevenuePaise']===360000&&$november['summary']['pgRevenuePaise']===200000);
 check($november['daily'][0]['pgRevenuePaise']===0&&$november['summary']['monthlyRevenueAdjustmentPaise']===200000);
+check($november['pgCharges'][0]['customerName']==='Synthetic PG customer');
 check($november['summary']['dailyBusinessRevenuePaise']===360000);
 check($report($nov+['cycle'=>1])['summary']['pgRevenuePaise']===0);
 check($report($nov+['scope'=>'range','from'=>'2026-11-01','to'=>'2026-11-01'])['summary']['pgRevenuePaise']===0);
@@ -72,6 +74,8 @@ check($november['summary']['walkInQty']===10&&$november['summary']['lunchQty']==
 check($december['summary']['cashOutflowPaise']===1800000&&$december['summary']['salaryCashPaise']===1500000);
 check($december['actualReceipts'][0]['invoice']===$pg['_id']&&$december['actualReceipts'][0]['month']===11);
 check($november['summary']['cashOutflowPaise']===230000&&$november['missingExpensePaymentEvidence']===1);
+check(array_column($november['expensePaymentEvidenceGaps'],'title')===['Legacy utility']);
+check($report($nov+['category'=>'vegetables'])['expensePaymentEvidenceGaps']===[]);
 check($report($nov+['category'=>'vegetables'])['summary']['expensePaise']===200000);
 check($report($nov+['category'=>'vegetables','subcategory'=>'vegetables/potato'])['categoryBreakdown'][0]['quantities']['kg']===2500);
 check($report($nov+['category'=>'gas'])['entries'][0]['_id']===$gas['_id']);

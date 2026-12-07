@@ -25,6 +25,7 @@ final class Expenses {
         $today=$period['todayStart']->format('Y-m-d');
         $todayWalkInQty=0;
         $data['actualReceipts']=[];
+        $data['walkInMealEvidenceGaps']=[];
         $bills=[];$allBills=[];$coverage=[];$generated=0;
         $matches=function($y,$m,$c) use ($year,$month,$cycle,$query,$days){
             if(($query['scope']??null)==='range'&&isset($query['from'],$query['to'])){
@@ -78,7 +79,10 @@ final class Expenses {
                 if(isset($days[$day])){
                     $days[$day]['walkInRevenuePaise']+=(int)$order['totalPaise'];
                     $days[$day]['walkInOrders']++;
-                    if (!$meals) $days[$day]['walkInMissingMeals']++;
+                    if (!$meals) {
+                        $days[$day]['walkInMissingMeals']++;
+                        $data['walkInMealEvidenceGaps'][]=['id'=>$order['id'],'date'=>$day];
+                    }
                     foreach ($meals as $key=>$quantity) $days[$day][$key]+=$quantity;
                     $days[$day]['walkInQty']+=array_sum($meals);
                     $days[$day]['totalQty']+=array_sum($meals);
@@ -154,6 +158,7 @@ final class Expenses {
     private function addBusinessCostsAndPg(array &$days,array &$data,array $query):void {
         $data['expenses']=[];$data['expenseEntries']=[];$data['salaryPayments']=[];$data['pgCharges']=[];$data['monthlyAdjustments']=[];
         $data['missingExpensePaymentEvidence']=0;
+        $data['expensePaymentEvidenceGaps']=[];
         $data['expenseCatalog']=(new ExpenseCategories($this->store))->catalog();
         $names=array_column($data['expenseCatalog']['items'],'name','id');
         $months=[];
@@ -184,7 +189,10 @@ final class Expenses {
                 else $data['monthlyAdjustments'][]=$row;
                 $data['expenses'][]=$row;
                 $status=$row['paymentStatus']??null;
-                if ($status!=='unpaid'&&($status!=='paid'||$paymentDate==='')) $data['missingExpensePaymentEvidence']++;
+                if ($status!=='unpaid'&&($status!=='paid'||$paymentDate==='')) {
+                    $data['missingExpensePaymentEvidence']++;
+                    $data['expensePaymentEvidenceGaps'][]=only($row,['_id','date','title','categoryName','expensePeriod']);
+                }
             }
             if (($row['paymentStatus']??null)==='paid'&&isset($days[$paymentDate])) {
                 $days[$paymentDate]['cashOutflowPaise']+=(int)$row['amountPaise'];
@@ -223,13 +231,15 @@ final class Expenses {
             }
         }
         $charges=[];
+        $pgNames=array_column($this->store->all('pgstudents'),'name','_id');
         foreach ($this->store->all('pgcharges') as $charge) {
             if (in_array(strtolower($charge['status']??''),['cancelled','canceled','void','reversed'],true)) continue;
             $id=$charge['_id'];
             $charges[$id]=$charge;
             // PG charges are monthly fees. The cycle start is also the due date, with no daily allocation.
             if (!isset($months[$charge['month']??''])) continue;
-            $data['pgCharges'][]=only($charge,['_id','student','month','periodStart','periodEnd','feePaise','paidPaise']);
+            $data['pgCharges'][]=only($charge,['_id','student','month','periodStart','periodEnd','feePaise','paidPaise'])
+                + ['customerName'=>$pgNames[$charge['student']??'']??null];
         }
         foreach ($this->store->all('pgpayments') as $p) {
             $day=$p['date']??'';
@@ -382,7 +392,7 @@ final class Expenses {
         foreach($report['collections']as $row)$cycles[$row['cycle']]['collectionPaise']+=Wallet::paise($row['amount']);
         foreach($cycles as &$row)$row['netPaise']=$row['incomePaise']-$row['expensePaise'];unset($row);
         $entries=sorted($report['expenseEntries'],['date'=>-1,'createdAt'=>-1]);
-        return success(['year'=>$year,'month'=>$month,'cycle'=>$cycle,'label'=>$period['label'],'categories'=>self::CATEGORIES,'summary'=>$report['expenseSummary'],'daily'=>$report['daily'],'monthlyAdjustments'=>$report['monthlyAdjustments'],'dateRange'=>$report['dateRange'],'todayTiffins'=>$report['todayTiffins'],'snapshot'=>$report['snapshot'],'cycles'=>array_values(array_filter($cycles,fn($row)=>$cycle===null||$row['cycle']===$cycle)),'invoices'=>$report['revenue'],'receipts'=>$report['collections'],'actualReceipts'=>$report['actualReceipts'],'salaryPayments'=>$report['salaryPayments'],'pgCharges'=>$report['pgCharges'],'customers'=>$report['customers'],'basisWarnings'=>$report['basisWarnings'],'categoryTotalsPaise'=>$categories,'categoryBreakdown'=>array_merge([], ...array_map('array_values',array_values($breakdown))),'missingExpensePaymentEvidence'=>$report['missingExpensePaymentEvidence'],'entries'=>$entries,'incomeBasis'=>'Original invoice billing month and cycle. Receipt dates are retained unchanged.','expenseBasis'=>'Operating costs follow the applicable expense period. Cash outflow requires recorded payment evidence.']);
+        return success(['year'=>$year,'month'=>$month,'cycle'=>$cycle,'label'=>$period['label'],'categories'=>self::CATEGORIES,'summary'=>$report['expenseSummary'],'daily'=>$report['daily'],'monthlyAdjustments'=>$report['monthlyAdjustments'],'dateRange'=>$report['dateRange'],'todayTiffins'=>$report['todayTiffins'],'snapshot'=>$report['snapshot'],'cycles'=>array_values(array_filter($cycles,fn($row)=>$cycle===null||$row['cycle']===$cycle)),'invoices'=>$report['revenue'],'receipts'=>$report['collections'],'actualReceipts'=>$report['actualReceipts'],'salaryPayments'=>$report['salaryPayments'],'pgCharges'=>$report['pgCharges'],'customers'=>$report['customers'],'basisWarnings'=>$report['basisWarnings'],'categoryTotalsPaise'=>$categories,'categoryBreakdown'=>array_merge([], ...array_map('array_values',array_values($breakdown))),'missingExpensePaymentEvidence'=>$report['missingExpensePaymentEvidence'],'expensePaymentEvidenceGaps'=>$report['expensePaymentEvidenceGaps'],'walkInMealEvidenceGaps'=>$report['walkInMealEvidenceGaps'],'entries'=>$entries,'incomeBasis'=>'Original invoice billing month and cycle. Receipt dates are retained unchanged.','expenseBasis'=>'Operating costs follow the applicable expense period. Cash outflow requires recorded payment evidence.']);
     }
     private function input(array $body):array {
         $date=dayKey((string)($body['date']??''));$today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');

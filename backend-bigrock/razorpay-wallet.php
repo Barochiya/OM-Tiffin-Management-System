@@ -21,7 +21,7 @@ final class RazorpayWallet {
         return 'manual';
     }
 
-    private function credentials(): array {
+    public function credentials(): array {
         $config = $this->settings['razorpayWallet'] ?? [];
         $mode = $config['environment'] ?? '';
         $isolated = ($config['isolatedTestEnvironment'] ?? false) === true
@@ -189,16 +189,16 @@ final class RazorpayWallet {
         }
     }
 
-    private static function identifier(mixed $value, string $prefix): string {
+    public static function identifier(mixed $value, string $prefix): string {
         if (!is_string($value) || !preg_match('/^'.$prefix.'_[A-Za-z0-9]{1,60}$/D', $value)) throw new HttpError(400, 'Invalid Razorpay identity.');
         return $value;
     }
 
-    private static function signed(string $bytes, mixed $signature, string $secret): bool {
+    public static function signed(string $bytes, mixed $signature, string $secret): bool {
         return is_string($signature) && hash_equals(hash_hmac('sha256', $bytes, $secret), $signature);
     }
 
-    private function api(array $config, string $path, ?array $body = null): array {
+    public function api(array $config, string $path, ?array $body = null): array {
         if ($this->transport !== null) return ($this->transport)($path, $body);
         $curl = curl_init('https://api.razorpay.com/v1'.$path);
         curl_setopt_array($curl, [

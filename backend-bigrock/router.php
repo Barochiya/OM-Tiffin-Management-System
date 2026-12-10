@@ -24,12 +24,14 @@ require_once __DIR__.'/document-notifications.php';
 require_once __DIR__.'/employees.php';
 require_once __DIR__.'/pg.php';
 require_once __DIR__.'/wallet-topups.php';
+require_once __DIR__.'/razorpay-bills.php';
 require_once __DIR__.'/walk-ins.php';
 require_once __DIR__.'/review-invitations.php';
 require_once __DIR__.'/analytics.php';
 require_once __DIR__.'/ranking.php';
 final class Router {
     private array $routes=[];
+    private readonly RazorpayBills $razorpayBills;
     public function __construct(private readonly Store $store,private readonly array $settings){
         $c=new Catalog($store);$r=new ReadModels($store);$a=new Auth($store,$settings['JWT_SECRET']??'',$settings['CUSTOMER_JWT_SECRET']??'');$billing=new Billing($store);
         $analytics=new VisitorAnalytics($settings,$store);$ranking=new CustomerRanking($store);
@@ -67,6 +69,7 @@ final class Router {
         $wallet=new Wallet($store);
         $topUps=new WalletTopUps($store,$wallet,$settings);
         $razorpayWallet=new RazorpayWallet($store,$wallet,$topUps,$settings);
+        $razorpayBills=$this->razorpayBills=new RazorpayBills($store,$billing,$razorpayWallet,$settings);
         $staff=new Employees($store);
         $employeeAccounts=new EmployeeAccounts($store);$employeeRecovery=new EmployeeRecovery($store);$employeeAuth=new EmployeeAuth($store,employeeSecret($settings));
         $this->route('POST','/employee-auth/login','public',fn($p,$q,$b)=>$employeeAuth->employeeLogin($b));
@@ -100,6 +103,11 @@ final class Router {
         $this->route('POST','/customer-portal/wallet/razorpay/orders','customer',fn($p,$q,$b,$user)=>$razorpayWallet->create($user['customer'],$b));
         $this->route('POST','/customer-portal/wallet/razorpay/orders/:id/verify','customer',fn($p,$q,$b,$user)=>$razorpayWallet->checkout($user['customer'],$p['id'],$b));
         $this->route('POST','/razorpay/wallet/webhook','public',fn($p,$q,$b,$user,$context)=>$razorpayWallet->webhook($context['rawWebhook']??'',$b,$context['headers']??[]));
+        $this->route('GET','/billing/razorpay/settings','admin',fn()=>$razorpayBills->status(true));
+        $this->route('PUT','/billing/razorpay/settings','admin',fn($p,$q,$b,$admin)=>$razorpayBills->update($b,$admin));
+        $this->route('GET','/customer-portal/bill-payment/status','customer',fn()=>$razorpayBills->status());
+        $this->route('POST','/customer-portal/bills/:billId/pay-online','customer',fn($p,$q,$b,$user)=>$razorpayBills->link($p['billId'],$user['customer']));
+        $this->route('POST','/razorpay/bills/webhook','public',fn($p,$q,$b,$user,$context)=>$razorpayBills->webhook($context['rawWebhook']??'',$b,$context['headers']??[]));
         $this->route('GET','/wallet-top-ups','admin',fn()=> $topUps->listing());
         $this->route('POST','/wallet-top-ups/:id/decision','admin',function($p,$q,$b,$user)use($topUps){unset($b['proofSha256']);if(($b['action']??'')==='approved'){$row=$this->store->get('wallettopups',$p['id'])??throw new HttpError(404,'Top-up not found');$b['proofSha256']=PaymentEvidence::proof($this->store,$this->settings,(string)($b['proofMessageId']??''),$row['customer']);}return $topUps->decide($p['id'],$b,$user['_id']);});
         $this->route('GET','/wallets','admin',fn($p,$q)=>$wallet->customers($q));
@@ -107,7 +115,7 @@ final class Router {
         $this->route('GET','/wallets/:id/reconciliation','admin',function($p)use($wallet){$proposal=$wallet->preview($p['id']);unset($proposal['basis']);return [200,['success'=>true,'data'=>$proposal]];});
         $this->route('POST','/wallets/:id/activate','admin',fn($p,$q,$b,$user)=>$wallet->activate($p['id'],(string)($b['fingerprint']??''),$user['_id']));
         $this->route('POST','/wallets/:id/adjustments','admin',fn($p,$q,$b,$user)=>$wallet->adjust($p['id'],$b,$user['_id']));
-        $documentNotifications=new DocumentNotifications($store,new Documents($store));
+        $documentNotifications=new DocumentNotifications($store,new Documents($store),null,$razorpayBills);
         $this->route('POST','/bills/generate-all','admin',fn($p,$q,$b)=>$documentNotifications->all($b));
         $this->route('POST','/bills/send-whatsapp','admin',fn($p,$q,$b)=>$documentNotifications->send('bill',(string)($b['billId']??''),(string)($b['_pdfBytes']??'')));
         $this->route('POST','/bills/retry/:billId','admin',fn($p)=>$documentNotifications->retry($p['billId']));
@@ -273,6 +281,8 @@ final class Router {
                 // Password/session responses must never be cached in operations.
                 if(str_starts_with($path,'/employee-auth/')||str_starts_with($path,'/customer-auth/')||str_starts_with($path,'/admin/')||str_contains($path,'regenerate-password')||str_ends_with($path,'/provision')||in_array($path,['/document-design/preview','/visitor-analytics/track'],true))return $call();
                 if(str_starts_with($path,'/customer-portal/wallet/razorpay/')||$route['path']==='/razorpay/wallet/webhook')return $call();
+                if(in_array($route['path'],['/customer-portal/bills/:billId/pay-online','/razorpay/bills/webhook'],true))return $call();
+                if(in_array($route['path'], ['/bills/generate-all','/bills/send-whatsapp','/bills/retry/:billId'],true)&&$this->razorpayBills->enabled())return $call();
                 return $this->store->operation($key,hash('sha256',serialize([$query,$body])),$call);
             }
             return $call();

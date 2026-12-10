@@ -41,7 +41,7 @@ final class HttpApplication {
             }
             $token=null;$authorization=$headers['authorization']??'';
             if($authorization!==''){if(!preg_match('/^Bearer ([A-Za-z0-9._-]+)$/D',$authorization,$match))throw new HttpError(401,'Token Failed');$token=$match[1];}
-            if ($method === 'POST' && rtrim($path, '/') === '/api/razorpay/wallet/webhook') $context['rawWebhook'] = $raw;
+            if ($method === 'POST' && in_array(rtrim($path, '/'), ['/api/razorpay/wallet/webhook', '/api/razorpay/bills/webhook'], true)) $context['rawWebhook'] = $raw;
             $data=$this->router->dispatch($method,$path,$query,$body,$token,$headers['idempotency-key']??null,[...$context,'headers'=>$headers]);
             if($data instanceof CsvResponse)return [200,[...$response,'Content-Type'=>'text/csv; charset=utf-8','Content-Disposition'=>'attachment; filename="'.$data->filename.'"'],$data->text];
             [$status,$data]=$data;
@@ -60,7 +60,7 @@ final class HttpApplication {
         $signal = match (true) {
             in_array($path, ['/api/admin/login', '/api/customer-auth/login', '/api/employee-auth/login'], true) => 'LOGIN_REJECTED',
             preg_match('~^/api/(?:customer-auth|employee-auth)/.+/(?:send-otp|verify-otp)$~D', $path) === 1 => 'OTP_REJECTED',
-            $path === '/api/razorpay/wallet/webhook' => 'RAZORPAY_WEBHOOK_REJECTED',
+            in_array($path, ['/api/razorpay/wallet/webhook', '/api/razorpay/bills/webhook'], true) => 'RAZORPAY_WEBHOOK_REJECTED',
             str_starts_with($path, '/api/customer-portal/wallet/razorpay/') => 'WALLET_CHECKOUT_REJECTED',
             default => null,
         };

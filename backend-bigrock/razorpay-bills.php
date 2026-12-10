@@ -1,0 +1,240 @@
+<?php
+declare(strict_types=1);
+namespace OMT;
+
+final class RazorpayBills {
+    private const LINKS = 'razorpaybilllinks';
+    private const SETTINGS = 'razorpaybillsettings';
+    private const SETTING_ID = '000000000000000000000001';
+    private const PURPOSE = 'REGULAR_BILL_PAYMENT';
+
+    public function __construct(
+        private readonly Store $store,
+        private readonly Billing $billing,
+        private readonly RazorpayWallet $gateway,
+        private readonly array $settings,
+    ) {}
+
+    public function enabled(): bool {
+        return $this->ready() && ($this->store->get(self::SETTINGS, self::SETTING_ID)['enabled'] ?? false) === true;
+    }
+
+    public static function notificationModeEnabled(Store $store, array $settings): bool {
+        return ($store->get(self::SETTINGS, self::SETTING_ID)['enabled'] ?? false) === true
+            && ($settings['razorpayBills']['templateApproved'] ?? false) === true
+            && ($settings['razorpayBills']['deliveryVerified'] ?? false) === true;
+    }
+
+    private function ready(): bool {
+        $config = $this->settings['razorpayBills'] ?? [];
+        if (($config['paymentLinksVerified'] ?? false) !== true || ($config['webhookVerified'] ?? false) !== true
+            || ($config['templateApproved'] ?? false) !== true || ($config['deliveryVerified'] ?? false) !== true
+            || ($config['templateName'] ?? null) !== 'om_tiffin_bill_pay_online'
+            || empty($this->settings['migration']['workersEnabled'])) return false;
+        try { $gateway = $this->gateway->credentials(); } catch (HttpError) { return false; }
+        $secret = $config['webhookSecret'] ?? '';
+        return is_string($secret) && strlen($secret) >= 32 && !hash_equals($gateway['webhookSecret'], $secret);
+    }
+
+    public function status(bool $admin = false): array {
+        if (!$admin) return success(['enabled' => $this->enabled()]);
+        $setting = $this->store->get(self::SETTINGS, self::SETTING_ID);
+        return success([
+            'enabled' => $this->enabled(), 'ready' => $this->ready(), 'requestedEnabled' => $setting['enabled'] ?? false,
+            'changedAt' => $setting['changedAt'] ?? null, 'changedBy' => $setting['changedBy'] ?? null,
+            'providerVerified' => ($this->settings['razorpayBills']['paymentLinksVerified'] ?? false) === true,
+            'webhookVerified' => ($this->settings['razorpayBills']['webhookVerified'] ?? false) === true,
+            'templateApproved' => ($this->settings['razorpayBills']['templateApproved'] ?? false) === true,
+            'deliveryVerified' => ($this->settings['razorpayBills']['deliveryVerified'] ?? false) === true,
+            'history' => sorted($this->store->all('razorpaybillsettingchanges'), ['changedAt' => -1]),
+            'exceptions' => sorted($this->store->all('razorpaybillexceptions'), ['createdAt' => -1]),
+        ]);
+    }
+
+    public function update(array $body, array $admin): array {
+        $enabled = $body['enabled'] ?? null;
+        if (!is_bool($enabled)) throw new HttpError(400, 'Select a valid bill payment mode.');
+        if ($enabled && !$this->ready()) throw new HttpError(409, 'Razorpay and WhatsApp readiness checks are incomplete.');
+        return $this->store->transaction(function () use ($enabled, $admin) {
+            $previous = $this->store->get(self::SETTINGS, self::SETTING_ID);
+            if ($enabled !== ($previous['enabled'] ?? false)) {
+                $this->store->prepareCollections([self::SETTINGS, 'razorpaybillsettingchanges']);
+                $change = ['enabled' => $enabled, 'changedAt' => gmdate(DATE_ATOM), 'changedBy' => $admin['username'] ?? $admin['_id']];
+                $this->store->put(self::SETTINGS, ['_id' => self::SETTING_ID, ...$change], $previous === null);
+                $this->store->put('razorpaybillsettingchanges', $change, true);
+            }
+            return $this->status(true);
+        });
+    }
+
+    private function outstanding(?array $bill): int {
+        if (!$bill || ($bill['status'] ?? null) === 'Cancelled' || !empty($bill['carriedForward'])) return 0;
+        return Wallet::paise($bill['pendingAmount'] ?? 0);
+    }
+
+    public function link(string $billId, string $customer): array {
+        if (!$this->enabled()) throw new HttpError(409, 'Automatic Bill Payment is disabled.');
+        $config = $this->gateway->credentials();
+        [$record, $create] = $this->store->transaction(function () use ($billId, $customer, $config) {
+            if (!$this->enabled()) throw new HttpError(409, 'Automatic Bill Payment is disabled.');
+            $bill = $this->store->get('bills', $billId);
+            if (!$bill || $bill['customer'] !== $customer) throw new HttpError(404, 'Bill not found.');
+            $amount = $this->outstanding($bill);
+            if ($amount < 100) throw new HttpError(409, 'This bill has no payable online balance.');
+            $active = $this->store->first(self::LINKS, fn($row) => $row['bill'] === $billId
+                && $row['environment'] === $config['environment'] && $row['account'] === $config['accountId']
+                && !in_array($row['status'], ['cancelled', 'expired', 'paid'], true));
+            if ($active) return [$active, false];
+            $this->store->prepareCollections([self::LINKS]);
+            return [$this->store->put(self::LINKS, [
+                'bill' => $billId, 'customer' => $customer, 'invoice' => $bill['invoiceNo'] ?? $billId,
+                'amount' => $amount, 'expiresAt' => time() + 86400, 'status' => 'reserved',
+                'environment' => $config['environment'], 'account' => $config['accountId'],
+            ], true), true];
+        });
+
+        if ($create) {
+            $link = $this->gateway->api($config, '/payment_links', [
+                'amount' => $record['amount'], 'currency' => 'INR', 'expire_by' => $record['expiresAt'],
+                'reference_id' => $record['_id'], 'description' => 'OM Tiffin Service '.$record['invoice'],
+                'accept_partial' => true, 'first_min_partial_amount' => 100, 'reminder_enable' => false,
+                'notes' => ['purpose' => self::PURPOSE],
+            ]);
+        } elseif (isset($record['linkId'])) {
+            $link = $this->gateway->api($config, '/payment_links/'.$record['linkId']);
+        } else {
+            // Resolve ambiguous provider responses by reference. Never repeat a POST for this reservation.
+            $results = $this->gateway->api($config, '/payment_links?count=2&reference_id='.$record['_id'])['payment_links'] ?? [];
+            if (count($results) !== 1) throw new HttpError(503, 'The bill link is awaiting reconciliation.');
+            $link = $results[0];
+        }
+        $linkId = RazorpayWallet::identifier($link['id'] ?? null, 'plink');
+        $this->validateLink($record, $config, $link, $linkId);
+        $this->reconcileLink($record, $config, $link);
+        if (!in_array($link['status'], ['created', 'partially_paid'], true) || $record['expiresAt'] <= time()) {
+            throw new HttpError(409, 'This payment link is closed. Refresh the bill to see the remaining amount.');
+        }
+        $current = $this->outstanding($this->store->get('bills', $billId));
+        $remaining = $record['amount'] - ($link['amount_paid'] ?? 0);
+        if (!$this->enabled() || $remaining !== $current) {
+            $cancelled = $this->gateway->api($config, '/payment_links/'.$linkId.'/cancel', []);
+            $this->validateLink($record, $config, $cancelled, $linkId);
+            $this->reconcileLink($record, $config, $cancelled);
+            throw new HttpError(409, 'The bill or payment mode changed. Refresh before paying.');
+        }
+        $url = $link['short_url'] ?? '';
+        if (!preg_match('~^https://rzp\.io/(?:rzp|i)/[A-Za-z0-9_-]+$~D', $url)) throw new HttpError(502, 'The hosted payment link is invalid.');
+        return success(['url' => $url, 'linkId' => $linkId, 'amountPaise' => $remaining, 'expiresAt' => $record['expiresAt']]);
+    }
+
+    public function webhook(string $raw, array $event, array $headers): array {
+        $config = $this->gateway->credentials();
+        $secret = $this->settings['razorpayBills']['webhookSecret'] ?? '';
+        if (!is_string($secret) || strlen($secret) < 32 || hash_equals($config['webhookSecret'], $secret)
+            || !RazorpayWallet::signed($raw, $headers['x-razorpay-signature'] ?? null, $secret)
+            || ($event['account_id'] ?? null) !== $config['accountId']) throw new HttpError(401, 'Razorpay webhook authentication failed.');
+        $eventId = $headers['x-razorpay-event-id'] ?? '';
+        if (!is_string($eventId) || !preg_match('/^[A-Za-z0-9_-]{1,120}$/D', $eventId)) throw new HttpError(400, 'Invalid Razorpay event identity.');
+        if (!in_array($event['event'] ?? '', ['payment_link.paid', 'payment_link.partially_paid', 'payment_link.cancelled', 'payment_link.expired'], true)) {
+            return $this->monitorException($config, $event, $eventId, $raw);
+        }
+        $entity = $event['payload']['payment_link']['entity'] ?? [];
+        $reference = $entity['reference_id'] ?? '';
+        if (!preg_match('/^[a-f0-9]{24}$/D', $reference) || !($record = $this->store->get(self::LINKS, $reference))) return [204, []];
+        $linkId = RazorpayWallet::identifier($entity['id'] ?? null, 'plink');
+        $link = $this->gateway->api($config, '/payment_links/'.$linkId);
+        $this->validateLink($record, $config, $link, $linkId);
+        $paymentId = $event['payload']['payment']['entity']['id'] ?? null;
+        if (in_array($event['event'], ['payment_link.paid', 'payment_link.partially_paid'], true)
+            && !in_array($paymentId, array_column($link['payments'] ?? [], 'payment_id'), true)) {
+            throw new HttpError(503, 'The captured bill payment is awaiting provider readback.');
+        }
+        $this->reconcileLink($record, $config, $link);
+        return [204, []];
+    }
+
+    private function monitorException(array $config, array $event, string $eventId, string $raw): array {
+        $type = $event['event'] ?? '';
+        if (!in_array($type, ['payment.failed', 'refund.created', 'refund.processed', 'refund.failed', 'payment.dispute.created',
+            'payment.dispute.under_review', 'payment.dispute.action_required', 'payment.dispute.won', 'payment.dispute.lost', 'payment.dispute.closed'], true)) return [204, []];
+        $payload = $event['payload'] ?? [];
+        $paymentId = RazorpayWallet::identifier($payload['payment']['entity']['id'] ?? $payload['refund']['entity']['payment_id']
+            ?? $payload['dispute']['entity']['payment_id'] ?? null, 'pay');
+        $existing = $this->store->first('payments', fn($row) => ($row['gatewayPaymentId'] ?? null) === $paymentId);
+        $orderId = $payload['payment']['entity']['order_id'] ?? null;
+        $knownLinkId = $existing['gatewayLinkId'] ?? null;
+        if ($knownLinkId === null && !is_string($orderId)) return [204, []];
+        $link = $this->store->first(self::LINKS, fn($row) => $row['account'] === $config['accountId']
+            && $row['environment'] === $config['environment'] && ($knownLinkId !== null
+                ? ($row['linkId'] ?? null) === $knownLinkId : ($row['orderId'] ?? null) === $orderId));
+        if (!$link) return [204, []];
+        $payment = $this->gateway->api($config, '/payments/'.$paymentId);
+        if (($payment['id'] ?? null) !== $paymentId || ($payment['currency'] ?? null) !== 'INR'
+            || (!$existing && ($payment['order_id'] ?? null) !== $orderId)) throw new HttpError(502, 'Razorpay bill event requires verification.');
+        return $this->store->operation(hash('sha256', 'razorpay-bill-event:'.$config['accountId'].':'.$config['environment'].':'.$eventId), hash('sha256', $raw), function () use ($type, $paymentId, $payment, $link) {
+            $this->store->prepareCollections(['razorpaybillexceptions']);
+            $this->store->put('razorpaybillexceptions', [
+                'linkId' => $link['linkId'], 'paymentId' => $paymentId, 'bill' => $link['bill'],
+                'amountPaise' => $payment['amount'] ?? 0, 'event' => $type,
+                'status' => $type === 'payment.failed' ? 'failed' : 'review_required',
+            ], true);
+            return [204, []];
+        });
+    }
+
+    private function validateLink(array $record, array $config, array $link, string $linkId): void {
+        if ($record['environment'] !== $config['environment'] || $record['account'] !== $config['accountId']
+            || ($record['linkId'] ?? $linkId) !== $linkId || ($link['id'] ?? null) !== $linkId
+            || ($link['reference_id'] ?? null) !== $record['_id'] || ($link['notes']['purpose'] ?? null) !== self::PURPOSE
+            || ($link['amount'] ?? null) !== $record['amount'] || ($link['currency'] ?? null) !== 'INR'
+            || !in_array($link['status'] ?? null, ['created', 'partially_paid', 'paid', 'cancelled', 'expired'], true)) {
+            throw new HttpError(409, 'Razorpay Payment Link does not match the bill.');
+        }
+    }
+
+    private function reconcileLink(array $record, array $config, array $link): void {
+        foreach ($link['payments'] ?? [] as $summary) {
+            $paymentId = RazorpayWallet::identifier($summary['payment_id'] ?? null, 'pay');
+            $payment = $this->gateway->api($config, '/payments/'.$paymentId);
+            $amount = $payment['amount'] ?? null;
+            if (($summary['plink_id'] ?? $link['id']) !== $link['id'] || ($summary['status'] ?? null) !== 'captured'
+                || ($payment['id'] ?? null) !== $paymentId || ($payment['currency'] ?? null) !== 'INR'
+                || ($payment['captured'] ?? false) !== true || !in_array($payment['status'] ?? null, ['captured', 'refunded'], true)
+                || !is_int($amount) || $amount < 100 || $amount !== ($summary['amount'] ?? null)) {
+                throw new HttpError(503, 'The bill payment is awaiting capture verification.');
+            }
+            $this->recordPayment($record, $link, $payment, $paymentId, $amount);
+        }
+        $this->store->transaction(function () use ($record, $link) {
+            $current = $this->store->get(self::LINKS, $record['_id']);
+            if (isset($current['linkId']) && $current['linkId'] !== $link['id']) throw new HttpError(409, 'Bill link requires manual reconciliation.');
+            if (in_array($current['status'], ['expired', 'cancelled', 'paid'], true)) return;
+            if ($current['status'] === 'partially_paid' && $link['status'] === 'created') return;
+            $this->store->put(self::LINKS, [...$current, 'linkId' => $link['id'], 'status' => $link['status'], 'orderId' => $link['order_id'] ?? null]);
+        });
+    }
+
+    private function recordPayment(array $record, array $link, array $payment, string $paymentId, int $amount): void {
+        $key = hash('sha256', 'razorpay-bill-payment:'.$record['account'].':'.$record['environment'].':'.$paymentId);
+        $this->store->operation($key, hash('sha256', $record['_id'].'|'.$amount), function () use ($record, $link, $payment, $paymentId, $amount) {
+            $bill = $this->store->get('bills', $record['bill']);
+            if ($this->outstanding($bill) < $amount || ($bill['customer'] ?? null) !== $record['customer']
+                || ($payment['amount_refunded'] ?? 0) > 0) {
+                $this->store->prepareCollections(['razorpaybillexceptions']);
+                $this->store->put('razorpaybillexceptions', [
+                    'linkId' => $link['id'], 'paymentId' => $paymentId, 'bill' => $record['bill'],
+                    'customer' => $record['customer'], 'amountPaise' => $amount, 'status' => 'review_required',
+                ], true);
+                return [204, []];
+            }
+            $method = match ($payment['method'] ?? '') { 'upi' => 'UPI', default => 'Bank' };
+            $this->billing->addPayment([
+                'customer' => $record['customer'], 'bill' => $record['bill'], 'amount' => $amount / 100,
+                'paymentMethod' => $method, 'reference' => str_replace('_', '-', $paymentId),
+            ], 'gateway:razorpay', ['linkId' => $link['id'], 'paymentId' => $paymentId,
+                'capturedAt' => gmdate('Y-m-d\TH:i:s.000\Z', (int)($payment['created_at'] ?? time())),
+            ]);
+            return [204, []];
+        });
+    }
+}

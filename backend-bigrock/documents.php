@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/read-models.php';
+require_once __DIR__.'/document-originals.php';
 final class PdfResponse {
     public function __construct(public readonly string $bytes,public readonly string $filename){}
 }
@@ -30,7 +31,7 @@ final class PdfRenderer {
 }
 final class Documents {
     private const DEFAULTS=['enabled'=>false,'primary'=>'#1d4ed8','text'=>'#0f172a','font'=>'Helvetica','fontSize'=>10,'logoPosition'=>'left','showLogo'=>true,'layout'=>'modern','businessName'=>'OM TIFFIN SERVICE','tagline'=>'Healthy • Fresh • Homemade','contact'=>'+91 70162 97983','footer'=>'Thank you for choosing OM Tiffin Service.','terms'=>'Payment due within 7 days. Meals once delivered cannot be refunded.','showQr'=>true,'signatureImage'=>'','upiId'=>'malaybarochiya-5@oksbi'];
-    public function __construct(private readonly Store $store,private readonly PdfRenderer $renderer=new PdfRenderer()){}
+    public function __construct(private readonly Store $store,private readonly PdfRenderer $renderer=new PdfRenderer(),private readonly DocumentOriginals $originals=new DocumentOriginals()){}
     public function settings():array {
         $saved=$this->store->first('documentdesigns',fn($d)=>($d['key']??null)==='documents');
         $signature=($saved['receipt']['signatureImage']??'')?:($saved['bill']['signatureImage']??'');
@@ -48,12 +49,21 @@ final class Documents {
     }
     public function bill(string $id,?string $customerId=null):array {
         $r=new ReadModels($this->store);$bill=$this->store->get('bills',$id);if(!$bill||($customerId!==null&&($bill['customer']??null)!==$customerId))throw new HttpError(404,'Bill not found.');
-        $customer=$this->store->get('tiffins',$bill['customer'])??[];$design=$this->settings()[1]['data']['bill'];$bytes=$this->renderer->run(['type'=>'bill','data'=>$r->hydrate('bills',$bill),'customer'=>$customer,'design'=>$design]);
+        $bytes=$this->originals->restore('bill',$id,$bill['customer']);
+        if ($bytes===null) {
+            $customer=$this->store->get('tiffins',$bill['customer'])??[];$design=$this->settings()[1]['data']['bill'];
+            $bytes=$this->renderer->run(['type'=>'bill','data'=>$r->hydrate('bills',$bill),'customer'=>$customer,'design'=>$design]);
+        }
         return [200,new PdfResponse($bytes,'OM-Tiffin-Bill-'.preg_replace('/[^A-Za-z0-9_-]/','_',($bill['invoiceNo']??$id)).'.pdf')];
     }
     public function receipt(string $id,?string $customerId=null):array {
-        $r=new ReadModels($this->store);$payment=$this->store->get('payments',$id);if(!$payment||($customerId!==null&&($payment['customer']??null)!==$customerId))throw new HttpError(404,'Payment not found.');if(($payment['status']??'Success')!=='Success')throw new HttpError(409,'This payment is no longer approved. Its history is retained; an active receipt cannot be issued.');$payment=$r->hydrate('payments',$payment);$customer=$this->store->get('tiffins',$payment['customer'])??[];$bill=$this->store->get('bills',$payment['bill'])??[];if($customerId!==null&&$bill&&($bill['customer']??null)!==$customerId)throw new HttpError(409,'Payment invoice needs review. Please contact OM Tiffin Service.');$payment['customer']=$customer;$payment['bill']=$bill?$r->hydrate('bills',$bill):[];
-        return [200,new PdfResponse($this->renderer->run(['type'=>'receipt','data'=>$payment,'customer'=>$customer,'design'=>$this->settings()[1]['data']['receipt']]),'OM-Tiffin-Receipt-'.$id.'.pdf')];
+        $r=new ReadModels($this->store);$payment=$this->store->get('payments',$id);if(!$payment||($customerId!==null&&($payment['customer']??null)!==$customerId))throw new HttpError(404,'Payment not found.');if(($payment['status']??'Success')!=='Success')throw new HttpError(409,'This payment is no longer approved. Its history is retained; an active receipt cannot be issued.');$bill=$this->store->get('bills',$payment['bill'])??[];if($customerId!==null&&$bill&&($bill['customer']??null)!==$customerId)throw new HttpError(409,'Payment invoice needs review. Please contact OM Tiffin Service.');
+        $bytes=$this->originals->restore('receipt',$id,$payment['customer']);
+        if ($bytes===null) {
+            $payment=$r->hydrate('payments',$payment);$customer=$this->store->get('tiffins',$payment['customer'])??[];$payment['customer']=$customer;$payment['bill']=$bill?$r->hydrate('bills',$bill):[];
+            $bytes=$this->renderer->run(['type'=>'receipt','data'=>$payment,'customer'=>$customer,'design'=>$this->settings()[1]['data']['receipt']]);
+        }
+        return [200,new PdfResponse($bytes,'OM-Tiffin-Receipt-'.$id.'.pdf')];
     }
     public function financialReport(array $query):array {
         $data=($query['basis']??'')==='bill-period'?(new Expenses($this->store))->financialData($query):(new Dashboard($this->store))->financialReport($query)[1]['data'];

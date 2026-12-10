@@ -26,6 +26,7 @@ $transport = function (string $path, ?array $body) use (&$order, &$payment, &$cr
         return $order = [...$body, 'id' => 'order_Fixture', 'status' => 'created', 'amount_paid' => 0];
     }
     if ($path === '/orders/order_Fixture') return $order;
+    if ($path === '/orders/order_Fixture/payments') return ['items' => $payment ? [$payment] : []];
     if ($path === '/payments/pay_Fixture') return $payment;
     throw new RuntimeException('Unexpected fixture request');
 };
@@ -36,7 +37,9 @@ denied(fn() => $gateway->create(str_repeat('b', 24), $input), 409);
 $checkout = $gateway->create($customer, $input)[1]['data'];
 $id = $checkout['requestId'];
 $second = ['amount' => $input['amount'], 'requestId' => '22222222-2222-4222-8222-222222222222'];
-check($gateway->create($customer, $second)[1]['data']['requestId'] === $id && $creates === 1, 'Concurrent tabs reuse the active order');
+$reopened = $gateway->create($customer, $second);
+check($reopened[0] === 202 && $reopened[1]['data']['requestId'] === $id && !isset($reopened[1]['data']['keyId']) && $creates === 1,
+    'Concurrent tabs can only check the initial order');
 denied(fn() => $gateway->create($customer, [...$input, 'amount' => '99']), 409);
 denied(fn() => $manual->decide($id, ['action' => 'approved'], 'admin'), 409);
 $callback = ['razorpay_order_id' => 'order_Fixture', 'razorpay_payment_id' => 'pay_Fixture',
@@ -46,10 +49,24 @@ denied(fn() => $gateway->checkout($customer, $id, [...$callback, 'razorpay_signa
 $payment = ['id' => 'pay_Fixture', 'order_id' => 'order_Fixture', 'amount' => 100001, 'currency' => 'INR', 'status' => 'authorized', 'captured' => false];
 check($gateway->checkout($customer, $id, $callback)[0] === 202, 'Uncaptured payment stays pending');
 check($wallet->account($customer)['balancePaise'] === $before, 'Pending wallet unchanged');
+$payment['status'] = 'failed';
+$payment['error_reason'] = 'payment_risk_check_failed';
+$order['status'] = 'attempted';
+denied(fn() => $gateway->checkPayment(str_repeat('b', 24), $id), 404);
+check($gateway->checkPayment($customer, $id)[1]['data']['status'] === 'failed', 'A failed attempt can be read without a callback');
+check($wallet->account($customer)['balancePaise'] === $before && count($store->events) === 0, 'Failed attempt leaves credit and confirmation untouched');
+$failed = $store->all(OMT\OnlinePayments::PAYMENTS);
+check(count($failed) === 1 && $failed[0]['status'] === 'failed' && $failed[0]['error_reason'] === 'payment_risk_check_failed',
+    'Failed payment and provider reason are retained separately from successful collections');
 $payment = [...$payment, 'status' => 'captured', 'captured' => true, 'amount' => 100000];
 $order = [...$order, 'status' => 'paid', 'amount_paid' => 100001];
 denied(fn() => $gateway->checkout($customer, $id, $callback), 409);
 $payment['amount'] = 100001;
+unset($payment['error_reason']);
+$row = $store->get('wallettopups', $id);
+$row['gatewayCheckedAt'] = time() - 16;
+$store->put('wallettopups', $row);
+check($gateway->checkPayment($customer, $id)[1]['data']['status'] === 'credited', 'A late verified capture is reconciled without waiting for the browser callback or webhook');
 $event = ['account_id' => 'acc_Fixture', 'event' => 'payment.captured', 'payload' => ['payment' => ['entity' => ['id' => 'pay_Fixture']]]];
 $raw = json_encode($event, JSON_THROW_ON_ERROR);
 $headers = ['x-razorpay-event-id' => 'evt_fixture', 'x-razorpay-signature' => hash_hmac('sha256', $raw, str_repeat('t', 32))];

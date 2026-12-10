@@ -106,9 +106,10 @@ final class Router {
         $this->route('GET','/customer-portal/wallet/top-ups','customer',fn($p,$q,$b,$user)=>$topUps->listing($user['customer']));
         $this->route('POST','/customer-portal/wallet/top-ups','customer',fn($p,$q,$b,$user)=>$topUps->create($user['customer'],$b));
         $this->route('POST','/customer-portal/wallet/top-ups/:id/whatsapp','customer',fn($p,$q,$b,$user)=>$topUps->sendQr($user['customer'],$p['id']));
-        $this->route('GET','/customer-portal/wallet/razorpay/status','customer',fn($p,$q,$b,$user)=>success(['mode'=>RazorpayWallet::mode($settings,$user['customer'])]));
+        $this->route('GET','/customer-portal/wallet/razorpay/status','customer',fn($p,$q,$b,$user)=>$razorpayWallet->availability($user['customer']));
         $this->route('POST','/customer-portal/wallet/razorpay/orders','customer',fn($p,$q,$b,$user)=>$razorpayWallet->create($user['customer'],$b));
         $this->route('POST','/customer-portal/wallet/razorpay/orders/:id/verify','customer',fn($p,$q,$b,$user)=>$razorpayWallet->checkout($user['customer'],$p['id'],$b));
+        $this->route('POST','/customer-portal/wallet/razorpay/orders/:id/status-check','customer',fn($p,$q,$b,$user)=>$razorpayWallet->checkPayment($user['customer'],$p['id']));
         $this->route('POST','/razorpay/wallet/webhook','public',fn($p,$q,$b,$user,$context)=>$razorpayWallet->webhook($context['rawWebhook']??'',$b,$context['headers']??[]));
         $this->route('GET','/billing/razorpay/settings','admin',fn()=>$razorpayBills->status(true));
         $this->route('GET','/billing/razorpay/connection','admin',fn()=>$razorpayWallet->connection());

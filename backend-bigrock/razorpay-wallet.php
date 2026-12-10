@@ -37,6 +37,28 @@ final class RazorpayWallet {
         return $config;
     }
 
+    public function connection(): array {
+        $config = $this->credentials();
+        if ($config['environment'] !== 'live') throw new HttpError(409, 'Live Razorpay keys are required for the production connectivity check.');
+        $curl = curl_init('https://api.ipify.org');
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_TIMEOUT => 8, CURLOPT_FOLLOWLOCATION => false, CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS]);
+        try {
+            $ip = curl_exec($curl);
+            $ok = curl_getinfo($curl, CURLINFO_RESPONSE_CODE) === 200;
+        } finally {
+            curl_close($curl);
+        }
+        if (!$ok || !is_string($ip) || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            throw new HttpError(502, 'Unable to identify the BigRock PHP outbound IPv4.');
+        }
+        $expected = $config['expectedOutboundIPv4'] ?? '66.116.209.31';
+        if ($ip !== $expected) return success(['outboundIPv4' => $ip, 'allowlistMatches' => false, 'authenticated' => false]);
+        $this->api($config, '/orders?count=1');
+        return success(['outboundIPv4' => $ip, 'allowlistMatches' => true, 'authenticated' => true]);
+    }
+
     public function create(string $customer, array $body): array {
         if (self::mode($this->settings, $customer) === 'manual') throw new HttpError(409, 'Razorpay wallet recharge is disabled.');
         $config = $this->credentials();
@@ -204,7 +226,7 @@ final class RazorpayWallet {
         curl_setopt_array($curl, [
             CURLOPT_USERPWD => $config['keyId'].':'.$config['keySecret'], CURLOPT_HTTPAUTH => CURLAUTH_BASIC,
             CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 4, CURLOPT_TIMEOUT => 12,
-            CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
         ]);
         if ($body !== null) curl_setopt_array($curl, [
             CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($body, JSON_THROW_ON_ERROR),

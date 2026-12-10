@@ -7,6 +7,8 @@ export default function AutomaticBillPaymentSettings() {
   const [setting, setSetting] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [connection, setConnection] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,6 +33,20 @@ export default function AutomaticBillPaymentSettings() {
     }
   }
 
+  async function checkConnection() {
+    setChecking(true);
+    setError("");
+    setConnection(null);
+    try {
+      const { data } = await api.get("/billing/razorpay/connection");
+      setConnection(data.data);
+    } catch (reason) {
+      setError(reason.response?.data?.message || "Unable to verify the Razorpay connection.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm" aria-labelledby="bill-payment-title">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -51,6 +67,12 @@ export default function AutomaticBillPaymentSettings() {
       <div><dt>WhatsApp template</dt><dd>{setting.templateApproved ? "Approved" : "Pending approval"}</dd></div>
       <div><dt>WhatsApp delivery</dt><dd>{setting.deliveryVerified ? "Verified" : "Pending"}</dd></div>
     </dl>}
+    <div className="space-y-1 text-sm">
+      <button type="button" disabled={checking} onClick={checkConnection} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-60">
+        {checking ? "Checking connection…" : "Check Razorpay connection"}
+      </button>
+      {connection && <p role="status">PHP IPv4 {connection.outboundIPv4}. {connection.authenticated ? "Razorpay authentication verified." : "The configured allowlist address does not match."}</p>}
+    </div>
     {!!setting?.history.length && <details className="text-sm text-slate-700"><summary>Change history</summary>
       <ul className="space-y-1">{setting.history.map(change => <li key={change._id}>
         {change.enabled ? "Enabled" : "Disabled"} by {change.changedBy} on {new Date(change.changedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST

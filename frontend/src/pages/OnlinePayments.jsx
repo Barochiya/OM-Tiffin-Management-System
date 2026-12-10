@@ -39,7 +39,7 @@ function Select({ name, value, options, onChange, placeholder }) {
 
 function PaymentDetails({ type, data }) {
   return <section className="grid gap-3 text-sm sm:grid-cols-2">
-    {Object.entries(data).map(([key, value]) => <div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3">
+    {Object.entries(data).filter(([key]) => key !== "failureNotification").map(([key, value]) => <div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3">
       <p className="text-xs font-medium text-slate-600">{label(key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/Paise$/, "").trim())}</p>
       <p className="mt-1 break-words font-semibold text-slate-900">{
         key.endsWith("Paise") ? amount(value) : Array.isArray(value) ? value.length
@@ -47,6 +47,15 @@ function PaymentDetails({ type, data }) {
           : value == null ? "Unavailable" : /Date$|At$/.test(key) && typeof value === "number" ? when(value) : String(value)
       }</p>
     </div>)}
+    {data.failureNotification && <section className="sm:col-span-2 rounded-xl border border-slate-200 p-4">
+      <h3 className="font-semibold text-slate-900">Wallet failure WhatsApp notification</h3>
+      <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+        {Object.entries(data.failureNotification).map(([key,value]) => <div key={key} className="min-w-0">
+          <dt className="text-xs text-slate-600">{label(key.replace(/([a-z])([A-Z])/g, "$1 $2"))}</dt>
+          <dd className="break-words text-sm">{value ?? "Unavailable"}</dd>
+        </div>)}
+      </dl>
+    </section>}
     {type === "transaction" && data.events?.length > 0 && <div className="sm:col-span-2">
       <h3 className="font-semibold text-slate-900">Provider events</h3>
       <ul className="mt-2 space-y-2">{data.events.map(event => <li key={event.id}

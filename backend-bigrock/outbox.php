@@ -47,6 +47,31 @@ final class OutboxWorker {
                 try{require_once __DIR__.'/catalog.php';require_once __DIR__.'/document-notifications.php';$payload=(new DocumentNotifications($this->store,new Documents($this->store)))->prepareAutomaticReceipt($payload['documentId']);}
                 catch(\Throwable){$this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Receipt PDF could not be prepared; no message was sent.']));$outcomes[$key]='failed';continue;}
             }
+            if (($payload['kind']??null)==='wallet-failure') {
+                require_once __DIR__.'/router.php';
+                $notice = new WalletFailureNotices($this->store,$this->settings);
+                $wallet = new Wallet($this->store);
+                $provider = new RazorpayWallet($this->store,$wallet,new WalletTopUps($this->store,$wallet,$this->settings),$this->settings);
+                try {
+                    $approved = (new WhatsAppTransport($this->settings))->walletFailureTemplateApproved();
+                    if (!$approved) {
+                        $this->store->transaction(fn()=>$this->store->deferWalletFailureOutbox($event,'Waiting for approved Meta Utility template.'));
+                        $outcomes[$key]='waiting_template';
+                        continue;
+                    }
+                    $prepared = $notice->prepare($payload,$provider);
+                } catch (\Throwable) {
+                    $this->store->transaction(fn()=>$this->store->deferWalletFailureOutbox($event,'Provider state could not be rechecked.'));
+                    $outcomes[$key]='waiting_provider';
+                    continue;
+                }
+                if (!$prepared) {
+                    $this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Cancelled: wallet payment or recipient is no longer eligible.']));
+                    $outcomes[$key]='cancelled';
+                    continue;
+                }
+                $payload=$prepared;
+            }
             // Claim commits BEFORE HTTP. A crash or ambiguous provider response must never auto-resend.
             try{
                 $eligible=true;
@@ -155,7 +180,12 @@ final class WhatsAppTransport {
         if($status!==200||($data['name']??'')!==$expected['name']||($data['language']??'')!=='en_GB')return 'UNKNOWN';return in_array($data['status']??'',['APPROVED','PENDING','REJECTED','PAUSED','DISABLED'],true)?$data['status']:'UNKNOWN';
     }
     public function walletTemplateApproved(string $name):bool {
-        $id=$this->settings['WALLET_QR_TEMPLATE_ID']??'';
+        return $this->utilityTemplateApproved($name,$this->settings['WALLET_QR_TEMPLATE_ID']??'');
+    }
+    public function walletFailureTemplateApproved():bool {
+        return $this->utilityTemplateApproved('om_tiffin_wallet_payment_failed',$this->settings['walletFailureNotifications']['templateId']??'');
+    }
+    private function utilityTemplateApproved(string $name,mixed $id):bool {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';
         $version=$this->settings['WHATSAPP_API_VERSION']??'v26.0';
         if(!$token||!ctype_digit((string)$id)||!preg_match('/^v\d+\.\d+$/D',$version)||!function_exists('curl_init'))return false;

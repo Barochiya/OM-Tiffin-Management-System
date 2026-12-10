@@ -160,7 +160,14 @@ final class OnlinePayments {
         $row = $this->store->get(self::PAYMENTS, $id);
         if (!$row || !$this->inScope($row)) throw new HttpError(404, 'Online payment not found.');
         $entries = array_values(array_filter($this->liveRows(self::SETTLEMENTS), fn($entry) => $entry['paymentId'] === $row['paymentId']));
-        return success($this->present($row, $entries, $profiles, $bills));
+        $detail=$this->present($row, $entries, $profiles, $bills);
+        if ($row['purpose']==='wallet') {
+            $notice=$this->store->get('walletfailurenotices',$row['reference']);
+            if ($notice && ($notice['customer']??null)===$row['customer']) {
+                $detail['failureNotification']=only($notice,['reference','templateName','status','createdAt','sentAt','deliveredAt','readAt','failedAt','failureReason']);
+            }
+        }
+        return success($detail);
     }
 
     public function pdf(array $query): array {

@@ -46,6 +46,49 @@ final class DocumentOriginals {
         return null;
     }
 
+    public function preserve(string $type, string $id, string $customer, string $hash, string $backupFile): void {
+        if (!in_array($type, ['bill', 'receipt'], true) || !preg_match('/^[a-f0-9]{24}$/D', $id)
+            || !preg_match('/^[a-f0-9]{24}$/D', $customer) || !preg_match('/^[a-f0-9]{64}$/D', $hash)) {
+            throw new \InvalidArgumentException('Invalid archive identity');
+        }
+        $bytes = $this->verifiedBytes($backupFile, $hash);
+        if ($bytes === null) throw new \RuntimeException('Backup PDF verification failed');
+        if (!is_dir($this->archive) && !is_link($this->archive)) @mkdir($this->archive, 0700);
+        if (realpath($this->archive) !== $this->archive || is_link($this->archive)
+            || (DIRECTORY_SEPARATOR === '/' && (fileperms($this->archive) & 0077) !== 0)) {
+            throw new \RuntimeException('Archive directory is not private');
+        }
+
+        $index = $this->archive.DIRECTORY_SEPARATOR.$type.'-'.$id.'.json';
+        $pdf = $this->archive.DIRECTORY_SEPARATOR.$hash.'.pdf';
+        if (!file_exists($index) && !is_link($index)) {
+            if ($this->verifiedBytes($pdf, $hash) === null) $this->publishOriginal($pdf, $bytes);
+            if ($this->verifiedBytes($pdf, $hash) === null) throw new \RuntimeException('Archive PDF verification failed');
+            $this->publishOriginal($index, json_encode(['type' => $type, 'documentId' => $id,
+                'customerId' => $customer, 'sha256' => $hash], JSON_THROW_ON_ERROR));
+        }
+        $reader = new self($this->archive, cache: null);
+        if ($reader->restore($type, $id, $customer) !== $bytes) throw new \RuntimeException('Archive index verification failed');
+    }
+
+    private function publishOriginal(string $destination, string $bytes): void {
+        $temporary = tempnam($this->archive, 'original-');
+        if ($temporary === false) throw new \RuntimeException('Archive temporary file unavailable');
+        try {
+            if (dirname($temporary) !== $this->archive || !chmod($temporary, 0600)
+                || file_put_contents($temporary, $bytes, LOCK_EX) !== strlen($bytes)
+                || (DIRECTORY_SEPARATOR === '/' && !chmod($temporary, 0400))) {
+                throw new \RuntimeException('Archive file could not be written');
+            }
+            if (!@link($temporary, $destination) && (is_link($destination) || !is_file($destination)
+                || filesize($destination) !== strlen($bytes) || file_get_contents($destination) !== $bytes)) {
+                throw new \RuntimeException('Archive file already exists or could not be published');
+            }
+        } finally {
+            unlink($temporary);
+        }
+    }
+
     private function cacheOriginal(string $directory, string $name, string $bytes): void {
         $destination = $directory.DIRECTORY_SEPARATOR.$name;
         if (file_exists($destination) || is_link($destination)) return;

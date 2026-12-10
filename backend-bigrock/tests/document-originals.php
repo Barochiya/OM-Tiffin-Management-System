@@ -5,6 +5,7 @@ require __DIR__.'/wallet.php';
 $root = sys_get_temp_dir().DIRECTORY_SEPARATOR.'omt-document-originals-'.bin2hex(random_bytes(8));
 $archive = $root.DIRECTORY_SEPARATOR.'archive';
 $cache = $root.DIRECTORY_SEPARATOR.'cache';
+$preserved = $root.DIRECTORY_SEPARATOR.'preserved';
 mkdir($root, 0700);
 mkdir($archive, 0700);
 mkdir($cache, 0700);
@@ -37,8 +38,20 @@ try {
     $first = filemtime($cached);
     check($service->bill($invoice)[1]->bytes === $bytes && filemtime($cached) === $first, 'Later views do not extend retention');
     check($store->data === $snapshot, 'Recovery performs no financial write');
+    $preserver = new OMT\DocumentOriginals($preserved, cache: null);
+    $preserver->preserve('receipt', $invoice, $customer, $hash, $original);
+    $preserver->preserve('receipt', $invoice, $customer, $hash, $original);
+    check($preserver->restore('receipt', $invoice, $customer) === $bytes, 'Archive preservation is byte-for-byte and idempotent');
+    denied(fn() => $preserver->restore('receipt', $invoice, str_repeat('b', 24)), 503);
 } finally {
     foreach ([$cached, $original, $index] as $file) if (is_file($file)) unlink($file);
+    if (is_dir($preserved)) {
+        foreach (['receipt-'.$invoice.'.json', $hash.'.pdf'] as $file) {
+            $path = $preserved.DIRECTORY_SEPARATOR.$file;
+            if (is_file($path)) unlink($path);
+        }
+        rmdir($preserved);
+    }
     foreach ([$cache, $archive, $root] as $directory) rmdir($directory);
 }
 echo "PASS archive recovery: exact bytes, tenant ownership, integrity, stable cache age and no financial writes.\n";

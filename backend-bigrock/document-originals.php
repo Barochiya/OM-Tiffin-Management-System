@@ -8,7 +8,7 @@ final class DocumentOriginals {
 
     public function __construct(
         private readonly string $archive = '/home1/maapn1f6/omtiffin-private/private/document-originals',
-        private readonly string $cache = '/home1/maapn1f6/omtiffin-private/private/document-cache',
+        private readonly ?string $cache = '/home1/maapn1f6/omtiffin-private/private/document-cache',
     ) {}
 
     public function restore(string $type, string $id, string $customer): ?string {
@@ -30,7 +30,8 @@ final class DocumentOriginals {
         }
 
         $name = $hash.'.pdf';
-        $cache = is_link($this->cache) ? false : realpath($this->cache);
+        $cache = $this->cache !== null && is_dir($this->cache) && !is_link($this->cache)
+            ? realpath($this->cache) : false;
         if ($cache !== false && ($saved = $this->verifiedBytes($cache.DIRECTORY_SEPARATOR.$name, $hash)) !== null) return $saved;
         $bytes = $this->verifiedBytes($root.DIRECTORY_SEPARATOR.$name, $hash);
         if ($bytes === null) throw new HttpError(503, 'The archived document could not be verified.');

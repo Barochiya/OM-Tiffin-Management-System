@@ -27,6 +27,9 @@ try {
     file_put_contents($original, $bytes);
     denied(fn() => $service->bill($invoice, str_repeat('b', 24)), 404);
     $snapshot = $store->data;
+    $auditOriginals = new OMT\DocumentOriginals($archive, cache: null);
+    check($auditOriginals->restore('bill', $invoice, $customer) === $bytes, 'Read-only recovery verifies the original');
+    check(!file_exists($cached), 'Read-only recovery does not populate a cache');
     check($service->bill($invoice, $customer)[1]->bytes === $bytes, 'Archived bill served byte-for-byte without a renderer');
     check(file_get_contents($cached) === $bytes, 'Verified archive is cached privately');
     touch($cached, time() - 3600);

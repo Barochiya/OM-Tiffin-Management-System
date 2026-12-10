@@ -16,7 +16,7 @@ try {
     $settings = config();
     $pdo = db();
     $store = new Store($pdo);
-    $originals = new DocumentOriginals($archive, '/dev/null'); // Audit must never populate the cache.
+    $originals = new DocumentOriginals($archive, cache: null);
     $summary = $store->readSnapshot(function () use ($pdo, $store, $settings, $uploads, $originals) {
         $references = [];
         $unreadablePayloads = 0;

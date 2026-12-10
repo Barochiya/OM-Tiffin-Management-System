@@ -38,12 +38,35 @@ try {
     $first = filemtime($cached);
     check($service->bill($invoice)[1]->bytes === $bytes && filemtime($cached) === $first, 'Later views do not extend retention');
     check($store->data === $snapshot, 'Recovery performs no financial write');
+    $cutoff = time() - OMT\DocumentRetention::ACTIVE_COPY_DAYS * 86400;
+    touch($cached, $cutoff);
+    clearstatcache(true, $cached);
+    check(OMT\DocumentRetention::removeVerifiedActiveCopy(new SplFileInfo($cached), $hash, $cutoff) === null, 'The 30-day boundary is retained');
+    touch($cached, $cutoff - 1);
+    check(OMT\DocumentRetention::removeVerifiedActiveCopy(new SplFileInfo($cached), $hash, $cutoff)['size'] === strlen($bytes), 'Only the old verified active fixture copy is removed');
+    check(file_get_contents($original) === $bytes && !file_exists($cached), 'The archived original survives active removal');
+    check($service->bill($invoice, $customer)[1]->bytes === $bytes && filemtime($cached) > $cutoff, 'Authorized recovery republishes the original with a fresh retention age');
     $preserver = new OMT\DocumentOriginals($preserved, cache: null);
     $preserver->preserve('receipt', $invoice, $customer, $hash, $original);
     $preserver->preserve('receipt', $invoice, $customer, $hash, $original);
     check($preserver->restore('receipt', $invoice, $customer) === $bytes, 'Archive preservation is byte-for-byte and idempotent');
     denied(fn() => $preserver->restore('receipt', $invoice, str_repeat('b', 24)), 503);
+    $notifications = new OMT\DocumentNotifications($store, $service, $cache);
+    check($notifications->storePdf($bytes) === ['path'=>$cached, 'sha256'=>$hash], 'Existing verified bytes are reused');
+    $newBytes = $bytes."\nSynthetic uploaded copy";
+    $saved = $notifications->storePdf($newBytes);
+    check(file_get_contents($saved['path']) === $newBytes && $notifications->storePdf($newBytes) === $saved, 'Private uploads publish once with verified bytes');
+    file_put_contents($saved['path'], 'conflicting content');
+    denied(fn() => $notifications->storePdf($newBytes), 503);
+    check(file_get_contents($saved['path']) === 'conflicting content', 'An existing invalid path is not silently replaced');
+    if (DIRECTORY_SEPARATOR === '/') {
+        unlink($saved['path']);
+        symlink($original, $saved['path']);
+        denied(fn() => $notifications->storePdf($newBytes), 503);
+        check(file_get_contents($original) === $bytes, 'The archive source is untouched when a private upload path is linked');
+    }
 } finally {
+    if (isset($saved)) unlink($saved['path']);
     foreach ([$cached, $original, $index] as $file) if (is_file($file)) unlink($file);
     if (is_dir($preserved)) {
         foreach (['receipt-'.$invoice.'.json', $hash.'.pdf'] as $file) {

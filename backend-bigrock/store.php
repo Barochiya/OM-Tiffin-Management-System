@@ -6,6 +6,10 @@ class Store {
     private array $instantDocumentEvents=[];
     public function instantDocumentEvents():array{return $this->instantDocumentEvents;}
     public function __construct(private readonly \PDO $pdo,private readonly ?string $outboxSecret=null) {}
+    public function usesNativePrepares(): bool {
+        return isset($this->pdo) && $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql'
+            && !(bool)$this->pdo->getAttribute(\PDO::ATTR_EMULATE_PREPARES);
+    }
     private function outboxKey():string {return $this->outboxSecret??(function_exists(__NAMESPACE__.'\\config')?(config()['JWT_SECRET']??''):'');}
     public function all(string $collection): array {
         $q=$this->pdo->prepare('SELECT document FROM omt_documents WHERE collection_name=? ORDER BY id');$q->execute([$collection]);

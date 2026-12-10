@@ -6,8 +6,21 @@ $store=new WalletStore();
 $customer=str_repeat('a',24);
 $id=str_repeat('b',24);
 $now=time();
-$body='Hello {{1}}, the recharge for INR {{2}} on {{3}} failed. Payment reference {{4}}. {{5}}';
+$body=<<<'META_BODY'
+Hello {{1}},
+
+Razorpay reported that your OM Tiffin Service wallet recharge of INR {{2}} on {{3}} was unsuccessful. Your wallet has not been credited for this payment.
+
+Payment reference: {{4}}.
+
+If your bank account was debited, {{5}}
+
+If the debit is still unresolved, contact your bank or payment app and reply to this message with your payment reference so we can help.
+
+OM TIFFIN SERVICE
+META_BODY;
 $digest=hash('sha256',$body);
+check($digest==='ecf9afb00f7fabb9decf7da18b6747e7c8ad67b22dd691e362a8d1efe644ac7b','Fixture matches the approved Meta body read back from Graph API');
 $template=['id'=>OMT\WalletFailureNotices::TEMPLATE_ID,'name'=>OMT\WalletFailureNotices::TEMPLATE,
     'language'=>'en_GB','status'=>'APPROVED','category'=>'UTILITY','parameter_format'=>'POSITIONAL','components'=>[
         ['type'=>'HEADER','format'=>'TEXT','text'=>'Wallet Recharge Failed'],
@@ -63,6 +76,9 @@ $values=array_column($prepared['components'][0]['parameters'],'text');
 $expectedTime=(new DateTimeImmutable('@'.$payment['created_at']))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('d M Y, h:i A').' IST';
 check($values===['Sample Customer','5.00',$expectedTime,'pay_Fixture',OMT\WalletFailureNotices::guidance('upi',true)]
     && str_contains($values[4],'5 calendar days'),'All five verified domestic payment template variables are ordered correctly');
+$rendered=preg_replace('/\s+/u',' ',strtr($body,array_combine(['{{1}}','{{2}}','{{3}}','{{4}}','{{5}}'],$values)));
+check(str_contains($rendered,'Payment reference: pay_Fixture. If your bank account was debited, RBI rules')
+    && !str_contains($values[4],'your account was debited'),'Guidance completes the approved sentence without repeating its condition');
 check(str_contains(OMT\WalletFailureNotices::guidance('card',true),'online card')
     && !str_contains(OMT\WalletFailureNotices::guidance('netbanking',true),'5 calendar')
     && !str_contains(OMT\WalletFailureNotices::guidance('upi',false),'5 calendar')

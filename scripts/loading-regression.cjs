@@ -13,6 +13,6 @@ const fs=require('node:fs');const path=require('node:path');const vm=require('no
  const publicRead=get();token='new-session';const authenticatedRead=get();assert.equal(calls,6);assert.notEqual(publicRead,authenticatedRead);pending.shift().resolve({data:{public:true}});pending.shift().resolve({data:{admin:true}});await Promise.all([publicRead,authenticatedRead]);
  const app=fs.readFileSync(path.join(__dirname,'../frontend/src/App.jsx'),'utf8');assert(app.includes('const Customers = lazy(() => import("./pages/CustomerDirectory"))'));assert(app.includes('Suspense fallback'));assert(app.includes('lazy(() => import('));
  const billing=fs.readFileSync(path.join(__dirname,'../frontend/src/pages/Billing.jsx'),'utf8');assert(!billing.includes('import html2pdf from'));assert(billing.includes('import("html2pdf.js")'));
- for(const name of ['AdminLayout','CustomerLayout','PublicWebsiteLayout'])assert(fs.readFileSync(path.join(__dirname,'../frontend/src/layouts/'+name+'.jsx'),'utf8').includes('<Suspense fallback={<PageLoading />}><Outlet /></Suspense>'));
+ for(const name of ['AdminLayout','CustomerLayout','PublicWebsiteLayout'])assert.match(fs.readFileSync(path.join(__dirname,'../frontend/src/layouts/'+name+'.jsx'),'utf8'), /<Suspense fallback=\{<PageLoading \/>\}><Outlet\b[^>]*\/><\/Suspense>/);
  console.log('PASS concurrent settings coalescing, fresh reads, failed-read retry, session isolation, route splitting and deferred PDF renderer');
 })().catch(error=>{console.error(error);process.exitCode=1});

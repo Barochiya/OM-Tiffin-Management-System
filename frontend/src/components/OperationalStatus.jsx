@@ -7,6 +7,7 @@ const securityChecks = {
   customerSessionSigningConfigured: "Customer session signing configured",
   walletWebhookSecretConfigured: "Wallet webhook secret configured",
   billWebhookSecretConfigured: "Bill webhook secret configured",
+  metaWebhookSecretConfigured: "WhatsApp webhook secret configured",
   requestUsesHttps: "PHP request received over HTTPS",
 };
 const formatBytes = bytes => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(bytes / 1048576) + " MiB";

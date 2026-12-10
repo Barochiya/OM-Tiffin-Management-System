@@ -21,8 +21,11 @@ export default function PublicWebsiteLayout() {
     plansEnabled: true,
     menuEnabled: true,
     onlineOrdersEnabled: false,
+    lunchEnabled: true,
+    dinnerEnabled: true,
     contactEnabled: true,
     customerLoginEnabled: true,
+    testimonialsEnabled: true,
   });
   const cartItemCount = cartItems.reduce(
     (total, item) => total + Number(item.quantity || 0),
@@ -31,6 +34,7 @@ export default function PublicWebsiteLayout() {
   useEffect(() => {
     let isMounted = true;
     const loadSettings = async () => {
+      if (document.hidden) return;
       try {
         const response = await getWebsiteSettings();
         if (isMounted && response?.success && response.data) {
@@ -45,9 +49,11 @@ export default function PublicWebsiteLayout() {
     };
     loadSettings();
     const interval = setInterval(loadSettings, 5000);
+    document.addEventListener("visibilitychange", loadSettings);
     return () => {
       isMounted = false;
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", loadSettings);
     };
   }, []);
   useEffect(() => {
@@ -328,7 +334,7 @@ export default function PublicWebsiteLayout() {
         </div>
       )}
       <main>
-        <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
+        <Suspense fallback={<PageLoading />}><Outlet context={settings} /></Suspense>
       </main>
       <nav aria-label="Website policies" className="border-t border-slate-800 bg-slate-950 px-5 py-5 text-sm text-slate-200">
         <ul className="mx-auto flex max-w-7xl flex-wrap justify-center gap-x-6 gap-y-3">

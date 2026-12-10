@@ -44,8 +44,9 @@ final class Dashboard {
                 $walkInPayments[]=['payment'=>$payment,'year'=>(int)$date->format('Y'),'month'=>(int)$date->format('n'),'cycle'=>(int)$date->format('j')<=15?1:2];
             }
         }
+        $topUpRows=$this->store->all('wallettopups');
         $topUps=[];
-        foreach($this->store->all('wallettopups') as $row){
+        foreach($topUpRows as $row){
             if(($row['status']??null)!=='approved'||empty($row['reviewedAt']))continue;
             $date=(new \DateTimeImmutable($row['reviewedAt']))->setTimezone(new \DateTimeZone('Asia/Kolkata'));
             $topUps[]=[
@@ -94,7 +95,7 @@ final class Dashboard {
             $excessTotal+=(int)($payment['excessWalletCreditPaise']??0);
         }
         foreach($walkInPayments as $item)if($inReport($item['payment']['paymentDate']??null))$collectionTotal+=Wallet::paise($item['payment']['amount']);
-        foreach($this->store->all('wallettopups') as $row)if(($row['status']??'')==='approved'&&$inReport($row['reviewedAt']??$row['updatedAt']??null))$fundingTotal+=(int)$row['amountPaise'];
+        foreach($topUpRows as $row)if(($row['status']??'')==='approved'&&$inReport($row['reviewedAt']??$row['updatedAt']??null))$fundingTotal+=(int)$row['amountPaise'];
         foreach($bills as $bill)if($inReport($bill['generatedAt']??$bill['createdAt']??null))$walletApplied+=(int)($bill['walletAppliedPaise']??0);
         $walletNet=array_sum(array_column($this->store->all('walletaccounts'),'balancePaise'));
         $financialSummary=['grossInvoiceRevenue'=>$revenue,'directCollections'=>$collectionTotal/100,'approvedWalletFunding'=>$fundingTotal/100,'walletApplied'=>$walletApplied/100,'excessWalletCredits'=>$excessTotal/100,'currentWalletNet'=>$walletNet/100];

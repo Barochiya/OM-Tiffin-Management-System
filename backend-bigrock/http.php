@@ -52,7 +52,7 @@ final class HttpApplication {
             $this->logSecuritySignal($status, $method, $path);
             return $this->json($status,$response,$data);
         }catch(HttpError $e){$this->logSecuritySignal($e->status,$method,is_string($path)?$path:'');return $this->json($e->status,$response,['success'=>false,'message'=>$e->getMessage(),...$e->details]);}
-        catch(\Throwable){return $this->json(500,$response,['success'=>false,'message'=>'Unable to complete request.']);}
+        catch(\Throwable){error_log('OM_TIFFIN_RUNTIME REQUEST_FAILED');return $this->json(500,$response,['success'=>false,'message'=>'Unable to complete request.']);}
     }
     private function logSecuritySignal(int $status, string $method, string $path): void {
         if ($method !== 'POST' || !in_array($status, [400, 401, 403, 409, 423, 429], true)) return;
@@ -60,6 +60,7 @@ final class HttpApplication {
         $signal = match (true) {
             in_array($path, ['/api/admin/login', '/api/customer-auth/login', '/api/employee-auth/login'], true) => 'LOGIN_REJECTED',
             preg_match('~^/api/(?:customer-auth|employee-auth)/.+/(?:send-otp|verify-otp)$~D', $path) === 1 => 'OTP_REJECTED',
+            $path === '/api/whatsapp/webhook' => 'META_WEBHOOK_REJECTED',
             in_array($path, ['/api/razorpay/wallet/webhook', '/api/razorpay/bills/webhook'], true) => 'RAZORPAY_WEBHOOK_REJECTED',
             str_starts_with($path, '/api/customer-portal/wallet/razorpay/') => 'WALLET_CHECKOUT_REJECTED',
             default => null,

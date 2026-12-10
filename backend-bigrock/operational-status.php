@@ -7,12 +7,14 @@ final class OperationalStatus {
 
     public function security(): array {
         $length = fn(string $name) => strlen((string)($this->settings[$name] ?? ''));
+        $metaSecret = $this->settings['META_APP_SECRET'] ?? null;
         return success([
             'sessionExpiryRequired'=>true,
             'adminSessionSigningConfigured'=>$length('JWT_SECRET') >= 16,
             'customerSessionSigningConfigured'=>$length('CUSTOMER_JWT_SECRET') >= 16,
             'walletWebhookSecretConfigured'=>strlen((string)($this->settings['razorpayWallet']['webhookSecret'] ?? '')) >= 32,
             'billWebhookSecretConfigured'=>strlen((string)($this->settings['razorpayBills']['webhookSecret'] ?? '')) >= 32,
+            'metaWebhookSecretConfigured'=>is_string($metaSecret) && strlen($metaSecret) >= 16 && !str_starts_with($metaSecret, 'ENTER_'),
             'requestUsesHttps'=>in_array(strtolower((string)($_SERVER['HTTPS'] ?? '')), ['on','1'], true),
         ]);
     }

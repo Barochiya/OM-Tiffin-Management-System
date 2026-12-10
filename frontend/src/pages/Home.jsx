@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import ReviewLanding from "./ReviewLanding";
 import {
   ArrowRight,
@@ -13,7 +13,6 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 import logo from "../assets/logo-public.webp";
-import { getWebsiteSettings } from "../services/websiteSettingsService";
 import { getPublicMenuItems } from "../services/websiteMenuService";
 import { getPublicReviews, createPublicReview } from "../services/websiteReviewService";
 import { createWebsiteOrder } from "../services/websiteOrderService";
@@ -119,39 +118,7 @@ function HomeContent() {
   cartItemCount,
   cartTotal,
 } = useCart();
-  const [settings, setSettings] = useState({
-    websiteEnabled: true,
-    plansEnabled: true,
-    menuEnabled: true,
-    onlineOrdersEnabled: false,
-    lunchEnabled: true,
-    dinnerEnabled: true,
-    contactEnabled: true,
-    customerLoginEnabled: true,
-    testimonialsEnabled: true,
-  });
-  useEffect(() => {
-    let isMounted = true;
-    const loadWebsiteSettings = async () => {
-      try {
-        const response = await getWebsiteSettings();
-        if (isMounted && response?.success && response?.data) {
-          setSettings(response.data);
-        }
-      } catch (error) {
-        console.error("Website Settings Load Error:", error);
-      }
-    };
-    loadWebsiteSettings();
-    const settingsRefreshInterval = setInterval(
-      loadWebsiteSettings,
-      5000
-    );
-    return () => {
-      isMounted = false;
-      clearInterval(settingsRefreshInterval);
-    };
-  }, []);
+  const settings = useOutletContext();
   const [menuItems, setMenuItems] = useState([]);
   const [menuLoading, setMenuLoading] = useState(true);
   const [reviews, setReviews] = useState([]);
@@ -239,35 +206,6 @@ function HomeContent() {
       clearInterval(intervalId);
     };
   }, []);
-  if (!settings.websiteEnabled) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
-        <div className="w-full max-w-lg rounded-3xl bg-white p-10 text-center shadow-xl">
-          <img
-            src={logo}
-              width={192} height={192} decoding="async"
-            alt="OM Tiffin Service"
-            className="mx-auto h-24 w-24 rounded-full border border-slate-200 object-cover"
-          />
-          <h1 className="mt-6 text-3xl font-black text-slate-900">
-            OM Tiffin Service
-          </h1>
-          <p className="mt-3 text-lg text-slate-600">
-            Website is temporarily unavailable.
-          </p>
-          <p className="mt-2 text-sm text-slate-500">
-            Please contact OM Tiffin Service for assistance.
-          </p>
-          <a
-            href="tel:7016297983"
-            className="mt-7 inline-flex rounded-xl bg-blue-600 px-6 py-3 font-bold text-white hover:bg-blue-700"
-          >
-            Contact Us
-          </a>
-        </div>
-      </div>
-    );
-  }
   return (
     <div className="min-h-screen bg-white text-slate-800">
       {/* Hero */}

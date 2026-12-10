@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/document-retention.php';
+require_once __DIR__.'/storage-telemetry.php';
 
 final class OperationalStatus {
     public function __construct(private readonly array $settings, private readonly Store $store) {}
@@ -39,6 +40,10 @@ final class OperationalStatus {
             }
             $folders[$key]=$usage;
         }
-        return success(['folders'=>$folders,'retentionDays'=>DocumentRetention::ACTIVE_COPY_DAYS,'automaticCleanupAvailable'=>false,'quotaPercent'=>null]);
+        $revision = basename(dirname(__DIR__));
+        $telemetry = (new StorageTelemetry($private))->read(time(), $revision);
+        return success(['folders'=>$folders,'retentionDays'=>DocumentRetention::ACTIVE_COPY_DAYS,'cleanup'=>$telemetry,
+            'automaticCleanupAvailable'=>($telemetry['schedulerState'] ?? null) === 'active',
+            'quotaPercent'=>$telemetry['quota']['usedPercent'] ?? null]);
     }
 }

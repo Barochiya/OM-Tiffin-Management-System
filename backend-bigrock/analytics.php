@@ -96,19 +96,39 @@ final class VisitorAnalytics {
         return [200,['success'=>true,'enabled'=>$this->trackingEnabled(),'fullIpAuthorized'=>$this->canFullIp($admin),'metrics'=>$metrics,'devices'=>$this->group('device_category',$range,$args),'browsers'=>$this->group('browser_name',$range,$args),'operatingSystems'=>$this->group('os_name',$range,$args),'daily'=>$this->traffic('DATE(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'))','day',30,$pageRange,$args),'hourly'=>$this->traffic('HOUR(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'))','hour',24,$pageRange,$args),'monthly'=>$this->traffic('DATE_FORMAT(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'),\'%Y-%m\')','month',12,$pageRange,$args),'pages'=>$this->pages($pageRange,$args)]];
     }
     public function logs(array $query,array $admin,bool $export=false):array|CsvResponse {
+        $fullIp = $this->canFullIp($admin);
+        if ($export && !$fullIp) throw new HttpError(403,'Visitor export requires additional authorization.');
         $this->requireAvailable();$page=max(1,(int)($query['page']??1));$limit=$export?10000:min(100,max(10,(int)($query['limit']??25)));$where=[];$args=[];
         foreach(['device'=>'device_category','browser'=>'browser_name','customer'=>'customer_id']as $key=>$column)if(($query[$key]??'')!==''){$where[]="$column=?";$args[]=$this->text($query[$key],100,$key);}
         if(($query['kind']??'')==='guest')$where[]='customer_id IS NULL';if(($query['kind']??'')==='customer')$where[]='customer_id IS NOT NULL';
         if(($query['active']??'')==='true')$where[]='last_activity>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE)';if(($query['active']??'')==='false')$where[]='last_activity<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE)';
         if(($query['path']??'')!==''){$where[]='last_page LIKE ?';$args[]='%'.$this->text($query['path'],200,'path').'%';}
         if(($query['from']??'')!==''){$where[]='first_seen>=?';$args[]=$this->date($query['from'],false);}if(($query['to']??'')!==''){$where[]='first_seen<=?';$args[]=$this->date($query['to'],true);}
-        if(($query['ip']??'')!==''){if(!$this->canFullIp($admin))throw new HttpError(403,'Full IP search requires additional authorization.');$where[]='ip_hash=?';$args[]=$this->hashValue($query['ip'],'ipHashKey');}
-        $clause=$where?' WHERE '.implode(' AND ',$where):'';$count=$this->pdo->prepare('SELECT COUNT(*) FROM visitor_sessions'.$clause);$count->execute($args);$total=(int)$count->fetchColumn();
+        if(($query['ip']??'')!==''){if(!$fullIp)throw new HttpError(403,'Full IP search requires additional authorization.');$where[]='ip_hash=?';$args[]=$this->hashValue($query['ip'],'ipHashKey');}
+        $clause=$where?' WHERE '.implode(' AND ',$where):'';
+        $total=0;
+        $offset=0;
+        if (!$export) {
+            $count=$this->pdo->prepare('SELECT COUNT(*) FROM visitor_sessions'.$clause);
+            $count->execute($args);
+            $total=(int)$count->fetchColumn();
+            $totalPages=(int)ceil($total/$limit);
+            if ($page > $totalPages) return [200,['success'=>true,'page'=>$page,'total'=>$total,'totalPages'=>$totalPages,'data'=>[]]];
+            $offset=($page-1)*$limit;
+        }
         $sorts=['firstVisit'=>'first_seen','lastActivity'=>'last_activity','device'=>'device_category','browser'=>'browser_name','page'=>'last_page'];$sort=$sorts[$query['sort']??'lastActivity']??'last_activity';$direction=strtolower((string)($query['direction']??'desc'))==='asc'?'ASC':'DESC';
-        $sql='SELECT * FROM visitor_sessions'.$clause.' ORDER BY '.$sort.' '.$direction.' LIMIT '.$limit.' OFFSET '.(($page-1)*$limit);$q=$this->pdo->prepare($sql);$q->execute($args);$rows=[];
-        foreach($q->fetchAll(\PDO::FETCH_ASSOC)as $row){$full=$this->decryptIp($row['ip_cipher']);$customer=$row['customer_id']?$this->businessStore->get('tiffins',$row['customer_id']):null;$rows[]=['visitId'=>$row['session_id'],'firstVisit'=>$row['first_seen'].'Z','lastActivity'=>$row['last_activity'].'Z','durationSeconds'=>max(0,strtotime($row['last_activity'])-strtotime($row['first_seen'])),'entryPage'=>$row['entry_page'],'lastPage'=>$row['last_page'],'ip'=>$this->canFullIp($admin)?$full:self::maskIp($full),'customerId'=>$row['customer_id'],'customerName'=>$customer['customerName']??null,'kind'=>$row['customer_id']?'customer':'guest','device'=>$row['device_category'],'os'=>$row['os_name'],'browser'=>trim($row['browser_name'].' '.$row['browser_version']),'screen'=>$row['screen_resolution'],'viewport'=>$row['viewport_resolution'],'orientation'=>$row['orientation'],'country'=>$row['country'],'state'=>$row['state'],'city'=>$row['city'],'returning'=>(bool)$row['is_returning'],'active'=>strtotime($row['last_activity'])>=time()-300];}
-        if(!$export)return [200,['success'=>true,'page'=>$page,'total'=>$total,'totalPages'=>(int)ceil($total/$limit),'data'=>$rows]];
-        if(!$this->canFullIp($admin))throw new HttpError(403,'Visitor export requires additional authorization.');$csv="Visit ID,First visit IST,Last activity IST,IP,Type,Customer ID,Customer,Device,OS,Browser,Entry page,Last page,Duration seconds\r\n";
+        $sql='SELECT * FROM visitor_sessions'.$clause.' ORDER BY '.$sort.' '.$direction.', session_id '.$direction.' LIMIT '.$limit.' OFFSET '.$offset;
+        $q=$this->pdo->prepare($sql);$q->execute($args);$rows=[];$names=[];
+        while ($row=$q->fetch(\PDO::FETCH_ASSOC)) {
+            $full=$this->decryptIp($row['ip_cipher']);
+            $customerId=$row['customer_id'];
+            if ($customerId && !array_key_exists($customerId,$names)) {
+                $names[$customerId]=$this->businessStore->get('tiffins',$customerId)['customerName']??null;
+            }
+            $rows[]=['visitId'=>$row['session_id'],'firstVisit'=>$row['first_seen'].'Z','lastActivity'=>$row['last_activity'].'Z','durationSeconds'=>max(0,strtotime($row['last_activity'])-strtotime($row['first_seen'])),'entryPage'=>$row['entry_page'],'lastPage'=>$row['last_page'],'ip'=>$fullIp?$full:self::maskIp($full),'customerId'=>$customerId,'customerName'=>$names[$customerId]??null,'kind'=>$customerId?'customer':'guest','device'=>$row['device_category'],'os'=>$row['os_name'],'browser'=>trim($row['browser_name'].' '.$row['browser_version']),'screen'=>$row['screen_resolution'],'viewport'=>$row['viewport_resolution'],'orientation'=>$row['orientation'],'country'=>$row['country'],'state'=>$row['state'],'city'=>$row['city'],'returning'=>(bool)$row['is_returning'],'active'=>strtotime($row['last_activity'])>=time()-300];
+        }
+        if(!$export)return [200,['success'=>true,'page'=>$page,'total'=>$total,'totalPages'=>$totalPages,'data'=>$rows]];
+        $csv="Visit ID,First visit IST,Last activity IST,IP,Type,Customer ID,Customer,Device,OS,Browser,Entry page,Last page,Duration seconds\r\n";
         foreach($rows as $row)$csv.=$this->csv([$row['visitId'],$this->ist($row['firstVisit']),$this->ist($row['lastActivity']),$row['ip'],$row['kind'],$row['customerId'],$row['customerName'],$row['device'],$row['os'],$row['browser'],$row['entryPage'],$row['lastPage'],$row['durationSeconds']]);
         return new CsvResponse($csv,'visitor-logs-'.gmdate('Y-m-d').'.csv');
     }

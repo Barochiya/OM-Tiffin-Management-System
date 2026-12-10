@@ -4,6 +4,7 @@ namespace OMT;
 
 final class WalletFailureNotices {
     public const TEMPLATE = 'om_tiffin_wallet_payment_failed';
+    public const TEMPLATE_ID = '2282904582701514';
     public const LANGUAGE = 'en_GB';
     public const COLLECTION = 'walletfailurenotices';
 
@@ -13,11 +14,37 @@ final class WalletFailureNotices {
         $config = $this->settings['walletFailureNotifications'] ?? [];
         $startsAt = $config['startsAt'] ?? null;
         return ($config['enabled'] ?? false) === true && is_int($startsAt) && $startsAt > 0 && $startsAt <= time()
-            && preg_match('/^[1-9][0-9]+$/D',(string)($config['templateId'] ?? '')) === 1
+            && ($config['templateId'] ?? null) === self::TEMPLATE_ID
+            && self::validBodyDigest($config['approvedBodySha256'] ?? null)
             && ($row['status'] ?? null) === 'gateway_pending' && ($row['gatewayEnvironment'] ?? null) === 'live'
             && ($row['gateway'] ?? null) === 'razorpay' && is_string($row['gatewayAccountId'] ?? null)
             && ($row['gatewayAccountId'] ?? null) === ($this->settings['razorpayWallet']['accountId'] ?? null)
             && empty($row['pilotAuthorizationId']) && (strtotime($row['createdAt'] ?? '') ?: 0) >= $startsAt;
+    }
+
+    public static function validBodyDigest(mixed $digest): bool {
+        return is_string($digest) && preg_match('/^[a-f0-9]{64}$/D', $digest) === 1;
+    }
+
+    public static function matchesApprovedTemplate(array $template, string $bodyDigest): bool {
+        if (($template['id'] ?? null) !== self::TEMPLATE_ID || ($template['name'] ?? null) !== self::TEMPLATE
+            || ($template['language'] ?? null) !== self::LANGUAGE || ($template['status'] ?? null) !== 'APPROVED'
+            || ($template['category'] ?? null) !== 'UTILITY' || ($template['parameter_format'] ?? null) !== 'POSITIONAL'
+            || !is_array($template['components'] ?? null) || count($template['components']) !== 3) return false;
+
+        $components = [];
+        foreach ($template['components'] as $component) {
+            $type = $component['type'] ?? null;
+            if (!is_string($type) || isset($components[$type]) || !is_string($component['text'] ?? null)) return false;
+            $components[$type] = $component;
+        }
+        $body = $components['BODY']['text'] ?? '';
+        return ($components['HEADER']['format'] ?? null) === 'TEXT'
+            && ($components['HEADER']['text'] ?? null) === 'Wallet Recharge Failed'
+            && ($components['FOOTER']['text'] ?? null) === 'Automated payment status notification'
+            && preg_match_all('/\{\{([^{}]+)\}\}/u', $body, $parameters) === 5
+            && $parameters[1] === ['1', '2', '3', '4', '5']
+            && hash_equals($bodyDigest, hash('sha256', $body));
     }
 
     public static function failedAttempt(array $order, array $items, array $row, int $now): ?array {
@@ -38,8 +65,8 @@ final class WalletFailureNotices {
     }
 
     public static function guidance(mixed $method, bool $domestic): string {
-        if ($domestic && $method === 'upi') return 'For eligible domestic UPI merchant payments, RBI rules provide for automatic reversal within 5 calendar days of the transaction date.';
-        if ($domestic && $method === 'card') return 'For eligible domestic online card payments, RBI rules provide for automatic reversal within 5 calendar days of the transaction date.';
+        if ($domestic && $method === 'upi') return 'If your account was debited and we did not receive confirmation for an eligible domestic UPI merchant payment, RBI rules provide for automatic reversal within 5 calendar days of the transaction date.';
+        if ($domestic && $method === 'card') return 'If your account was debited and we did not receive confirmation for an eligible domestic online card payment, RBI rules provide for automatic reversal within 5 calendar days of the transaction date.';
         if ($method === 'netbanking') return 'For net banking, ask your bank to trace the debit and confirm the applicable reversal timeline.';
         return 'Ask your bank or payment app to trace the debit and confirm the applicable reversal timeline.';
     }

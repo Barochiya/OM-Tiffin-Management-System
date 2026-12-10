@@ -183,20 +183,29 @@ final class WhatsAppTransport {
         return $this->utilityTemplateApproved($name,$this->settings['WALLET_QR_TEMPLATE_ID']??'');
     }
     public function walletFailureTemplateApproved():bool {
-        return $this->utilityTemplateApproved('om_tiffin_wallet_payment_failed',$this->settings['walletFailureNotifications']['templateId']??'');
+        $config = $this->settings['walletFailureNotifications'] ?? [];
+        $digest = $config['approvedBodySha256'] ?? null;
+        if (($config['templateId'] ?? null) !== WalletFailureNotices::TEMPLATE_ID
+            || !WalletFailureNotices::validBodyDigest($digest)) return false;
+        $template = $this->templateDefinition(WalletFailureNotices::TEMPLATE_ID, 'id,name,language,status,category,parameter_format,components');
+        return $template !== null && WalletFailureNotices::matchesApprovedTemplate($template, $digest);
     }
     private function utilityTemplateApproved(string $name,mixed $id):bool {
+        $data = $this->templateDefinition($id, 'name,language,status,category');
+        return ($data['name']??null)===$name&&($data['language']??null)==='en_GB'
+            &&($data['category']??null)==='UTILITY'&&($data['status']??null)==='APPROVED';
+    }
+    private function templateDefinition(mixed $id, string $fields): ?array {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';
         $version=$this->settings['WHATSAPP_API_VERSION']??'v26.0';
-        if(!$token||!ctype_digit((string)$id)||!preg_match('/^v\d+\.\d+$/D',$version)||!function_exists('curl_init'))return false;
-        $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$id.'?fields=name,language,status,category');
-        curl_setopt_array($handle,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>5,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
+        if(!$token||!ctype_digit((string)$id)||!preg_match('/^v\d+\.\d+$/D',$version)||!function_exists('curl_init'))return null;
+        $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$id.'?fields='.$fields);
+        curl_setopt_array($handle,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>5,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
         $raw=curl_exec($handle);
         $http=curl_getinfo($handle,CURLINFO_RESPONSE_CODE);
         curl_close($handle);
         $data=is_string($raw)?json_decode($raw,true):null;
-        return $http===200&&($data['name']??null)===$name&&($data['language']??null)==='en_GB'
-            &&($data['category']??null)==='UTILITY'&&($data['status']??null)==='APPROVED';
+        return $http===200&&is_array($data) ? $data : null;
     }
     public function template(array $payload):array {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';$phoneId=$this->settings['WHATSAPP_PHONE_NUMBER_ID']??'';$version=$this->settings['WHATSAPP_API_VERSION']??'v26.0';

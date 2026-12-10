@@ -6,7 +6,26 @@ $store=new WalletStore();
 $customer=str_repeat('a',24);
 $id=str_repeat('b',24);
 $now=time();
-$settings=['walletFailureNotifications'=>['enabled'=>true,'startsAt'=>$now-3600,'templateId'=>'12345'],
+$body='Hello {{1}}, the recharge for INR {{2}} on {{3}} failed. Payment reference {{4}}. {{5}}';
+$digest=hash('sha256',$body);
+$template=['id'=>OMT\WalletFailureNotices::TEMPLATE_ID,'name'=>OMT\WalletFailureNotices::TEMPLATE,
+    'language'=>'en_GB','status'=>'APPROVED','category'=>'UTILITY','parameter_format'=>'POSITIONAL','components'=>[
+        ['type'=>'HEADER','format'=>'TEXT','text'=>'Wallet Recharge Failed'],
+        ['type'=>'BODY','text'=>$body],
+        ['type'=>'FOOTER','text'=>'Automated payment status notification'],
+    ]];
+check(OMT\WalletFailureNotices::matchesApprovedTemplate($template,$digest),'Reviewed Meta template matches');
+foreach ([['id'=>'12345'],['status'=>'PENDING'],['category'=>'MARKETING'],['parameter_format'=>'NAMED']] as $difference) {
+    check(!OMT\WalletFailureNotices::matchesApprovedTemplate([...$template,...$difference],$digest),'Provider metadata mismatch blocks delivery');
+}
+$edited=$template;
+$edited['components'][1]['text']='Changed wording. '.$body;
+check(!OMT\WalletFailureNotices::matchesApprovedTemplate($edited,$digest),'Edited body requires a new review');
+$swapped=strtr($body,['{{3}}'=>'{{4}}','{{4}}'=>'{{3}}']);
+$edited['components'][1]['text']=$swapped;
+check(!OMT\WalletFailureNotices::matchesApprovedTemplate($edited,hash('sha256',$swapped)),'Unexpected placeholder order blocks delivery');
+$settings=['walletFailureNotifications'=>['enabled'=>true,'startsAt'=>$now-3600,'templateId'=>OMT\WalletFailureNotices::TEMPLATE_ID,
+    'approvedBodySha256'=>$digest],
     'razorpayWallet'=>['accountId'=>'acc_Fixture','keyId'=>'rzp_live_Fixture','keySecret'=>str_repeat('s',32),
         'webhookSecret'=>str_repeat('w',32),'environment'=>'live']];
 $store->put('tiffins',['_id'=>$customer,'phone'=>'9409380470','customerName'=>"Sample\nCustomer"]);
@@ -24,6 +43,9 @@ $g=new OMT\RazorpayWallet($store,$wallet,new OMT\WalletTopUps($store,$wallet,$se
         return $path==='/orders/order_Fixture'?$order:['items'=>$attempts];
     });
 $n=new OMT\WalletFailureNotices($store,$settings);
+$unreviewed=$settings;
+unset($unreviewed['walletFailureNotifications']['approvedBodySha256']);
+check(!(new OMT\WalletFailureNotices($store,$unreviewed))->eligibleOrder($row),'No configuration can activate notices before the body is reviewed');
 foreach ([['gatewayEnvironment'=>'test'],['pilotAuthorizationId'=>'original-pilot'],['createdAt'=>gmdate(DATE_ATOM,$now-4000)]] as $excluded) {
     $n->queue([...$row,...$excluded],$order,$attempts);
 }
@@ -38,8 +60,9 @@ check(count($store->events)===1,'One verified failure intent per wallet order');
 $payload=$store->events['wallet-failure:'.$id];
 $prepared=$n->prepare($payload,$g);
 $values=array_column($prepared['components'][0]['parameters'],'text');
-check($values[0]==='Sample Customer' && $values[1]==='5.00' && str_ends_with($values[2],' IST')
-    && str_contains($values[4],'5 calendar days'),'Verified domestic payment template variables');
+$expectedTime=(new DateTimeImmutable('@'.$payment['created_at']))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('d M Y, h:i A').' IST';
+check($values===['Sample Customer','5.00',$expectedTime,'pay_Fixture',OMT\WalletFailureNotices::guidance('upi',true)]
+    && str_contains($values[4],'5 calendar days'),'All five verified domestic payment template variables are ordered correctly');
 check(str_contains(OMT\WalletFailureNotices::guidance('card',true),'online card')
     && !str_contains(OMT\WalletFailureNotices::guidance('netbanking',true),'5 calendar')
     && !str_contains(OMT\WalletFailureNotices::guidance('upi',false),'5 calendar')

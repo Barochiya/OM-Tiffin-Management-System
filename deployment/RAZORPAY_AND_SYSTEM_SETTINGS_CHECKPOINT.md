@@ -4,6 +4,7 @@
 
 - GitHub `main` is `2eb3f4ee1963e129a166b1bfa23373109ff323ef`. The original local branch at `0c71e3b669bd8530d658687ac5699b567c994654` has the same Git tree. Work is isolated on `feature/razorpay-wallet-and-system-settings`.
 - The existing release ZIP matched the documented SHA-256 `7b0a7a9cda2421a611cc3641a8a950e015beff991fb925e06ef8a848257628ed`. The public homepage returned HTTP 200 and matched the ZIP's `web/seo-home.html` SHA-256 `c70b8893fcb1b36e2229507fa4a8514058cdb85c617702fb83ee65ddb0668ec7`.
+- The public customer login returned HTTP 200 and matched the ZIP's `web/index.html` SHA-256 `8cbb2c04486724ddfcca7f3c3bd170e63134b3b9647d2c262bb3919f09f37c54`. The public HTTPS API returned `no-store`, `X-Content-Type-Options` and `Referrer-Policy`. The sampled homepage and API responses did not include HSTS.
 - The recorded deployed API and rollback revisions are `2eb3f4ee1963e129a166b1bfa23373109ff323ef` and `7439204a398d15d4e1cec13d4d0f6f404c5029fa`. The previous checkpoint verified both application health checks, recovery of 10,055 records and 322 uploads, and matching protected records. A new authenticated readback and fresh backup and restore evidence are required for this candidate. [Previous BigRock release](https://github.com/Barochiya/OM-Tiffin-Management-System/releases/tag/bigrock-2eb3f4ee1963e129a166b1bfa23373109ff323ef)
 
 ## Workstream evidence

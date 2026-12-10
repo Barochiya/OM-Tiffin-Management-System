@@ -58,6 +58,11 @@ $gateway->webhook($raw, $event, $headers);
 $gateway->checkout($customer, $id, $callback);
 $gateway->webhook($raw, $event, $headers);
 check($wallet->account($customer)['balancePaise'] === $before + 100001, 'Webhook and callback together credit the gross amount once');
+$online = $store->all(OMT\OnlinePayments::PAYMENTS);
+check(count($online) === 1 && $online[0]['allocation'] === 'allocated' && $online[0]['amountPaise'] === 100001,
+    'Webhook and callback produce one online payment record without reducing the credit');
+check((new OMT\OnlinePayments($store, $settings))->report(['range' => 'all'])['total'] === 0,
+    'The live reporting view excludes captured Test Mode transactions');
 $refund = ['account_id' => 'acc_Fixture', 'event' => 'refund.processed', 'payload' => ['refund' => ['entity' => ['id' => 'rfnd_Fixture', 'payment_id' => 'pay_Fixture']]]];
 $refundRaw = json_encode($refund, JSON_THROW_ON_ERROR);
 $refundHeaders = ['x-razorpay-event-id' => 'evt_refund_fixture', 'x-razorpay-signature' => hash_hmac('sha256', $refundRaw, str_repeat('t', 32))];

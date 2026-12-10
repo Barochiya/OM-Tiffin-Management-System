@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/online-payments.php';
 
 final class RazorpayWallet {
     private const PURPOSE = 'WALLET_RECHARGE';
@@ -138,7 +139,7 @@ final class RazorpayWallet {
         $payload = $body['payload'] ?? [];
         $success = in_array($type, ['payment.captured', 'order.paid'], true);
         $exception = in_array($type, [
-            'payment.failed', 'refund.created', 'refund.processed', 'refund.failed',
+            'payment.authorized', 'payment.failed', 'refund.created', 'refund.processed', 'refund.failed',
             'payment.dispute.created', 'payment.dispute.won', 'payment.dispute.lost', 'payment.dispute.closed',
             'payment.dispute.under_review', 'payment.dispute.action_required',
         ], true);
@@ -156,12 +157,16 @@ final class RazorpayWallet {
         $key = hash('sha256', 'razorpay-wallet-event:'.$config['accountId'].':'.$config['environment'].':'.$eventId);
         if ($success && ($payment['status'] ?? null) === 'authorized') throw new HttpError(503, 'Payment capture verification is pending.');
         $exceptionId = $payload['refund']['entity']['id'] ?? $payload['dispute']['entity']['id'] ?? null;
-        return $this->store->operation($key, hash('sha256', $raw), function () use ($success, $config, $paymentId, $orderId, $row, $payment, $order, $type, $eventId, $exceptionId) {
+        return $this->store->operation($key, hash('sha256', $raw), function () use ($success, $config, $paymentId, $orderId, $row, $payment, $order, $type, $eventId, $exceptionId, $body) {
             if ($success) {
                 $result = $this->reconcile($config, $paymentId, $orderId, $row, $payment, $order);
                 if ($result[0] === 202) throw new HttpError(503, 'Payment capture verification is pending.');
                 return $result;
             }
+            if (($payment['amount'] ?? null) !== $row['amountPaise']) throw new HttpError(409, 'Razorpay payment amount requires review.');
+            OnlinePayments::observe($this->store, $config, $this->onlineIdentity($row), $payment,
+                exception: OnlinePayments::providerException($body));
+            if ($type === 'payment.authorized') return [204, []];
             $this->store->prepareCollections(['razorpaywalletaudits']);
             $this->store->put('razorpaywalletaudits', [
                 'requestId' => $row['_id'], 'event' => $type, 'eventId' => $eventId, 'paymentId' => $paymentId,
@@ -181,10 +186,11 @@ final class RazorpayWallet {
         }
         if (($payment['status'] ?? null) !== 'captured' || ($payment['captured'] ?? false) !== true
             || ($order['status'] ?? null) !== 'paid' || ($order['amount_paid'] ?? null) !== $row['amountPaise']) {
+            $this->store->transaction(fn() => OnlinePayments::observe($this->store, $config, $this->onlineIdentity($row), $payment));
             return success(['requestId' => $row['_id'], 'status' => 'pending'], null, 202);
         }
         $key = hash('sha256', 'razorpay-wallet-payment:'.$config['accountId'].':'.$config['environment'].':'.$paymentId);
-        return $this->store->operation($key, hash('sha256', $orderId.'|'.$row['_id']), function () use ($row, $config, $orderId, $paymentId, $order) {
+        return $this->store->operation($key, hash('sha256', $orderId.'|'.$row['_id']), function () use ($row, $config, $orderId, $paymentId, $order, $payment) {
             $current = $this->store->get('wallettopups', $row['_id']);
             $this->verifyOrder($current, $config, $orderId, $order);
             if ($current['status'] !== 'gateway_pending') throw new HttpError(409, 'Recharge already processed.');
@@ -198,8 +204,13 @@ final class RazorpayWallet {
             $this->wallet->settleBills($current['customer'], 'gateway:razorpay');
             $this->topUps->queueCreditConfirmation($current);
             $this->store->put('wallettopups', $current);
+            OnlinePayments::observe($this->store, $config, $this->onlineIdentity($current), $payment, 'allocated');
             return success(['requestId' => $row['_id'], 'status' => 'credited']);
         });
+    }
+
+    private function onlineIdentity(array $row): array {
+        return ['purpose' => 'wallet', 'reference' => $row['_id'], 'customer' => $row['customer']];
     }
 
     private function verifyOrder(array $row, array $config, string $orderId, array $order): void {

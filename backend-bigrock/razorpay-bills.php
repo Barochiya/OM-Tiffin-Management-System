@@ -189,7 +189,7 @@ final class RazorpayBills {
 
     private function monitorException(array $config, array $event, string $eventId, string $raw): array {
         $type = $event['event'] ?? '';
-        if (!in_array($type, ['payment.failed', 'refund.created', 'refund.processed', 'refund.failed', 'payment.dispute.created',
+        if (!in_array($type, ['payment.authorized', 'payment.failed', 'refund.created', 'refund.processed', 'refund.failed', 'payment.dispute.created',
             'payment.dispute.under_review', 'payment.dispute.action_required', 'payment.dispute.won', 'payment.dispute.lost', 'payment.dispute.closed'], true)) return [204, []];
         $payload = $event['payload'] ?? [];
         $paymentId = RazorpayWallet::identifier($payload['payment']['entity']['id'] ?? $payload['refund']['entity']['payment_id']
@@ -205,7 +205,10 @@ final class RazorpayBills {
         $payment = $this->gateway->api($config, '/payments/'.$paymentId);
         if (($payment['id'] ?? null) !== $paymentId || ($payment['currency'] ?? null) !== 'INR'
             || (!$existing && ($payment['order_id'] ?? null) !== $orderId)) throw new HttpError(502, 'Razorpay bill event requires verification.');
-        return $this->store->operation(hash('sha256', 'razorpay-bill-event:'.$config['accountId'].':'.$config['environment'].':'.$eventId), hash('sha256', $raw), function () use ($type, $paymentId, $payment, $link) {
+        return $this->store->operation(hash('sha256', 'razorpay-bill-event:'.$config['accountId'].':'.$config['environment'].':'.$eventId), hash('sha256', $raw), function () use ($type, $paymentId, $payment, $link, $config, $event) {
+            OnlinePayments::observe($this->store, $config, $this->onlineIdentity($link, $link['linkId']), $payment,
+                exception: OnlinePayments::providerException($event));
+            if ($type === 'payment.authorized') return [204, []];
             $this->store->prepareCollections(['razorpaybillexceptions']);
             $this->store->put('razorpaybillexceptions', [
                 'linkId' => $link['linkId'], 'paymentId' => $paymentId, 'bill' => $link['bill'],
@@ -237,7 +240,7 @@ final class RazorpayBills {
                 || !is_int($amount) || $amount < 100 || $amount !== ($summary['amount'] ?? null)) {
                 throw new HttpError(503, 'The bill payment is awaiting capture verification.');
             }
-            $this->recordPayment($record, $link, $payment, $paymentId, $amount);
+            $this->recordPayment($record, $config, $link, $payment, $paymentId, $amount);
         }
         $this->store->transaction(function () use ($record, $link) {
             $current = $this->store->get(self::LINKS, $record['_id']);
@@ -248,10 +251,11 @@ final class RazorpayBills {
         });
     }
 
-    private function recordPayment(array $record, array $link, array $payment, string $paymentId, int $amount): void {
+    private function recordPayment(array $record, array $config, array $link, array $payment, string $paymentId, int $amount): void {
         $key = hash('sha256', 'razorpay-bill-payment:'.$record['account'].':'.$record['environment'].':'.$paymentId);
-        $this->store->operation($key, hash('sha256', $record['_id'].'|'.$amount), function () use ($record, $link, $payment, $paymentId, $amount) {
+        $this->store->operation($key, hash('sha256', $record['_id'].'|'.$amount), function () use ($record, $config, $link, $payment, $paymentId, $amount) {
             $bill = $this->store->get('bills', $record['bill']);
+            $identity = $this->onlineIdentity($record, $link['id']);
             if ($this->outstanding($bill) < $amount || ($bill['customer'] ?? null) !== $record['customer']
                 || ($payment['amount_refunded'] ?? 0) > 0) {
                 $this->store->prepareCollections(['razorpaybillexceptions']);
@@ -259,6 +263,7 @@ final class RazorpayBills {
                     'linkId' => $link['id'], 'paymentId' => $paymentId, 'bill' => $record['bill'],
                     'customer' => $record['customer'], 'amountPaise' => $amount, 'status' => 'review_required',
                 ], true);
+                OnlinePayments::observe($this->store, $config, $identity, $payment, 'review_required');
                 return [204, []];
             }
             $method = match ($payment['method'] ?? '') { 'upi' => 'UPI', default => 'Bank' };
@@ -268,7 +273,13 @@ final class RazorpayBills {
             ], 'gateway:razorpay', ['linkId' => $link['id'], 'paymentId' => $paymentId,
                 'capturedAt' => gmdate('Y-m-d\TH:i:s.000\Z', (int)($payment['created_at'] ?? time())),
             ]);
+            OnlinePayments::observe($this->store, $config, $identity, $payment, 'allocated');
             return [204, []];
         });
+    }
+
+    private function onlineIdentity(array $record, string $linkId): array {
+        return ['purpose' => 'bill', 'reference' => $record['_id'], 'customer' => $record['customer'],
+            'bill' => $record['bill'], 'linkId' => $linkId];
     }
 }

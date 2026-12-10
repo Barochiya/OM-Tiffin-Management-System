@@ -70,6 +70,13 @@ final class Router {
         $topUps=new WalletTopUps($store,$wallet,$settings);
         $razorpayWallet=new RazorpayWallet($store,$wallet,$topUps,$settings);
         $razorpayBills=$this->razorpayBills=new RazorpayBills($store,$billing,$razorpayWallet,$settings);
+        $onlinePayments = new OnlinePayments($store, $settings);
+        $this->route('GET', '/online-payments', 'admin', fn($p,$q) => success($onlinePayments->report($q)));
+        $this->route('GET', '/online-payments/export', 'admin', fn($p,$q) => success($onlinePayments->report($q, true)));
+        $this->route('GET', '/online-payments/pdf', 'admin', fn($p,$q) => $onlinePayments->pdf($q));
+        $this->route('GET', '/online-payments/transactions/:id', 'admin', fn($p) => $onlinePayments->detail($p['id'], false));
+        $this->route('GET', '/online-payments/settlements/:id', 'admin', fn($p) => $onlinePayments->detail($p['id'], true));
+        $this->route('POST', '/online-payments/sync', 'admin', fn($p,$q,$b,$admin) => $onlinePayments->sync($razorpayWallet, $admin['_id']));
         $staff=new Employees($store);
         $employeeAccounts=new EmployeeAccounts($store);$employeeRecovery=new EmployeeRecovery($store);$employeeAuth=new EmployeeAuth($store,employeeSecret($settings));
         $this->route('POST','/employee-auth/login','public',fn($p,$q,$b)=>$employeeAuth->employeeLogin($b));
@@ -282,7 +289,7 @@ final class Router {
                 // Password/session responses must never be cached in operations.
                 if(str_starts_with($path,'/employee-auth/')||str_starts_with($path,'/customer-auth/')||str_starts_with($path,'/admin/')||str_contains($path,'regenerate-password')||str_ends_with($path,'/provision')||in_array($path,['/document-design/preview','/visitor-analytics/track'],true))return $call();
                 if(str_starts_with($path,'/customer-portal/wallet/razorpay/')||$route['path']==='/razorpay/wallet/webhook')return $call();
-                if(in_array($route['path'],['/customer-portal/bills/:billId/pay-online','/razorpay/bills/webhook','/billing/razorpay/settings'],true))return $call();
+                if(in_array($route['path'],['/customer-portal/bills/:billId/pay-online','/razorpay/bills/webhook','/billing/razorpay/settings','/online-payments/sync'],true))return $call();
                 if(in_array($route['path'], ['/bills/generate-all','/bills/send-whatsapp','/bills/retry/:billId'],true)&&$this->razorpayBills->enabled())return $call();
                 return $this->store->operation($key,hash('sha256',serialize([$query,$body])),$call);
             }

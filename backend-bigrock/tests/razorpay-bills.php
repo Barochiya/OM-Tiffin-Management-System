@@ -62,6 +62,9 @@ $event('pay_Partial', 'payment_link.partially_paid');
 check($store->get('bills', $invoiceId)['pendingAmount'] === 1200.0, 'Partial payment allocates once');
 check(count($store->all('payments')) === 1 && count($store->events) === 1, 'One approved payment and one existing receipt intent');
 check($store->all('payments')[0]['gatewayPaymentId'] === 'pay_Partial', 'Raw provider reference retained');
+$online = $store->all(OMT\OnlinePayments::PAYMENTS);
+check(count($online) === 1 && $online[0]['bill'] === $invoiceId && $online[0]['amountPaise'] === 100000
+    && $online[0]['allocation'] === 'allocated', 'A replayed partial payment keeps one linked online payment record');
 $links->update(['enabled' => false], ['_id' => 'Admin']);
 denied(fn() => $links->link($invoiceId, $customer), 409);
 $billing->addPayment(['customer' => $customer, 'bill' => $invoiceId, 'amount' => 100, 'paymentMethod' => 'Cash']);

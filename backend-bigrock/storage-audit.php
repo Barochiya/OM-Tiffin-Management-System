@@ -149,6 +149,7 @@ try {
     };
     // The business lock excludes concurrent payment updates and document enqueueing while applying a reviewed plan.
     $summary = $apply ? $store->transaction($scan) : $store->readSnapshot($scan);
+    if ($apply) $summary['completedAt'] = gmdate(DATE_ATOM);
     echo json_encode($summary, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
 } catch (\Throwable) {
     fwrite(STDERR, 'OM Tiffin document audit or verified cleanup could not complete. Private details withheld.'.PHP_EOL);

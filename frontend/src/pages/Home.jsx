@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
+import { lazy, useEffect, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
-import ReviewLanding from "./ReviewLanding";
 import {
   ArrowRight,
   CheckCircle2,
@@ -17,6 +16,8 @@ import { getPublicMenuItems } from "../services/websiteMenuService";
 import { getPublicReviews, createPublicReview } from "../services/websiteReviewService";
 import { createWebsiteOrder } from "../services/websiteOrderService";
 import { useCart } from "../context/CartContext";
+
+const ReviewLanding = lazy(() => import("./ReviewLanding"));
 const plans = [
   {
     title: "Daily Tiffin",

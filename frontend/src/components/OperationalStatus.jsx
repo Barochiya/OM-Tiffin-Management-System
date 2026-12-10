@@ -12,6 +12,15 @@ const securityChecks = {
   requestUsesHttps: "PHP request received over HTTPS",
 };
 const formatBytes = bytes => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(bytes / 1048576) + " MiB";
+const formatCount = new Intl.NumberFormat("en-IN");
+const cleanupDate = new Intl.DateTimeFormat("en-IN", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata",
+});
+const formatDate = value => value ? cleanupDate.format(new Date(value)) + " IST" : "Unavailable";
+const schedulerLabels = {
+  active: "Active", held: "Approval required", inactive: "Inactive",
+  overdue: "Scheduled run overdue", unknown: "Unverified",
+};
 
 export default function OperationalStatus({ area }) {
   const [data, setData] = useState(null);
@@ -48,7 +57,31 @@ export default function OperationalStatus({ area }) {
           </div>
         ))}
       </dl>
-      <p className="text-sm text-slate-600">Active-copy retention target is {data.retentionDays} days. Automatic cleanup is inactive. Hosting quota is unavailable.</p>
+      <p className="text-sm text-slate-600">Active-copy retention is {data.retentionDays} days.</p>
+      <dl className="grid gap-2 sm:grid-cols-2">
+        {[
+          ["Daily cleanup", schedulerLabels[data.cleanup?.schedulerState ?? "unknown"]],
+          ["Last successful run", formatDate(data.cleanup?.lastSuccessfulAt)],
+          ["Next scheduled run", formatDate(data.cleanup?.nextScheduledAt)],
+          ["PDF copies removed", data.cleanup?.deletedFiles == null ? "Unavailable" : formatCount.format(data.cleanup.deletedFiles)],
+          ["Allocated storage reclaimed", data.cleanup?.reclaimedBytes == null ? "Unavailable" : formatBytes(data.cleanup.reclaimedBytes)],
+        ].map(([name, value]) => <div key={name} className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-sm text-slate-600">{name}</dt>
+          <dd className="break-words font-semibold text-slate-900">{value}</dd>
+        </div>)}
+      </dl>
+      <h3 className="text-sm font-semibold text-slate-900">BigRock account quota</h3>
+      {data.cleanup?.quota ? <dl className="grid gap-2 sm:grid-cols-2">
+        {[
+          ["Total", formatBytes(data.cleanup.quota.limitBytes)],
+          ["Used", formatBytes(data.cleanup.quota.usedBytes) + " (" + data.cleanup.quota.usedPercent + "%)"],
+          ["Available", formatBytes(data.cleanup.quota.remainingBytes)],
+          ["Measured", formatDate(data.cleanup.observedAt)],
+        ].map(([name, value]) => <div key={name} className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-sm text-slate-600">{name}</dt>
+          <dd className="break-words font-semibold text-slate-900">{value}</dd>
+        </div>)}
+      </dl> : <p className="text-sm text-slate-600">Hosting quota is unavailable from BigRock.</p>}
     </> : <dl className="grid gap-2 sm:grid-cols-2">
       {Object.entries(securityChecks).map(([key, name]) => <div key={key} className="rounded-lg bg-slate-50 p-3">
         <dt className="text-sm text-slate-600">{name}</dt>

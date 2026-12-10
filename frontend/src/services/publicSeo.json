@@ -41,6 +41,61 @@
       "heading": "Contact OM Tiffin Services in Gandhinagar",
       "description": "Call OM Tiffin Services on 7016297983 for tiffin plans and delivery enquiries in Gandhinagar. Find our Sector 6/C address near Civil Hospital.",
       "text": "Call 7016297983 for tiffin plans, current menu and delivery enquiries. Our additional contact number is 9409380470. We are based at Plot No 1086/2, Bhuneshwari Society, Sector 6/C, near Civil Hospital, Gandhinagar, Gujarat 382006."
+    },
+    "/privacy-policy": {
+      "title": "Privacy Policy | OM Tiffin Service",
+      "heading": "Privacy Policy",
+      "description": "How OM Tiffin Service uses customer information to provide its services in Gandhinagar.",
+      "sections": [
+        {
+          "heading": "Customer information",
+          "text": "We use the information needed to operate OM TIFFIN SERVICE and provide your service. This can include your name, contact and delivery details, meal plan and service history, account information, bills, payment references and support correspondence."
+        },
+        {
+          "heading": "How we use customer information",
+          "text": "We use this information to manage accounts, arrange and deliver meals, maintain billing and payment records, send service updates and respond to enquiries or complaints. Where those services are used, payment and messaging providers process the information needed to perform those functions."
+        },
+        {
+          "heading": "Optional website analytics",
+          "text": "When website analytics is available, you can accept or decline optional tracking through the website’s privacy notice."
+        }
+      ]
+    },
+    "/terms-and-conditions": {
+      "title": "Terms and Conditions | OM Tiffin Service",
+      "heading": "Terms and Conditions",
+      "description": "Billing cycles, wallet use and customer support terms for OM Tiffin Service in Gandhinagar.",
+      "sections": [
+        {
+          "heading": "Billing cycles",
+          "text": "The two billing periods in each calendar month run from the 1st through the 15th and from the 16th through the last day of that month."
+        },
+        {
+          "heading": "Wallet use",
+          "text": "Use your wallet balance only for services provided by OM TIFFIN SERVICE. Transfers to another person’s wallet and ordinary cash withdrawals are unavailable."
+        }
+      ]
+    },
+    "/refund-policy": {
+      "title": "Refund Policy | OM Tiffin Service",
+      "heading": "Refund Policy",
+      "description": "Approved merchant refunds and RBI reversal timelines for eligible failed UPI and online card payments.",
+      "sections": [
+        {
+          "heading": "Approved merchant refunds",
+          "text": "OM TIFFIN SERVICE returns approved merchant refunds to the original payment method. For help with a refund request, share your bill or payment reference through the public contact details below."
+        },
+        {
+          "heading": "Failed UPI merchant payments",
+          "text": "If your account was debited for an eligible domestic UPI merchant payment and the merchant received no confirmation, the applicable RBI framework provides for automatic reversal within T+5 calendar days. T is the date of the transaction."
+        },
+        {
+          "heading": "Failed online card payments",
+          "text": "If your account was debited for an eligible domestic online card payment and the merchant received no confirmation, the applicable RBI framework provides for automatic reversal within T+5 calendar days. Contact your bank or payment provider with the transaction reference if the reversal is overdue.",
+          "source": "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11693&Mode=0",
+          "sourceLabel": "RBI framework on failed transactions"
+        }
+      ]
     }
   },
   "instagram": "https://www.instagram.com/om_tiffin_service_gandhinagar/"

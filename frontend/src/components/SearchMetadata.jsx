@@ -5,7 +5,8 @@ import seo from "../services/publicSeo.json";
 export default function SearchMetadata() {
   const { pathname } = useLocation();
   useEffect(() => {
-    const page = seo.pages[pathname];
+    const path = pathname.replace(/\/$/, "") || "/";
+    const page = seo.pages[path];
     const meta = (name, content, property = false) => {
       const attr = property ? "property" : "name";
       let tag = document.head.querySelector(`meta[${attr}="${name}"]`);
@@ -18,10 +19,10 @@ export default function SearchMetadata() {
     if (page) {
       document.title = page.title;
       if (!canonical) { canonical = document.createElement("link"); canonical.rel = "canonical"; document.head.appendChild(canonical); }
-      canonical.href = seo.origin + pathname;
+      canonical.href = seo.origin + path;
       meta("og:title", page.title, true);
       meta("og:description", page.description, true);
-      meta("og:url", seo.origin + pathname, true);
+      meta("og:url", seo.origin + path, true);
     } else {
       const accountTitles = {
         "/admin": "Admin Login", "/login": "Admin Login",

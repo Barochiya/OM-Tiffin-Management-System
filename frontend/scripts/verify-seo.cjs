@@ -17,10 +17,10 @@ for (const [route,page] of Object.entries(seo.pages)) {
 }
 assert(fs.readFileSync(path.join(dist,'index.html'),'utf8').includes('content="noindex,follow"'));
 const sitemap = fs.readFileSync(path.join(dist,'sitemap.xml'),'utf8');
-assert.equal((sitemap.match(/<loc>/g)||[]).length,6);
+assert.equal((sitemap.match(/<loc>/g)||[]).length,Object.keys(seo.pages).length);
 assert(!/customer|admin|login|bill|payment/.test(sitemap));
 assert(fs.readFileSync(path.join(dist,'robots.txt'),'utf8').includes(seo.origin+'/sitemap.xml'));
-console.log('PASS public crawlable content, six canonical URLs, verified contact/schema, private noindex and sitemap.');
+console.log('PASS canonical public URLs, verified contact/schema, private noindex and sitemap.');
 
 const home = fs.readFileSync(path.join(dist,'seo-home.html'),'utf8');
 assert(home.includes('data-prerendered'));
@@ -34,3 +34,19 @@ assert(!about.includes('Loading your workspace'), 'About must not be a loading f
 assert.equal((about.match(/<h1\b/g)||[]).length,1);
 assert(sitemap.includes('<loc>'+seo.origin+'/about</loc><lastmod>2026-10-18</lastmod>'));
 console.log('PASS complete About content and internal links available before JavaScript, with a single heading and meaningful lastmod.');
+
+const policies = {
+  'privacy-policy': ['Customer information', 'How we use customer information'],
+  'terms-and-conditions': ['1st through the 15th', '16th through the last day', 'ordinary cash withdrawals'],
+  'refund-policy': ['original payment method', 'Failed UPI merchant payments', 'Failed online card payments', 'T+5 calendar days'],
+};
+for (const [slug, expected] of Object.entries(policies)) {
+  const html = fs.readFileSync(path.join(dist,`seo-${slug}.html`),'utf8');
+  assert.equal((html.match(/<h1\b/g)||[]).length,1);
+  for (const text of ['data-prerendered','within 48 hours','href="tel:'+seo.phone+'"',...expected]) {
+    assert(html.includes(text), `Missing initial policy content on /${slug}: ${text}`);
+  }
+  assert(home.includes(`href="/${slug}"`), `Homepage should link to /${slug}`);
+  assert(sitemap.includes(`<loc>${seo.origin}/${slug}</loc>`));
+}
+console.log('PASS the three policies have public links, substantive initial HTML and contact details.');

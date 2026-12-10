@@ -118,6 +118,7 @@ final class WalletTopUps {
         $person=$this->store->get('tiffins',$row['customer']);
         $phone=self::phone($person['phone']??'');
         if(!preg_match('/^91[6-9]\d{9}$/D',$phone))return;
+        if (isset($row['pilotConfirmationRecipient']) && !hash_equals($row['pilotConfirmationRecipient'], $phone)) return;
         $values=[
             trim($person['customerName']??'')?:'Customer',
             number_format($row['amountPaise']/100,2,'.',''),

@@ -18,8 +18,20 @@ final class RazorpayWallet {
         $config = $settings['razorpayWallet'] ?? [];
         if (($config['mode'] ?? '') === 'gateway' && ($config['environment'] ?? '') === 'live'
             && ($config['liveVerified'] ?? false) === true) return 'gateway';
-        if (($config['mode'] ?? '') === 'pilot' && in_array($customer, $config['pilotCustomers'] ?? [], true)) return 'pilot';
+        if (($config['mode'] ?? '') === 'pilot' && in_array($customer, $config['pilotCustomers'] ?? [], true)) {
+            if (($config['environment'] ?? null) === 'test' || self::livePilot($config, $customer) !== null) return 'pilot';
+        }
         return 'manual';
+    }
+
+    private static function livePilot(array $config, string $customer): ?array {
+        $pilot = $config['livePilot'] ?? null;
+        if (($config['environment'] ?? null) !== 'live' || ($config['pilotCustomers'] ?? null) !== [$customer]
+            || !is_array($pilot) || ($pilot['customer'] ?? null) !== $customer
+            || !is_string($pilot['authorizationId'] ?? null) || !preg_match('/^[a-f0-9]{24}$/D', $pilot['authorizationId'])
+            || !is_int($pilot['amountPaise'] ?? null) || $pilot['amountPaise'] < 100 || $pilot['amountPaise'] > 5000000
+            || !is_string($pilot['confirmationRecipient'] ?? null) || !preg_match('/^91[6-9]\d{9}$/D', $pilot['confirmationRecipient'])) return null;
+        return $pilot;
     }
 
     public function credentials(): array {
@@ -61,20 +73,43 @@ final class RazorpayWallet {
     }
 
     public function create(string $customer, array $body): array {
-        if (self::mode($this->settings, $customer) === 'manual') throw new HttpError(409, 'Razorpay wallet recharge is disabled.');
+        $mode = self::mode($this->settings, $customer);
+        if ($mode === 'manual') throw new HttpError(409, 'Razorpay wallet recharge is disabled.');
         $config = $this->credentials();
         [$amount, $requestId] = WalletTopUps::request($body);
-        [$row, $create] = $this->store->transaction(function () use ($customer, $amount, $requestId, $config) {
+        $pilot = $mode === 'pilot' ? self::livePilot($config, $customer) : null;
+        if ($pilot !== null && $amount !== $pilot['amountPaise']) throw new HttpError(409, 'Enter the approved pilot amount.');
+        [$row, $create] = $this->store->transaction(function () use ($customer, $amount, $requestId, $config, $pilot) {
             $rows = $this->store->find('wallettopups', fn($row) => $row['customer'] === $customer
-                && ($row['gateway'] ?? null) === 'razorpay' && ($row['gatewayEnvironment'] ?? null) === $config['environment']);
-            foreach ($rows as $existing) {
+                && ($row['gateway'] ?? null) === 'razorpay' && ($row['gatewayEnvironment'] ?? null) === $config['environment']
+                && ($row['gatewayAccountId'] ?? null) === $config['accountId']);
+            $person = null;
+            if ($pilot !== null) {
+                $person = $this->store->get('tiffins', $customer);
+                if (!$person || !$this->wallet->account($customer)) throw new HttpError(409, 'Wallet is awaiting activation.');
+                if (WalletTopUps::phone((string)($person['phone'] ?? '')) !== $pilot['confirmationRecipient']) {
+                    throw new HttpError(409, 'The pilot confirmation recipient requires verification.');
+                }
+                $matching = array_values(array_filter($rows, fn($row) => ($row['pilotAuthorizationId'] ?? null) === $pilot['authorizationId']));
+                if (count($matching) > 1) throw new HttpError(409, 'Pilot order identity requires reconciliation.');
+                if ($matching) {
+                    $existing = $matching[0];
+                    if ($existing['amountPaise'] !== $amount || ($existing['pilotConfirmationRecipient'] ?? null) !== $pilot['confirmationRecipient']
+                        || !in_array($existing['status'], ['gateway_pending', 'approved'], true)) throw new HttpError(409, 'Pilot order requires reconciliation.');
+                    return [$existing, false];
+                }
+            }
+            $regular = $pilot === null ? $rows : [];
+            foreach ($regular as $existing) {
                 if (!in_array($requestId, $existing['gatewayRequestIds'], true)) continue;
                 if ($amount !== $existing['amountPaise']) throw new HttpError(409, 'Request already exists with another amount.');
                 return [$existing, false];
             }
-            $person = $this->store->get('tiffins', $customer);
-            if (!$person || !$this->wallet->account($customer)) throw new HttpError(409, 'Wallet is awaiting activation.');
-            foreach ($rows as $existing) {
+            if ($pilot === null) {
+                $person = $this->store->get('tiffins', $customer);
+                if (!$person || !$this->wallet->account($customer)) throw new HttpError(409, 'Wallet is awaiting activation.');
+            }
+            foreach ($regular as $existing) {
                 if ($existing['status'] !== 'gateway_pending' || $existing['amountPaise'] !== $amount) continue;
                 if (count($existing['gatewayRequestIds']) >= 50) throw new HttpError(409, 'An existing recharge is awaiting payment.');
                 $existing['gatewayRequestIds'][] = $requestId;
@@ -86,6 +121,8 @@ final class RazorpayWallet {
                 'amountPaise' => $amount, 'status' => 'gateway_pending', 'gateway' => 'razorpay',
                 'gatewayEnvironment' => $config['environment'], 'gatewayAccountId' => $config['accountId'],
                 'gatewayRequestIds' => [$requestId],
+                ...($pilot === null ? [] : ['pilotAuthorizationId' => $pilot['authorizationId'],
+                    'pilotConfirmationRecipient' => $pilot['confirmationRecipient']]),
             ], true), true];
         });
         if ($row['status'] === 'approved') return success(['requestId' => $row['_id'], 'status' => 'credited']);

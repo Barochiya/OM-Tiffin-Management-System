@@ -282,7 +282,7 @@ final class Router {
                 // Password/session responses must never be cached in operations.
                 if(str_starts_with($path,'/employee-auth/')||str_starts_with($path,'/customer-auth/')||str_starts_with($path,'/admin/')||str_contains($path,'regenerate-password')||str_ends_with($path,'/provision')||in_array($path,['/document-design/preview','/visitor-analytics/track'],true))return $call();
                 if(str_starts_with($path,'/customer-portal/wallet/razorpay/')||$route['path']==='/razorpay/wallet/webhook')return $call();
-                if(in_array($route['path'],['/customer-portal/bills/:billId/pay-online','/razorpay/bills/webhook'],true))return $call();
+                if(in_array($route['path'],['/customer-portal/bills/:billId/pay-online','/razorpay/bills/webhook','/billing/razorpay/settings'],true))return $call();
                 if(in_array($route['path'], ['/bills/generate-all','/bills/send-whatsapp','/bills/retry/:billId'],true)&&$this->razorpayBills->enabled())return $call();
                 return $this->store->operation($key,hash('sha256',serialize([$query,$body])),$call);
             }

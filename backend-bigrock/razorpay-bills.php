@@ -55,7 +55,7 @@ final class RazorpayBills {
         $enabled = $body['enabled'] ?? null;
         if (!is_bool($enabled)) throw new HttpError(400, 'Select a valid bill payment mode.');
         if ($enabled && !$this->ready()) throw new HttpError(409, 'Razorpay and WhatsApp readiness checks are incomplete.');
-        return $this->store->transaction(function () use ($enabled, $admin) {
+        $result = $this->store->transaction(function () use ($enabled, $admin) {
             $previous = $this->store->get(self::SETTINGS, self::SETTING_ID);
             if ($enabled !== ($previous['enabled'] ?? false)) {
                 $this->store->prepareCollections([self::SETTINGS, 'razorpaybillsettingchanges']);
@@ -65,6 +65,40 @@ final class RazorpayBills {
             }
             return $this->status(true);
         });
+        if (!$enabled) $result[1]['data']['unusedLinks'] = $this->cancelUnusedLinks(2);
+        return $result;
+    }
+
+    public function cancelUnusedLinks(int $limit = 2): array {
+        $summary = ['cancelled' => 0, 'needsRetry' => 0];
+        if ($this->enabled()) return $summary;
+        $candidates = $this->store->find(self::LINKS, fn($row) => ($row['status'] ?? null) === 'created' && isset($row['linkId']));
+        if ($candidates === []) return $summary;
+        try { $config = $this->gateway->credentials(); } catch (HttpError) {
+            return ['cancelled' => 0, 'needsRetry' => count($candidates)];
+        }
+        $candidates = array_values(array_filter($candidates, fn($row) => $row['account'] === $config['accountId'] && $row['environment'] === $config['environment']));
+        $summary['needsRetry'] = max(0, count($candidates) - $limit);
+        foreach (array_slice($candidates, 0, $limit) as $record) {
+            if ($this->enabled()) break;
+            $id = $record['linkId'];
+            try {
+                $link = $this->gateway->api($config, '/payment_links/'.$id);
+                $this->validateLink($record, $config, $link, $id);
+                if ($link['status'] === 'created' && ($link['amount_paid'] ?? null) === 0 && empty($link['payments'])) {
+                    if ($this->enabled()) break;
+                    $link = $this->gateway->api($config, '/payment_links/'.$id.'/cancel', []);
+                    $this->validateLink($record, $config, $link, $id);
+                    if ($link['status'] === 'cancelled') $summary['cancelled']++;
+                    if ($link['status'] === 'created') $summary['needsRetry']++;
+                }
+                $this->reconcileLink($record, $config, $link);
+            } catch (HttpError) {
+                // A concurrent capture can make cancellation fail. Allow the provider webhook or next readback to reconcile it.
+                $summary['needsRetry']++;
+            }
+        }
+        return $summary;
     }
 
     private function outstanding(?array $bill): int {

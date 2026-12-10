@@ -72,4 +72,21 @@ $remote['status'] = 'paid';
 $event('pay_Late', 'payment_link.paid');
 check(count($store->all('razorpaybillexceptions')) === 1, 'Captured overpayment remains visible for review while OFF');
 check(count($store->all('payments')) === 2 && $store->get('bills', $invoiceId)['pendingAmount'] === 1100.0, 'Overpayment does not affect ledger or bill');
-echo "PASS isolated bill payments: default OFF, activation guard, ownership, link reuse, partial allocation, receipt deduplication and capture after OFF.\n";
+
+$unusedId = str_repeat('d', 24);
+$unused = $store->put('razorpaybilllinks', ['_id' => $unusedId, 'bill' => $invoiceId, 'customer' => $customer,
+    'amount' => 110000, 'expiresAt' => time() + 3600, 'status' => 'created', 'environment' => 'test',
+    'account' => 'acc_Fixture', 'linkId' => 'plink_Unused']);
+$unusedRemote = ['id' => 'plink_Unused', 'status' => 'created', 'amount_paid' => 0, 'amount' => 110000,
+    'currency' => 'INR', 'reference_id' => $unusedId, 'notes' => ['purpose' => 'REGULAR_BILL_PAYMENT'], 'payments' => []];
+$cancellationTransport = function (string $path, ?array $body) use (&$unusedRemote): array {
+    if ($path === '/payment_links/plink_Unused') return $unusedRemote;
+    if ($path === '/payment_links/plink_Unused/cancel' && $body === []) return $unusedRemote = [...$unusedRemote, 'status' => 'cancelled'];
+    throw new RuntimeException('Unexpected unused link request');
+};
+$cancellationGateway = new OMT\RazorpayWallet($store, $wallet, $manual, $settings, $cancellationTransport);
+$reconciliation = new OMT\RazorpayBills($store, $billing, $cancellationGateway, $settings);
+check($reconciliation->cancelUnusedLinks() === ['cancelled' => 1, 'needsRetry' => 0], 'OFF retires a confirmed unused link');
+check($store->get('razorpaybilllinks', $unused['_id'])['status'] === 'cancelled', 'Provider cancellation saved locally');
+check($reconciliation->cancelUnusedLinks() === ['cancelled' => 0, 'needsRetry' => 0], 'Cancelled link is not cancelled again');
+echo "PASS isolated bill payments: default OFF, activation guard, ownership, link reuse, partial allocation, receipt deduplication, capture after OFF and safe unused-link cancellation.\n";

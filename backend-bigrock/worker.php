@@ -5,8 +5,18 @@ if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require_once __DIR__.'/config.php';require_once __DIR__.'/outbox.php';
 try{
     $settings=config();$flags=$settings['migration']??[];
+    $mode=$argv[1]??'';
+    if($mode==='--reconcile-unused-bill-links'){
+        if(empty($flags['apiEnabled'])||empty($flags['writesEnabled']))exit;
+        require_once __DIR__.'/router.php';
+        $store=new Store(db());$wallet=new Wallet($store);
+        $provider=new RazorpayWallet($store,$wallet,new WalletTopUps($store,$wallet,$settings),$settings);
+        $result=(new RazorpayBills($store,new Billing($store),$provider,$settings))->cancelUnusedLinks(10);
+        echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
+        exit;
+    }
     if(empty($flags['workersEnabled'])||empty($flags['externalMessagesEnabled']))exit;
-    $store=new Store(db());$keys=[];$mode=$argv[1]??'';
+    $store=new Store(db());$keys=[];
     if($mode==='--scheduled'){
         if(($flags['scheduledMessagesApproved']??false)!==true)throw new \RuntimeException('Scheduled customer messages need explicit activation approval');
         $minimum=$flags['minimumOutboxId']??null;if(!is_int($minimum)||$minimum<1)throw new \RuntimeException('Notification cutover boundary is required');

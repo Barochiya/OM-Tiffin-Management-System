@@ -65,10 +65,10 @@ final class WalletFailureNotices {
     }
 
     public static function guidance(mixed $method, bool $domestic): string {
-        if ($domestic && $method === 'upi') return 'If your account was debited and we did not receive confirmation for an eligible domestic UPI merchant payment, RBI rules provide for automatic reversal within 5 calendar days of the transaction date.';
-        if ($domestic && $method === 'card') return 'If your account was debited and we did not receive confirmation for an eligible domestic online card payment, RBI rules provide for automatic reversal within 5 calendar days of the transaction date.';
-        if ($method === 'netbanking') return 'For net banking, ask your bank to trace the debit and confirm the applicable reversal timeline.';
-        return 'Ask your bank or payment app to trace the debit and confirm the applicable reversal timeline.';
+        if ($domestic && $method === 'upi') return 'RBI rules provide for automatic reversal within 5 calendar days of the transaction date for eligible domestic UPI merchant payments without merchant confirmation.';
+        if ($domestic && $method === 'card') return 'RBI rules provide for automatic reversal within 5 calendar days of the transaction date for eligible domestic online card payments without merchant confirmation.';
+        if ($method === 'netbanking') return 'ask your bank to trace the net banking debit and confirm the applicable reversal timeline.';
+        return 'ask your bank or payment app to trace the debit and confirm the applicable reversal timeline.';
     }
 
     private function recipient(array $row): ?array {

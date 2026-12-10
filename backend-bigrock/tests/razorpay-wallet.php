@@ -107,8 +107,13 @@ check($pilotGateway->create($customer,$freshRequest)[1]['data']['orderId']===$pi
 $order = [...$order, 'status'=>'paid','amount_paid'=>500];
 $payment = ['id'=>'pay_Fixture','order_id'=>'order_Fixture','amount'=>500,'currency'=>'INR','status'=>'captured','captured'=>true];
 $pilotGateway->checkout($customer,$pilotCheckout['requestId'],$callback);
+$pilotGateway->webhook($raw,$event,$headers);
+$pilotGateway->webhook($raw,$event,$headers);
 check($pilotGateway->create($customer,$freshRequest)[1]['data']['status']==='credited' && $creates===2,
     'Credited pilot cannot create another provider order');
 check($pilotWallet->account($customer)['balancePaise']===500
     && $pilotStore->events['wallet-credit:'.$pilotCheckout['requestId']]['to']==='919999999999', 'Exact ₹5 credit and one authorized confirmation intent');
+$pilotAudits = $pilotStore->all('razorpaywalletaudits');
+check(count($pilotAudits)===1 && $pilotAudits[0]['captureVerified'] && $pilotAudits[0]['paymentId']==='pay_Fixture',
+    'A signed capture webhook is recorded once even when Checkout credited first');
 echo "PASS isolated Razorpay wallet fixture: pilot access, raw signatures, captured amount, concurrent callbacks and retry deduplication, cutover and test isolation.\n";

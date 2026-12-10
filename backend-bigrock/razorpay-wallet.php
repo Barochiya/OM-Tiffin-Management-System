@@ -198,6 +198,14 @@ final class RazorpayWallet {
             if ($success) {
                 $result = $this->reconcile($config, $paymentId, $orderId, $row, $payment, $order);
                 if ($result[0] === 202) throw new HttpError(503, 'Payment capture verification is pending.');
+                if (isset($row['pilotAuthorizationId'])) {
+                    $this->store->prepareCollections(['razorpaywalletaudits']);
+                    $this->store->put('razorpaywalletaudits', [
+                        'requestId' => $row['_id'], 'pilotAuthorizationId' => $row['pilotAuthorizationId'],
+                        'event' => $type, 'eventId' => $eventId, 'paymentId' => $paymentId,
+                        'orderId' => $orderId, 'providerStatus' => $payment['status'], 'captureVerified' => true,
+                    ], true);
+                }
                 return $result;
             }
             if (($payment['amount'] ?? null) !== $row['amountPaise']) throw new HttpError(409, 'Razorpay payment amount requires review.');

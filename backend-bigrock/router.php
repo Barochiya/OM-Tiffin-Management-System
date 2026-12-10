@@ -33,6 +33,9 @@ final class Router {
     public function __construct(private readonly Store $store,private readonly array $settings){
         $c=new Catalog($store);$r=new ReadModels($store);$a=new Auth($store,$settings['JWT_SECRET']??'',$settings['CUSTOMER_JWT_SECRET']??'');$billing=new Billing($store);
         $analytics=new VisitorAnalytics($settings,$store);$ranking=new CustomerRanking($store);
+        $this->route('GET','/visitor-analytics/status','public',fn()=>$analytics->trackingStatus());
+        $this->route('GET','/visitor-analytics/settings','admin',fn()=>$analytics->trackingSettings());
+        $this->route('PUT','/visitor-analytics/settings','admin',fn($p,$q,$b,$admin)=>$analytics->updateTracking($b,$admin));
         $this->route('POST','/visitor-analytics/track','visitor',fn($p,$q,$b,$user,$context)=>$analytics->track($b,$context,$user));
         $this->route('GET','/visitor-analytics/dashboard','admin',fn($p,$q,$b,$user)=>$analytics->dashboard($q,$user));
         $this->route('GET','/visitor-analytics/logs','admin',fn($p,$q,$b,$user)=>$analytics->logs($q,$user));
@@ -63,6 +66,7 @@ final class Router {
         $this->route('POST','/review-invitations/public/submit','public',fn($p,$q,$b)=>$reviews->submit($b));
         $wallet=new Wallet($store);
         $topUps=new WalletTopUps($store,$wallet,$settings);
+        $razorpayWallet=new RazorpayWallet($store,$wallet,$topUps,$settings);
         $staff=new Employees($store);
         $employeeAccounts=new EmployeeAccounts($store);$employeeRecovery=new EmployeeRecovery($store);$employeeAuth=new EmployeeAuth($store,employeeSecret($settings));
         $this->route('POST','/employee-auth/login','public',fn($p,$q,$b)=>$employeeAuth->employeeLogin($b));
@@ -92,6 +96,10 @@ final class Router {
         $this->route('GET','/customer-portal/wallet/top-ups','customer',fn($p,$q,$b,$user)=>$topUps->listing($user['customer']));
         $this->route('POST','/customer-portal/wallet/top-ups','customer',fn($p,$q,$b,$user)=>$topUps->create($user['customer'],$b));
         $this->route('POST','/customer-portal/wallet/top-ups/:id/whatsapp','customer',fn($p,$q,$b,$user)=>$topUps->sendQr($user['customer'],$p['id']));
+        $this->route('GET','/customer-portal/wallet/razorpay/status','customer',fn($p,$q,$b,$user)=>success(['mode'=>RazorpayWallet::mode($settings,$user['customer'])]));
+        $this->route('POST','/customer-portal/wallet/razorpay/orders','customer',fn($p,$q,$b,$user)=>$razorpayWallet->create($user['customer'],$b));
+        $this->route('POST','/customer-portal/wallet/razorpay/orders/:id/verify','customer',fn($p,$q,$b,$user)=>$razorpayWallet->checkout($user['customer'],$p['id'],$b));
+        $this->route('POST','/razorpay/wallet/webhook','public',fn($p,$q,$b,$user,$context)=>$razorpayWallet->webhook($context['rawWebhook']??'',$b,$context['headers']??[]));
         $this->route('GET','/wallet-top-ups','admin',fn()=> $topUps->listing());
         $this->route('POST','/wallet-top-ups/:id/decision','admin',function($p,$q,$b,$user)use($topUps){unset($b['proofSha256']);if(($b['action']??'')==='approved'){$row=$this->store->get('wallettopups',$p['id'])??throw new HttpError(404,'Top-up not found');$b['proofSha256']=PaymentEvidence::proof($this->store,$this->settings,(string)($b['proofMessageId']??''),$row['customer']);}return $topUps->decide($p['id'],$b,$user['_id']);});
         $this->route('GET','/wallets','admin',fn($p,$q)=>$wallet->customers($q));
@@ -264,6 +272,7 @@ final class Router {
                 $scope=$user['_id']??$route['access'];$key=hash('sha256',$scope.'|'.$method.'|'.$path.'|'.$idempotency);
                 // Password/session responses must never be cached in operations.
                 if(str_starts_with($path,'/employee-auth/')||str_starts_with($path,'/customer-auth/')||str_starts_with($path,'/admin/')||str_contains($path,'regenerate-password')||str_ends_with($path,'/provision')||in_array($path,['/document-design/preview','/visitor-analytics/track'],true))return $call();
+                if(str_starts_with($path,'/customer-portal/wallet/razorpay/')||$route['path']==='/razorpay/wallet/webhook')return $call();
                 return $this->store->operation($key,hash('sha256',serialize([$query,$body])),$call);
             }
             return $call();

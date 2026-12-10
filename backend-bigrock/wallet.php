@@ -84,8 +84,9 @@ final class Wallet {
         $this->store->put('walletaccounts',$account);
     }
     public function creditTopUp(array $request,string $actor):void {
+        $reason = ($request['gateway'] ?? null) === 'razorpay' ? 'Verified Razorpay top-up' : 'Verified UPI top-up';
         $this->post($request['customer'],'topup:'.$request['_id'],'topup',$request['amountPaise'],
-            'Verified UPI top-up',$actor,['requestId'=>$request['_id'],'reference'=>$request['reference']??null]);
+            $reason,$actor,['requestId'=>$request['_id'],'reference'=>$request['reference']??null]);
     }
     private function entryState(array $entry):string {
         return json_encode([numeric($entry['breakfastQty']??0),numeric($entry['lunchQty']??0),numeric($entry['dinnerQty']??0),array_map(fn($i)=>[(string)($i['description']??''),self::paise($i['amount']??0)],$entry['extraItems']??[]),(string)($entry['remark']??'')],JSON_THROW_ON_ERROR);

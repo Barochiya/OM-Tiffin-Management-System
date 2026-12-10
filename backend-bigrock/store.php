@@ -112,9 +112,12 @@ class Store {
         $q=$this->pdo->prepare("UPDATE omt_outbox SET status='pending',available_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 120 SECOND),claimed_at=NULL WHERE id=? AND status='processing'");$q->execute([$event['id']]);
     }
     public function prepareWalletCollections():void {
-        if(!$this->pdo->inTransaction())throw new \LogicException('Wallet setup requires a business transaction');
+        $this->prepareCollections(['walletaccounts','wallettransactions','wallettopups']);
+    }
+    public function prepareCollections(array $names): void {
+        if(!$this->pdo->inTransaction())throw new \LogicException('Collection setup requires a business transaction');
         $q=$this->pdo->prepare("INSERT IGNORE INTO omt_collections(name,source_metadata,source_count,imported_at) VALUES(?,'{}',0,UTC_TIMESTAMP(3))");
-        foreach(['walletaccounts','wallettransactions','wallettopups']as $name)$q->execute([$name]);
+        foreach($names as $name)$q->execute([$name]);
     }
     public function operation(string $key,string $hash,callable $callback):array {
         return $this->transaction(function()use($key,$hash,$callback){

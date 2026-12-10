@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/razorpay-wallet.php';
 
 final class WalletTopUps {
     public function __construct(private readonly Store $store,private readonly Wallet $wallet,private readonly array $settings){}
@@ -8,10 +9,15 @@ final class WalletTopUps {
     public function listing(?string $customer=null):array {
         $rows=$this->store->find('wallettopups',fn($row)=>$customer===null||$row['customer']===$customer);
         if($customer===null){
+            $gatewayEvents = [];
+            foreach ($this->store->all('razorpaywalletaudits') as $event) {
+                $gatewayEvents[$event['requestId']][] = only($event, ['event', 'paymentId', 'exceptionId', 'createdAt']);
+            }
             $messages=sorted($this->store->find('whatsappmessages',fn($message)=>
                 ($message['direction']??null)==='incoming'&&($message['type']??null)==='image'
                 &&!empty($message['mediaId'])),['whatsappTimestamp'=>-1]);
             foreach($rows as &$row){
+                if (isset($gatewayEvents[$row['_id']])) $row['gatewayEvents'] = sorted($gatewayEvents[$row['_id']], ['createdAt' => -1]);
                 if($row['status']!=='pending')continue;
                 $row['screenshots']=array_slice(array_values(array_filter($messages,fn($message)=>
                     ($message['customer']??null)===$row['customer']
@@ -19,18 +25,27 @@ final class WalletTopUps {
                 $row['screenshots']=array_map(fn($message)=>array_intersect_key($message,array_flip(['_id','whatsappTimestamp','mediaCaption'])),$row['screenshots']);
             }
             unset($row);
-            $rows=array_values(array_filter($rows,fn($row)=>$row['status']!=='pending'||!empty($row['screenshots'])));
+            $rows=array_values(array_filter($rows,fn($row)=>
+                ($row['status']!=='gateway_pending'||!empty($row['gatewayEvents']))&&($row['status']!=='pending'||!empty($row['screenshots']))));
         }
+        foreach ($rows as &$row) unset($row['gatewayRequestIds'], $row['gatewayAccountId']);
+        unset($row);
         return success(sorted($rows,['createdAt'=>-1]));
     }
 
-    public function create(string $customer,array $body):array {
+    public static function request(array $body): array {
         $raw=$body['amount']??null;
         if(!is_scalar($raw)||!preg_match('/^\d{1,5}(?:\.\d{1,2})?$/D',(string)$raw))throw new HttpError(400,'Enter a valid top-up amount');
         $amount=Wallet::paise($raw);
         if($amount<100||$amount>5000000)throw new HttpError(400,'Enter an amount from ₹1 to ₹50,000');
         $key=$body['requestId']??'';
         if(!is_string($key)||!preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iD',$key))throw new HttpError(400,'Invalid request identity');
+        return [$amount, strtolower($key)];
+    }
+
+    public function create(string $customer,array $body):array {
+        if (RazorpayWallet::mode($this->settings, $customer) === 'gateway') throw new HttpError(409, 'Use Razorpay to recharge your wallet.');
+        [$amount, $key] = self::request($body);
         return $this->store->transaction(function()use($customer,$amount,$key){
             $id=substr(hash('sha256','wallet-topup:'.$customer.':'.strtolower($key)),0,24);
             if($existing=$this->store->get('wallettopups',$id)){
@@ -48,6 +63,7 @@ final class WalletTopUps {
     }
 
     public function sendQr(string $customer,string $id):array {
+        if (RazorpayWallet::mode($this->settings, $customer) === 'gateway') throw new HttpError(409, 'New payment instructions are available through Razorpay.');
         $template=$this->settings['WALLET_QR_TEMPLATE']??'';
         if($template!=='om_tiffin_wallet_topup_qr_image')throw new HttpError(503,'WhatsApp QR template is not enabled');
         if(empty($this->settings['migration']['workersEnabled'])||empty($this->settings['migration']['externalMessagesEnabled']))throw new HttpError(503,'WhatsApp delivery is unavailable');
@@ -80,7 +96,7 @@ final class WalletTopUps {
         if(!in_array($action,['approved','rejected'],true)||($action==='rejected'&&$detail==='')||strlen($detail)>200)throw new HttpError(400,'Choose a valid decision and enter a reason for rejection (maximum 200 characters)');
         return $this->store->transaction(function()use($id,$action,$detail,$actor,$body){
             $row=$this->store->get('wallettopups',$id)??throw new HttpError(404,'Top-up request not found');
-            if($row['status']!=='pending')throw new HttpError(409,'This request has already been reviewed');
+            if($row['status']!=='pending'||isset($row['gateway']))throw new HttpError(409,'This request cannot be manually reviewed');
             $row['status']=$action;
             $row['reviewedBy']=$actor;
             $row['reviewedAt']=gmdate(DATE_ATOM);
@@ -98,7 +114,7 @@ final class WalletTopUps {
         });
     }
 
-    private function queueCreditConfirmation(array $row):void {
+    public function queueCreditConfirmation(array $row):void {
         $person=$this->store->get('tiffins',$row['customer']);
         $phone=self::phone($person['phone']??'');
         if(!preg_match('/^91[6-9]\d{9}$/D',$phone))return;

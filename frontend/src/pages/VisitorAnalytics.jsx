@@ -20,7 +20,27 @@ export default function VisitorAnalytics() {
   useEffect(() => { load(); }, [load]);
   const visible = logs.filter((row) => !filters.search || Object.values(row).some((value) => String(value ?? "").toLowerCase().includes(filters.search.toLowerCase())));
   const update = (key, value) => setFilters((current) => ({ ...current, [key]: value, page: key === "page" ? value : 1 }));
-  const download = async () => { const response = await exportVisitorLogs(params);const url=URL.createObjectURL(response.data);const link=document.createElement("a");link.href=url;link.download="visitor-logs.csv";link.click();URL.revokeObjectURL(url); };
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const download = async () => {
+    setExporting(true);
+    setExportError("");
+    try {
+      const response = await exportVisitorLogs(params);
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "visitor-logs.csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setExportError(error.response?.status === 403
+        ? "Your account does not have permission to export visitor logs."
+        : "Visitor logs could not be exported. Try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
   return <div className="visitor-analytics mx-auto min-w-0 max-w-[1600px] space-y-6">
     <header className="visitor-analytics__header">
       <div>
@@ -30,11 +50,12 @@ export default function VisitorAnalytics() {
       </div>
       <div className="visitor-analytics__actions">
         <button type="button" onClick={load}><RefreshCw size={17} aria-hidden="true"/>Refresh</button>
-        <button type="button" className="visitor-analytics__export" disabled={!dashboard?.fullIpAuthorized} onClick={download}><Download size={17} aria-hidden="true"/>Export CSV</button>
+        <button type="button" className="visitor-analytics__export" disabled={!dashboard?.fullIpAuthorized || exporting} onClick={download}><Download size={17} aria-hidden="true"/>{exporting ? "Exporting…" : "Export CSV"}</button>
       </div>
     </header>
     {dashboard?.enabled === false && <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">Visitor tracking is off. Previous activity remains available.</p>}
     {error && <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
+    {exportError && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{exportError}</p>}
     <section className="visitor-analytics__metrics">{cards.map(([key,label,Icon])=><article key={key} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-xl bg-blue-50 p-2 text-blue-700"><Icon size={18} aria-hidden="true"/></span><strong className="min-w-0 break-all text-xl text-slate-900 sm:text-2xl">{dashboard?.metrics?.[key] ?? "—"}</strong></div><p className="mt-3 text-xs font-semibold text-slate-600">{label}</p></article>)}</section>
     <article className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Estimated average session duration: <strong className="text-slate-900">{duration(dashboard?.metrics?.averageDurationSeconds || 0)}</strong></article>
     <section className="visitor-analytics__charts"><Chart title="Daily traffic" data={dashboard?.daily || []} dataKey="day"/><Chart title="Browser distribution" data={dashboard?.browsers || []} dataKey="label"/><Chart title="Device distribution" data={dashboard?.devices || []} dataKey="label"/></section>

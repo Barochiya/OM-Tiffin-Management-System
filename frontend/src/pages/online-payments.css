@@ -1,0 +1,12 @@
+.om-admin-shell .online-payments .online-payments-hero {
+  background: linear-gradient(112deg, #142c4c, #20456a) !important;
+}
+
+.om-admin-shell .online-payments .online-payments-hero h1 {
+  color: #fff !important;
+  margin: 0;
+}
+
+.om-admin-shell .online-payments .online-payments-hero p {
+  color: #dbeafe !important;
+}

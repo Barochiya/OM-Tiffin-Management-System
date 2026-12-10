@@ -47,6 +47,31 @@ final class OutboxWorker {
                 try{require_once __DIR__.'/catalog.php';require_once __DIR__.'/document-notifications.php';$payload=(new DocumentNotifications($this->store,new Documents($this->store)))->prepareAutomaticReceipt($payload['documentId']);}
                 catch(\Throwable){$this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Receipt PDF could not be prepared; no message was sent.']));$outcomes[$key]='failed';continue;}
             }
+            if (($payload['kind']??null)==='wallet-failure') {
+                require_once __DIR__.'/router.php';
+                $notice = new WalletFailureNotices($this->store,$this->settings);
+                $wallet = new Wallet($this->store);
+                $provider = new RazorpayWallet($this->store,$wallet,new WalletTopUps($this->store,$wallet,$this->settings),$this->settings);
+                try {
+                    $approved = (new WhatsAppTransport($this->settings))->walletFailureTemplateApproved();
+                    if (!$approved) {
+                        $this->store->transaction(fn()=>$this->store->deferWalletFailureOutbox($event,'Waiting for approved Meta Utility template.'));
+                        $outcomes[$key]='waiting_template';
+                        continue;
+                    }
+                    $prepared = $notice->prepare($payload,$provider);
+                } catch (\Throwable) {
+                    $this->store->transaction(fn()=>$this->store->deferWalletFailureOutbox($event,'Provider state could not be rechecked.'));
+                    $outcomes[$key]='waiting_provider';
+                    continue;
+                }
+                if (!$prepared) {
+                    $this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Cancelled: wallet payment or recipient is no longer eligible.']));
+                    $outcomes[$key]='cancelled';
+                    continue;
+                }
+                $payload=$prepared;
+            }
             // Claim commits BEFORE HTTP. A crash or ambiguous provider response must never auto-resend.
             try{
                 $eligible=true;
@@ -155,18 +180,32 @@ final class WhatsAppTransport {
         if($status!==200||($data['name']??'')!==$expected['name']||($data['language']??'')!=='en_GB')return 'UNKNOWN';return in_array($data['status']??'',['APPROVED','PENDING','REJECTED','PAUSED','DISABLED'],true)?$data['status']:'UNKNOWN';
     }
     public function walletTemplateApproved(string $name):bool {
-        $id=$this->settings['WALLET_QR_TEMPLATE_ID']??'';
+        return $this->utilityTemplateApproved($name,$this->settings['WALLET_QR_TEMPLATE_ID']??'');
+    }
+    public function walletFailureTemplateApproved():bool {
+        $config = $this->settings['walletFailureNotifications'] ?? [];
+        $digest = $config['approvedBodySha256'] ?? null;
+        if (($config['templateId'] ?? null) !== WalletFailureNotices::TEMPLATE_ID
+            || !WalletFailureNotices::validBodyDigest($digest)) return false;
+        $template = $this->templateDefinition(WalletFailureNotices::TEMPLATE_ID, 'id,name,language,status,category,parameter_format,components');
+        return $template !== null && WalletFailureNotices::matchesApprovedTemplate($template, $digest);
+    }
+    private function utilityTemplateApproved(string $name,mixed $id):bool {
+        $data = $this->templateDefinition($id, 'name,language,status,category');
+        return ($data['name']??null)===$name&&($data['language']??null)==='en_GB'
+            &&($data['category']??null)==='UTILITY'&&($data['status']??null)==='APPROVED';
+    }
+    private function templateDefinition(mixed $id, string $fields): ?array {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';
         $version=$this->settings['WHATSAPP_API_VERSION']??'v26.0';
-        if(!$token||!ctype_digit((string)$id)||!preg_match('/^v\d+\.\d+$/D',$version)||!function_exists('curl_init'))return false;
-        $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$id.'?fields=name,language,status,category');
-        curl_setopt_array($handle,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>5,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
+        if(!$token||!ctype_digit((string)$id)||!preg_match('/^v\d+\.\d+$/D',$version)||!function_exists('curl_init'))return null;
+        $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$id.'?fields='.$fields);
+        curl_setopt_array($handle,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>5,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
         $raw=curl_exec($handle);
         $http=curl_getinfo($handle,CURLINFO_RESPONSE_CODE);
         curl_close($handle);
         $data=is_string($raw)?json_decode($raw,true):null;
-        return $http===200&&($data['name']??null)===$name&&($data['language']??null)==='en_GB'
-            &&($data['category']??null)==='UTILITY'&&($data['status']??null)==='APPROVED';
+        return $http===200&&is_array($data) ? $data : null;
     }
     public function template(array $payload):array {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';$phoneId=$this->settings['WHATSAPP_PHONE_NUMBER_ID']??'';$version=$this->settings['WHATSAPP_API_VERSION']??'v26.0';

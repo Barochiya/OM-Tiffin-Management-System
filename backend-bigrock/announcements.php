@@ -3,7 +3,11 @@ declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/read-models.php';
 final class Announcements {
-    public function __construct(private readonly Store $store){}
+    private const REQUIRED = [
+        'service'=>['message'], 'festival'=>['festivalName'], 'holiday'=>['holidayDate','reason','resumeDate'],
+        'delay'=>['delayReason','expectedTime'], 'menu'=>['breakfast','lunch','dinner'], 'custom'=>['title','message'],
+    ];
+    public function __construct(private readonly Store $store, private readonly string $secret = ''){}
     public function template(string $type,array $customer,array $data):array {
         $name=$customer['customerName']??$customer['name']??'Customer';
         [$template,$variables]=match($type){
@@ -17,29 +21,128 @@ final class Announcements {
         };
         return ['templateName'=>$template,'languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>(string)$v],$variables)]]];
     }
-    private function enqueue(array $customer,array $template,string $title,string $message):array {
-        $delivery=$this->store->put('announcementdeliveries',['customer'=>$customer['_id'],'customerName'=>$customer['customerName']??'Customer','phoneNumber'=>$customer['phone'],'templateName'=>$template['templateName'],'title'=>$title,'message'=>$message,'status'=>'pending','notificationArchived'=>false,'whatsappMessageId'=>'','failureReason'=>''],true);
-        $key='announcement:'.$delivery['_id'];$this->store->queue($key,[...$template,'kind'=>'announcement','documentId'=>$delivery['_id'],'to'=>$customer['phone']]);return ['customerId'=>$customer['_id'],'customerName'=>$customer['customerName'],'phone'=>$customer['phone'],'success'=>true,'status'=>'queued','eventKey'=>$key];
+    private function enqueue(array $customer,array $template,string $title,string $message,array $audit=[]):array {
+        $delivery=$this->store->put('announcementdeliveries',['customer'=>$customer['_id'],'customerName'=>$customer['customerName']??'Customer','phoneNumber'=>$customer['phone'],'templateName'=>$template['templateName'],'title'=>$title,'message'=>$message,'status'=>'pending','notificationArchived'=>false,'whatsappMessageId'=>'','failureReason'=>'',...$audit],true);
+        $key='announcement:'.$delivery['_id'];$this->store->queue($key,[...$template,'kind'=>'announcement','documentId'=>$delivery['_id'],'to'=>$customer['phone']]);return ['customerId'=>$customer['_id'],'customerName'=>$customer['customerName']??'Customer','phone'=>$customer['phone'],'success'=>true,'status'=>'queued','eventKey'=>$key];
     }
-    public function send(array $body):array {
-        $type=$body['templateType']??'custom';$ids=$body['customerIds']??[];
-        if(!is_array($ids)||!$ids)throw new HttpError(400,'No customers selected.');if(count($ids)>1000)throw new HttpError(400,'Too many customers selected.');
-        $data=[];foreach(['title','message','holidayDate','reason','resumeDate','festivalName','delayReason','expectedTime','breakfast','lunch','dinner']as $key){if(isset($body[$key])&&!is_string($body[$key]))throw new HttpError(400,'Invalid announcement text.');$data[$key]=trim($body[$key]??'');}
-        if($type==='custom'&&$data['message']==='')throw new HttpError(400,'Announcement message is required.');$this->template($type,[],$data);
-        $customers=$this->store->find('tiffins',fn($c)=>in_array($c['_id'],$ids,true));if(!$customers)throw new HttpError(404,'No selected customers found.');
-        return $this->store->transaction(function()use($type,$data,$customers,$body){$results=[];
-            $customerMessage=$data['message']?:match($type){
-                'holiday'=>'Holiday Notice: '.($data['holidayDate']?:'Tomorrow').'. '.($data['reason']?:'Scheduled holiday').'. Service will resume on '.($data['resumeDate']?:'the next working day').'.',
-                'festival'=>($data['festivalName']?:'Festival').' wishes from OM Tiffin Service.',
-                'delay'=>'Delivery Update: '.($data['delayReason']?:'There is a delay').($data['expectedTime']?' Expected delivery time: '.$data['expectedTime'].'.':'.'),
-                'menu'=>"Today's Menu - Breakfast: ".($data['breakfast']?:'Not available').' | Lunch: '.($data['lunch']?:'Not available').' | Dinner: '.($data['dinner']?:'Not available'),
-                default=>'Service update from OM Tiffin Service.'};
-            $templateData=$data;$templateData['message']=$data['title']&&$data['message']?$data['title']."\n\n".$data['message']:($data['message']?:$data['title']);
-            foreach($customers as $customer){if(empty($customer['phone'])){$results[]=['customerId'=>$customer['_id'],'customerName'=>$customer['customerName'],'success'=>false,'status'=>'failed','error'=>'Customer phone number not found.'];continue;}
-                $results[]=$this->enqueue($customer,$this->template($type,$customer,$templateData),$data['title']?:'OM Tiffin Announcement',$customerMessage);
+    private function audience(mixed $value): array {
+        if (!in_array($value, ['all','active','lunch','dinner','both'], true)) throw new HttpError(400, 'Choose a valid customer audience.');
+        $customers = $this->store->all('tiffins');
+        $groups = [];
+        $counts = ['totalCustomers'=>count($customers),'activeCustomers'=>0,'selectedCustomers'=>0,'validNumbers'=>0,
+            'invalidNumbers'=>0,'optedOut'=>0,'duplicateNumbers'=>0,'eligibleRecipients'=>0,'selectedInactive'=>0];
+        foreach ($customers as $customer) {
+            $active = ($customer['status'] ?? null) === 'Active';
+            $counts['activeCustomers'] += (int)$active;
+            $meal = $customer['mealType'] ?? null;
+            $matches = match ($value) {
+                'all' => true, 'active' => $active, 'lunch' => in_array($meal,['Lunch','Both'],true),
+                'dinner' => in_array($meal,['Dinner','Both'],true), 'both' => $meal === 'Both',
+            };
+            if (!$matches) continue;
+            $counts['selectedCustomers']++;
+            $counts['selectedInactive'] += (int)!$active;
+            $phone = WalletTopUps::phone((string)($customer['phone'] ?? ''));
+            if (!preg_match('/^91[6-9][0-9]{9}$/D',$phone)) {
+                $counts['invalidNumbers']++;
+                continue;
             }
-            $queued=count(array_filter($results,fn($r)=>$r['status']==='queued'));return [200,['success'=>true,'message'=>'Announcement notifications queued.','data'=>['templateType'=>$type,'title'=>$data['title'],'message'=>$data['message'],'audience'=>$body['audience']??'all','totalCustomers'=>count($results),'sent'=>0,'queued'=>$queued,'failed'=>count($results)-$queued,'results'=>$results,'createdAt'=>gmdate('Y-m-d\TH:i:s.000\Z')],'whatsappSent'=>false]];
-        });
+            $counts['validNumbers']++;
+            if (($customer['whatsappOptOut'] ?? false) === true || ($customer['whatsappConsent'] ?? true) === false) {
+                $counts['optedOut']++;
+                continue;
+            }
+            $groups[$phone][$customer['_id']] = only($customer,['_id','customerName','barcode']);
+        }
+        ksort($groups,SORT_STRING);
+        foreach ($groups as &$group) ksort($group,SORT_STRING);
+        unset($group);
+        $counts['eligibleRecipients'] = count($groups);
+        $counts['duplicateNumbers'] = $counts['validNumbers'] - $counts['optedOut'] - count($groups);
+        return [$counts,$groups];
+    }
+
+    public function audienceCounts(mixed $audience): array {
+        return success($this->audience($audience)[0]);
+    }
+
+    private function draft(array $body): array {
+        $type = $body['templateType'] ?? null;
+        if (!is_string($type) || !isset(self::REQUIRED[$type])) throw new HttpError(400, 'Choose an announcement type.');
+        $data = [];
+        foreach (['title','message','holidayDate','reason','resumeDate','festivalName','delayReason','expectedTime','breakfast','lunch','dinner'] as $field) {
+            $value = $body[$field] ?? '';
+            if (!is_string($value) || strlen($value) > 1024) throw new HttpError(400, 'Announcement fields must contain valid text up to 1,024 bytes.');
+            $data[$field] = trim($value);
+        }
+        foreach (self::REQUIRED[$type] as $field) {
+            if ($data[$field] === '') throw new HttpError(400, 'Complete the required announcement fields.');
+        }
+        return [$type, $data];
+    }
+
+    private function previewSignature(string $nonce, int $expires, string $actor, string $audience, array $draft, array $groups): string {
+        if (strlen($this->secret) < 32) throw new HttpError(503, 'Announcement confirmations are unavailable.');
+        return hash_hmac('sha256', serialize(['announcement-preview-v1',$nonce,$expires,$actor,$audience,$draft,$groups]), $this->secret);
+    }
+
+    private function message(string $type,array $data): string {
+        return $data['message'] ?: match ($type) {
+            'holiday'=>'Holiday Notice: '.($data['holidayDate']?:'Tomorrow').'. '.($data['reason']?:'Scheduled holiday').'. Service will resume on '.($data['resumeDate']?:'the next working day').'.',
+            'festival'=>($data['festivalName']?:'Festival').' wishes from OM Tiffin Service.',
+            'delay'=>'Delivery Update: '.($data['delayReason']?:'There is a delay').($data['expectedTime']?' Expected delivery time: '.$data['expectedTime'].'.':'.'),
+            'menu'=>"Today's Menu - Breakfast: ".($data['breakfast']?:'Not available').' | Lunch: '.($data['lunch']?:'Not available').' | Dinner: '.($data['dinner']?:'Not available'),
+            default=>'Service update from OM Tiffin Service.',
+        };
+    }
+
+    public function preview(array $body, string $actor): array {
+        $draft = $this->draft($body);
+        $audience = $body['audience'] ?? 'all';
+        [$counts,$groups] = $this->audience($audience);
+        if (!$groups || count($groups) > 1000) throw new HttpError(409, 'Select an audience with 1 to 1,000 eligible recipients.');
+        $nonce = bin2hex(random_bytes(16));
+        $expires = time() + 300;
+        $recipientPreview = [];
+        foreach (array_slice($groups,0,10,true) as $phone=>$group) {
+            $recipientPreview[] = ['number'=>'••••••'.substr((string)$phone,-4),'customers'=>count($group)];
+        }
+        return success(['counts'=>$counts,'recipientPreview'=>$recipientPreview,'message'=>$this->message(...$draft),
+            'confirmation'=>$nonce.'.'.$expires.'.'.$this->previewSignature($nonce,$expires,$actor,$audience,$draft,$groups)]);
+    }
+
+    public function sendConfirmed(array $body, string $actor): array {
+        $confirmation = $body['confirmation'] ?? '';
+        if (!is_string($confirmation) || !preg_match('/^([a-f0-9]{32})\\.([0-9]{10})\\.([a-f0-9]{64})$/D',$confirmation,$parts)) {
+            throw new HttpError(400, 'Preview the announcement before sending.');
+        }
+        [, $nonce, $expiry, $signature] = $parts;
+        $audience = $body['audience'] ?? 'all';
+        $draft = $this->draft($body);
+        $operation = hash('sha256','announcement-confirmation:'.$actor.':'.$nonce);
+        return $this->store->operation($operation, hash('sha256', serialize([$confirmation,$audience,$draft])),
+            function () use ($nonce,$expiry,$signature,$actor,$audience,$draft) {
+                [$counts,$groups] = $this->audience($audience);
+                if ((int)$expiry < time() || !$groups || count($groups) > 1000
+                    || !hash_equals($this->previewSignature($nonce,(int)$expiry,$actor,$audience,$draft,$groups),$signature)) {
+                    throw new HttpError(409,'The confirmation expired or the audience or message changed. Review a new preview.');
+                }
+                [$type,$data] = $draft;
+                $message = $this->message($type,$data);
+                $templateData = $data;
+                $templateData['message'] = trim($data['title']."\n\n".$data['message']);
+                $sentAt = gmdate(DATE_ATOM);
+                foreach ($groups as $phone=>$group) {
+                    $first = reset($group);
+                    $customer = [...$first,'phone'=>(string)$phone];
+                    $this->enqueue($customer,$this->template($type,$customer,$templateData),$data['title']?:'OM Tiffin Announcement',$message,[
+                        'customerIds'=>array_keys($group),'announcementBatch'=>$nonce,'audience'=>$audience,
+                        'eligibleRecipients'=>$counts['eligibleRecipients'],'queuedAt'=>$sentAt,'initiatedBy'=>$actor,
+                    ]);
+                }
+                return success(['queued'=>count($groups),'counts'=>$counts,'audience'=>$audience,'batch'=>$nonce],
+                    'Announcement queued for WhatsApp delivery.');
+            });
     }
     public function reminders():array {
         return $this->store->transaction(function(){$customers=$this->store->find('tiffins',fn($c)=>!empty($c['phone']));$latest=[];

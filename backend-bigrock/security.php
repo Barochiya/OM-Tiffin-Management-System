@@ -27,8 +27,8 @@ function verifyToken(string $token,string $secret,?int $now=null): array {
         $claims=json_decode(decode64($parts[1]),true,64,JSON_THROW_ON_ERROR);
     }catch(\Throwable){throw new HttpError(401,'Token Failed');}
     if(($header['alg']??'')!=='HS256'||!is_array($claims)||!hash_equals(b64url(hash_hmac('sha256',$parts[0].'.'.$parts[1],$secret,true)),$parts[2]))throw new HttpError(401,'Token Failed');
-    if(isset($claims['exp'])&&(!is_numeric($claims['exp'])||$claims['exp']<=$now))throw new HttpError(401,'Token Failed');
-    if(isset($claims['nbf'])&&(!is_numeric($claims['nbf'])||$claims['nbf']>$now))throw new HttpError(401,'Token Failed');
+    if(!is_int($claims['exp']??null)||$claims['exp']<=$now)throw new HttpError(401,'Token Failed');
+    if(array_key_exists('nbf',$claims)&&(!is_int($claims['nbf'])||$claims['nbf']>$now))throw new HttpError(401,'Token Failed');
     if(!isset($claims['id'])||!is_string($claims['id'])||!preg_match('/^[a-f0-9]{24}$/iD',$claims['id']))throw new HttpError(401,'Token Failed');
     return $claims;
 }

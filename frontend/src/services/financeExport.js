@@ -55,7 +55,7 @@ const packageRelationships='http://schemas.openxmlformats.org/package/2006/relat
 const contentTypes='http://schemas.openxmlformats.org/package/2006/content-types';
 const workbookType='application/vnd.openxmlformats-officedocument.spreadsheetml.';
 
-export function financeXlsx(sheets){
+export function financeXlsx(sheets,{formatReport=false}={}){
  const entries=Object.entries(sheets);
  const files={
   '[Content_Types].xml':`<Types xmlns="${contentTypes}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${workbookType}sheet.main+xml"/>${entries.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="${workbookType}worksheet+xml"/>`).join('')}</Types>`,
@@ -63,14 +63,30 @@ export function financeXlsx(sheets){
   'xl/workbook.xml':`<workbook xmlns="${spreadsheet}" xmlns:r="${relationships}"><sheets>${entries.map(([name],i)=>`<sheet name="${xml(name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`,
   'xl/_rels/workbook.xml.rels':`<Relationships xmlns="${packageRelationships}">${entries.map((_,i)=>`<Relationship Id="rId${i+1}" Type="${relationships}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}</Relationships>`,
  };
- entries.forEach(([,rows],index)=>{
+ if(formatReport){
+  files['[Content_Types].xml']=files['[Content_Types].xml'].replace('</Types>',`<Override PartName="/xl/styles.xml" ContentType="${workbookType}styles+xml"/></Types>`);
+  files['xl/_rels/workbook.xml.rels']=files['xl/_rels/workbook.xml.rels'].replace('</Relationships>',`<Relationship Id="reportStyles" Type="${relationships}/styles" Target="styles.xml"/></Relationships>`);
+  files['xl/styles.xml']=`<styleSheet xmlns="${spreadsheet}"><numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;INR&quot; #,##0.00"/><numFmt numFmtId="165" formatCode="dd mmm yyyy hh:mm"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF142C4C"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf xfId="0"/><xf xfId="0" fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf xfId="0" numFmtId="164" applyNumberFormat="1"/><xf xfId="0" numFmtId="165" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+ }
+ entries.forEach(([name,rows],index)=>{
+  const columnName=column=>String.fromCharCode(65+column);
   const cell=(value,column,row)=>{
-   const ref=String.fromCharCode(65+column)+(row+1);
+   const ref=columnName(column)+(row+1);
+   const header=formatReport&&row===0?' s="1"':'';
    if(value==null)return `<c r="${ref}"/>`;
-   if(typeof value==='number'&&Number.isFinite(value))return `<c r="${ref}"><v>${value}</v></c>`;
-   return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`;
+   if(formatReport&&value instanceof Date)return `<c r="${ref}" s="3"><v>${value.getTime()/86400000+25569}</v></c>`;
+   if(typeof value==='number'&&Number.isFinite(value)){
+    const currency=formatReport&&(String(rows[0][column]).endsWith('(INR)')||(name==='Summary'&&String(rows[row][0]).endsWith('(INR)')));
+    return `<c r="${ref}"${currency?' s="2"':header}><v>${value}</v></c>`;
+   }
+   return `<c r="${ref}"${header} t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`;
   };
-  files[`xl/worksheets/sheet${index+1}.xml`]=`<worksheet xmlns="${spreadsheet}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="${rows[0].length}" width="22" customWidth="1"/></cols><sheetData>${rows.map((row,i)=>`<row r="${i+1}">${row.map((value,column)=>cell(value,column,i)).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  const cols=formatReport?rows[0].map((_,i)=>{
+   const width=Math.max(16,Math.min(64,rows.reduce((max,row)=>Math.max(max,String(row[i] instanceof Date?'00 Xxx 0000 00:00':row[i]??'').length),0)+3));
+   return `<col min="${i+1}" max="${i+1}" width="${width}" customWidth="1"/>`;
+  }).join(''):`<col min="1" max="${rows[0].length}" width="22" customWidth="1"/>`;
+  const filter=formatReport&&name!=='Summary'?`<autoFilter ref="A1:${columnName(rows[0].length-1)}${rows.length}"/>`:'';
+  files[`xl/worksheets/sheet${index+1}.xml`]=`<worksheet xmlns="${spreadsheet}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${rows.map((row,i)=>`<row r="${i+1}">${row.map((value,column)=>cell(value,column,i)).join('')}</row>`).join('')}</sheetData>${filter}</worksheet>`;
  });
  return zipSync(Object.fromEntries(Object.entries(files).map(([name,data])=>[name,strToU8(data)])));
 }

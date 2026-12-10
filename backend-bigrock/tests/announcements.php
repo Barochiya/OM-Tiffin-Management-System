@@ -1,21 +1,87 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__).'/router.php';
+
 final class AnnouncementStore extends OMT\Store {
-    public array $data=[],$events=[];public function __construct(){}
-    public function all(string $c):array{return array_values($this->data[$c]??[]);}
-    public function get(string $c,string $id):?array{return $this->data[$c][$id]??null;}
-    public function put(string $c,array $d,bool $insert=false):array{$d['_id']??=bin2hex(random_bytes(12));$this->data[$c][$d['_id']]=$d;return $d;}
-    public function transaction(callable $f):mixed{$old=[$this->data,$this->events];try{return $f($this);}catch(Throwable $e){[$this->data,$this->events]=$old;throw $e;}}
-    public function queue(string $key,array $payload):void{$this->events[$key]=$payload;}
+    public array $data = [], $events = [], $operations = [];
+    public function __construct() {}
+    public function all(string $c):array { return array_values($this->data[$c]??[]); }
+    public function get(string $c,string $id):?array { return $this->data[$c][$id]??null; }
+    public function put(string $c,array $d,bool $insert=false):array {
+        $d['_id']??=bin2hex(random_bytes(12));
+        $d['createdAt']??='2026-12-10';
+        return $this->data[$c][$d['_id']]=$d;
+    }
+    public function operation(string $key,string $hash,callable $callback):array {
+        if (isset($this->operations[$key])) {
+            [$saved, $result] = $this->operations[$key];
+            if ($saved !== $hash) throw new OMT\HttpError(409,'Different operation');
+            return $result;
+        }
+        $result = $this->transaction($callback);
+        $this->operations[$key] = [$hash, $result];
+        return $result;
+    }
+    public function transaction(callable $f):mixed {
+        $old=[$this->data,$this->events];
+        try { return $f($this); } catch(Throwable $e) { [$this->data,$this->events]=$old; throw $e; }
+    }
+    public function queue(string $eventKey,array $payload):void { $this->events[$eventKey]=$payload; }
 }
-function check(bool $v):void{if(!$v)throw new RuntimeException('Announcement assertion failed');}
-$s=new AnnouncementStore();$a=new OMT\Announcements($s);
-$c=$s->put('tiffins',['customerName'=>'Synthetic','phone'=>'9999999999','pendingAmount'=>999],true);$missing=$s->put('tiffins',['customerName'=>'No phone'],true);
-$response=$a->send(['customerIds'=>[$c['_id'],$c['_id'],$missing['_id']],'templateType'=>'holiday','holidayDate'=>'2026-10-20','resumeDate'=>'2026-10-21'])[1];
-check($response['data']['queued']===1&&$response['data']['failed']===1&&$response['data']['sent']===0);check(count($s->events)===1&&count($s->all('announcementdeliveries'))===1);
-$payload=array_values($s->events)[0];check($payload['templateName']==='om_tiffin_holiday_notice');check(array_column($payload['components'][0]['parameters'],'text')===['Synthetic','2026-10-20','a scheduled holiday','2026-10-21']);
-check($a->send(['customerIds'=>[$c['_id']],'templateType'=>'service','title'=>'Title','message'=>"A\nB"])[1]['data']['queued']===1);$payload=array_values($s->events)[1];check($payload['components'][0]['parameters'][1]['text']==='Title A B');
-$s->put('bills',['customer'=>$c['_id'],'pendingAmount'=>50,'createdAt'=>'2026-10-01'],true);$s->put('bills',['customer'=>$c['_id'],'pendingAmount'=>0,'createdAt'=>'2026-10-02'],true);
-check($a->reminders()[1]['data']['queued']===0);$s->put('bills',['customer'=>$c['_id'],'pendingAmount'=>80,'createdAt'=>'2026-10-03'],true);$reminder=$a->reminders()[1];check($reminder['data']['queued']===1&&$reminder['data']['results'][0]['pendingAmount']===80.0);
-check(count($s->all('payments'))===0);echo "PASS announcement selection/dedup/template parameters, missing phone, service whitespace, latest-bill reminder totals, queued tracking, zero financial/provider actions.\n";
+function check(bool $valid,string $message):void {
+    if (!$valid) throw new RuntimeException($message);
+}
+function denied(callable $call,int $status):void {
+    try { $call(); } catch (OMT\HttpError $e) { check($e->status===$status,'Unexpected rejection'); return; }
+    throw new RuntimeException('Expected rejection');
+}
+$s=new AnnouncementStore();
+$a=new OMT\Announcements($s,str_repeat('s',64));
+$create=fn($name,$meal,$phone,$status='Active',$extra=[])=>$s->put('tiffins',[
+    'customerName'=>$name,'mealType'=>$meal,'phone'=>$phone,'status'=>$status,...$extra],true);
+$lunch=$create('Lunch','Lunch','9000000011');
+$dinner=$create('Dinner','Dinner','9000000022','Inactive');
+$both=$create('Both','Both','+91 9000000011');
+$missing=$create('Missing','Lunch','');
+$optOut=$create('Opted out','Dinner','9000000033','Active',['whatsappOptOut'=>true]);
+$eligible = fn($audience) => $a->audienceCounts($audience)[1]['data']['eligibleRecipients'];
+foreach (['all'=>2,'active'=>1,'lunch'=>1,'dinner'=>2,'both'=>1] as $audience=>$expected) {
+    check($eligible($audience)===$expected,'Wrong recipient count for '.$audience);
+}
+$zero = new OMT\Announcements(new AnnouncementStore(),str_repeat('s',64));
+denied(fn()=>$zero->preview(['audience'=>'all','templateType'=>'service','message'=>'Synthetic'],'admin'),409);
+$counts=$a->audienceCounts('all')[1]['data'];
+check($counts['duplicateNumbers']===1 && $counts['invalidNumbers']===1 && $counts['optedOut']===1,'Exclusions must reconcile');
+$draft=['audience'=>'lunch','templateType'=>'holiday','holidayDate'=>'2026-12-20','reason'=>'Synthetic holiday','resumeDate'=>'2026-12-21'];
+$preview=$a->preview($draft,'admin')[1]['data'];
+check($preview['counts']['selectedCustomers']===3 && str_ends_with($preview['recipientPreview'][0]['number'],'0011'),'Preview must match the audience and mask numbers');
+$request=$draft+['confirmation'=>$preview['confirmation']];
+denied(fn()=>$a->sendConfirmed($request,'different-admin'),409);
+denied(fn()=>$a->sendConfirmed([...$request,'audience'=>'both'],'admin'),409);
+$s->put('tiffins',[...$both,'phone'=>'9000000044']);
+denied(fn()=>$a->sendConfirmed($request,'admin'),409);
+check(count($s->events)===0,'Stale preview must leave no outbox entries');
+$s->put('tiffins',$both);
+check($a->sendConfirmed($request,'admin')[1]['data']['queued']===1,'Exactly one shared-number message should queue');
+check($a->sendConfirmed($request,'admin')[1]['data']['queued']===1 && count($s->events)===1,'Preview replay queued a duplicate');
+$event=array_values($s->events)[0];
+check($event['templateName']==='om_tiffin_holiday_notice','Existing holiday template must be used');
+$delivery=$s->get('announcementdeliveries',$event['documentId']);
+check(count($delivery['customerIds'])===2 && $delivery['audience']==='lunch' && $delivery['initiatedBy']==='admin','Audit must retain both customer IDs');
+$s->put('announcementdeliveries',[...$delivery,'status'=>'delivered']);
+$read=new OMT\ReadModels($s);
+check(count($read->announcements($lunch['_id'])[1]['data'])===1 && count($read->announcements($both['_id'])[1]['data'])===1,
+    'Shared-number customers in the audience should see the delivered announcement');
+check(count($read->announcements($dinner['_id'])[1]['data'])===0,'Out-of-audience customer saw the announcement');
+$templates=['service'=>'om_tiffin_service_update','festival'=>'om_tiffin_festival_wishes','delay'=>'om_tiffin_delivery_delay','menu'=>'om_tiffin_todays_menu'];
+foreach ($templates as $type=>$template) {
+    $body=['audience'=>'both','templateType'=>$type,'title'=>'Synthetic','message'=>"A\nB",'festivalName'=>'Synthetic','delayReason'=>'Synthetic',
+        'expectedTime'=>'Soon','breakfast'=>'A','lunch'=>'B','dinner'=>'C'];
+    $token=$a->preview($body,'admin')[1]['data']['confirmation'];
+    $a->sendConfirmed($body+['confirmation'=>$token],'admin');
+    $events=array_values($s->events);
+    check($events[count($events)-1]['templateName']===$template,'Wrong template for '.$type);
+}
+$s->put('bills',['customer'=>$lunch['_id'],'pendingAmount'=>80,'createdAt'=>'2026-12-10'],true);
+check($a->reminders()[1]['data']['queued']===1,'Existing payment reminder behavior must work');
+echo "PASS announcement audiences, masked previews, stale confirmation, duplicate protection, portal visibility and existing templates. Synthetic only.\n";

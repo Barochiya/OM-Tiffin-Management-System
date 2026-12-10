@@ -4,6 +4,8 @@ import PublicWebsiteLayout from "./layouts/PublicWebsiteLayout";
 import Home from "./pages/Home";
 import { CartProvider } from "./context/CartContext";
 import PageLoading from "./components/PageLoading";
+import PublicPolicy from "./pages/PublicPolicy";
+import seo from "./services/publicSeo.json";
 import "./styles/public-pages.css";
 const About = lazy(() => import("./pages/About"));
 const Plans = lazy(() => import("./pages/Plans"));
@@ -20,6 +22,9 @@ export default function PublicApp() {
       <Route path="/menu" element={<Menu />} />
       <Route path="/how-it-works" element={<HowItWorks />} />
       <Route path="/contact" element={<Contact />} />
+      {Object.entries(seo.pages).filter(([, page]) => page.sections).map(([path, policy]) => (
+        <Route key={path} path={path} element={<PublicPolicy policy={policy} />} />
+      ))}
     </Route>
     <Route path="*" element={<FullApp />} />
   </Routes></Suspense></CartProvider>;

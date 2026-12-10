@@ -1,13 +1,18 @@
 import { Suspense } from "react";
 import PageLoading from "../components/PageLoading";
 ﻿import { useEffect, useRef, useState } from "react";
-import { Link, Outlet } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { ArrowRight, ShoppingCart } from "lucide-react";
 import logo from "../assets/logo-public.webp";
 import { getWebsiteSettings } from "../services/websiteSettingsService";
 import { useCart } from "../context/CartContext";
+import seo from "../services/publicSeo.json";
+const policyPages = Object.entries(seo.pages).filter(([, page]) => page.sections);
+
 export default function PublicWebsiteLayout() {
   const { cartItems = [] } = useCart();
+  const { pathname } = useLocation();
+  const isPolicyPage = Boolean(seo.pages[pathname.replace(/\/$/, "")]?.sections);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const headerRef = useRef(null);
   const [headerHeight, setHeaderHeight] = useState(73);
@@ -60,7 +65,7 @@ export default function PublicWebsiteLayout() {
     observer.observe(header);
     return () => observer.disconnect();
   }, [settings.websiteEnabled]);
-  if (!settings.websiteEnabled) {
+  if (!settings.websiteEnabled && !isPolicyPage) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
         <div className="w-full max-w-lg rounded-3xl bg-white p-10 text-center shadow-xl">
@@ -325,6 +330,13 @@ export default function PublicWebsiteLayout() {
       <main>
         <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
       </main>
+      <nav aria-label="Website policies" className="border-t border-slate-800 bg-slate-950 px-5 py-5 text-sm text-slate-200">
+        <ul className="mx-auto flex max-w-7xl flex-wrap justify-center gap-x-6 gap-y-3">
+          {policyPages.map(([path, page]) => (
+            <li key={path}><Link to={path} className="underline underline-offset-4">{page.heading}</Link></li>
+          ))}
+        </ul>
+      </nav>
     </div>
   );
 }

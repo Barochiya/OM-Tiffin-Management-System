@@ -1,5 +1,6 @@
 import {Link} from "react-router-dom";
 import VisitorTrackingSettings from "../components/VisitorTrackingSettings";
+import OperationalStatus from "../components/OperationalStatus";
 import AutomaticBillPaymentSettings from "../components/AutomaticBillPaymentSettings";
 import { useEffect, useState } from "react";
 import {
@@ -202,6 +203,8 @@ const WebsiteSettings = () => {
       {/* Website */}
       <VisitorTrackingSettings />
       <AutomaticBillPaymentSettings />
+      <OperationalStatus area="security" />
+      <OperationalStatus area="storage" />
 
       <section className="space-y-3">
         <div>

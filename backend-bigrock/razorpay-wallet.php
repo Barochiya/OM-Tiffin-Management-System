@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/online-payments.php';
+require_once __DIR__.'/wallet-failure-notices.php';
 
 final class RazorpayWallet {
     private const PURPOSE = 'WALLET_RECHARGE';
@@ -216,7 +217,7 @@ final class RazorpayWallet {
             $credited = $this->reconcile($config, $captured[0]['id'], $orderId, $row, order: $order);
             if ($credited[0] === 200) $outcome = 'credited';
         }
-        return $this->store->transaction(function () use ($config, $id, $orderId, $order, $attempts, $outcome) {
+        return $this->store->transaction(function () use ($config, $id, $orderId, $order, $items, $attempts, $outcome) {
             $current = $this->store->get('wallettopups', $id);
             $this->verifyOrder($current, $config, $orderId, $order);
             foreach ($attempts as $attempt) {
@@ -234,8 +235,19 @@ final class RazorpayWallet {
             }
             unset($current['gatewayCheckLeaseUntil']);
             $this->store->put('wallettopups', $current);
+            if ($outcome === 'failed') (new WalletFailureNotices($this->store,$this->settings))->queue($current,$order,$items);
             return $this->paymentStatus($current, $outcome);
         });
+    }
+
+    public function verifiedFailedAttempt(array $row): ?array {
+        $config = $this->credentials();
+        $id = self::identifier($row['gatewayOrderId'] ?? null,'order');
+        $order = $this->api($config, '/orders/'.$id);
+        $this->verifyOrder($row,$config,$id,$order);
+        $items = $this->api($config, '/orders/'.$id.'/payments')['items'] ?? null;
+        if (!is_array($items)) throw new HttpError(502,'Razorpay attempts could not be verified.');
+        return WalletFailureNotices::failedAttempt($order,$items,$row,time());
     }
 
     private function walletAttempts(array $items, array $row, string $orderId): array {
@@ -315,7 +327,7 @@ final class RazorpayWallet {
         $key = hash('sha256', 'razorpay-wallet-event:'.$config['accountId'].':'.$config['environment'].':'.$eventId);
         if ($success && ($payment['status'] ?? null) === 'authorized') throw new HttpError(503, 'Payment capture verification is pending.');
         $exceptionId = $payload['refund']['entity']['id'] ?? $payload['dispute']['entity']['id'] ?? null;
-        return $this->store->operation($key, hash('sha256', $raw), function () use ($success, $config, $paymentId, $orderId, $row, $payment, $order, $type, $eventId, $exceptionId, $body) {
+        $result = $this->store->operation($key, hash('sha256', $raw), function () use ($success, $config, $paymentId, $orderId, $row, $payment, $order, $type, $eventId, $exceptionId, $body) {
             if ($success) {
                 $result = $this->reconcile($config, $paymentId, $orderId, $row, $payment, $order);
                 if ($result[0] === 202) throw new HttpError(503, 'Payment capture verification is pending.');
@@ -343,6 +355,12 @@ final class RazorpayWallet {
             ], true);
             return [204, []];
         });
+        if ($type === 'payment.failed' && ($payment['status'] ?? null) === 'failed'
+            && (new WalletFailureNotices($this->store,$this->settings))->eligibleOrder($row)) {
+            try { $this->checkPayment($row['customer'],$row['_id']); }
+            catch (\Throwable) { error_log('OM_TIFFIN_WALLET_FAILURE_RECHECK_DEFERRED'); }
+        }
+        return $result;
     }
 
     private function reconcile(array $config, string $paymentId, string $orderId, array $row, ?array $payment = null, ?array $order = null): array {

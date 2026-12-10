@@ -132,7 +132,7 @@ class Store {
         $q=$this->pdo->prepare('SELECT payload FROM omt_outbox WHERE event_key=?');$q->execute([$eventKey]);$existing=$q->fetchColumn();
         if($existing!==false){if(OutboxCrypto::decode($eventKey,$existing,$this->outboxKey())!=$payload)throw new HttpError(409,'Notification event already exists with different data');return;}
         $q=$this->pdo->prepare('INSERT INTO omt_outbox(event_key,payload,available_at) VALUES(?,?,UTC_TIMESTAMP(3))');$q->execute([$eventKey,OutboxCrypto::encode($eventKey,$payload,$this->outboxKey())]);
-        if(in_array($payload['kind']??null,['walk-in-receipt','wallet-qr','wallet-credit','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you'],true))$this->instantDocumentEvents[]=$eventKey;
+        if(in_array($payload['kind']??null,['walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you'],true))$this->instantDocumentEvents[]=$eventKey;
     }
     public function claimOutbox(string $eventKey):?array {
         if(!$this->pdo->inTransaction())throw new \LogicException('Outbox claim requires a business transaction');
@@ -147,6 +147,17 @@ class Store {
         $q=$this->pdo->prepare("UPDATE omt_outbox SET status='pending',available_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 120 SECOND),claimed_at=NULL WHERE id=? AND status='processing'");$q->execute([$event['id']]);if($q->rowCount()!==1)throw new \RuntimeException('Outbox claim no longer active');
         $record=$this->get('employeenotifications',$event['payload']['notificationId']);if($record){$record['whatsappStatus']='waiting_template';$record['failureReason']=$reason;$this->put('employeenotifications',$record);}
     }
+    public function deferWalletFailureOutbox(array $event,string $reason):void {
+        if (!$this->pdo->inTransaction() || ($event['payload']['kind']??null)!=='wallet-failure') throw new \LogicException('Invalid failure notice retry');
+        $q=$this->pdo->prepare("UPDATE omt_outbox SET status='pending',available_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 15 MINUTE),claimed_at=NULL WHERE id=? AND status='processing' AND attempts<5");
+        $q->execute([$event['id']]);
+        if ($q->rowCount()!==1) {
+            $this->finishOutbox($event,['status'=>'failed','error'=>$reason.' Retry limit reached.']);
+            return;
+        }
+        $record=$this->get('walletfailurenotices',$event['payload']['documentId']);
+        if ($record) $this->put('walletfailurenotices',[...$record,'status'=>'retry_pending','failureReason'=>$reason]);
+    }
     public function finishOutbox(array $event,array $notification):void {
         if(!$this->pdo->inTransaction())throw new \LogicException('Outbox completion requires a business transaction');
         $status=$notification['status']??'unknown';
@@ -154,6 +165,16 @@ class Store {
         $q=$this->pdo->prepare("UPDATE omt_outbox SET status=?,provider_id=?,completed_at=UTC_TIMESTAMP(3) WHERE id=? AND status='processing'");$q->execute([$status,$notification['messageId']??null,$event['id']]);
         if($q->rowCount()!==1)throw new \RuntimeException('Outbox claim is no longer active');
         $p=$event['payload'];
+        if (($p['kind']??null)==='wallet-failure') {
+            $record=$this->get('walletfailurenotices',$p['documentId']);
+            if ($record) {
+                $record['status']=$status==='accepted'?'sent':$status;
+                $record['failureReason']=$status==='accepted'?null:($notification['error']??'Provider acknowledgement unavailable.');
+                $record['whatsappMessageId']=$notification['messageId']??null;
+                $record[$status==='accepted'?'sentAt':'failedAt']=gmdate(DATE_ATOM);
+                $this->put('walletfailurenotices',$record);
+            }
+        }
         if(($p['kind']??null)==='pg-notification'){
             $n=$this->get('pgnotifications',$p['notificationId']);if($n){$n['whatsappStatus']=$status==='accepted'?'sent':$status;$n['failureReason']=$notification['error']??'';if($status==='accepted'){$n['whatsappMessageId']=$notification['messageId'];$n['sentAt']=gmdate('c');}$this->put('pgnotifications',$n);}
         }

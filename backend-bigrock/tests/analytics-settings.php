@@ -20,6 +20,8 @@ check($router->dispatch('GET', $status)[1]['data'] === ['enabled' => false], 'OF
 $before = $store->data;
 check($router->dispatch('POST', '/visitor-analytics/track', [], ['ignored' => true])[0] === 204, 'Direct POST performs no work when OFF');
 check($store->data === $before, 'Tracking OFF avoids record writes');
+denied(fn() => $router->dispatch('GET', '/visitor-analytics/export'), 401);
+denied(fn() => $router->dispatch('GET', '/visitor-analytics/export', [], [], $token), 403);
 $router->dispatch('PUT', $path, [], ['enabled' => false], $token);
 $data = $router->dispatch('GET', $path, [], [], $token)[1]['data'];
 check(count($data['history']) === 1 && $data['history'][0]['admin'] === 'Analytics Admin', 'Audit history records the administrator once');

@@ -6,6 +6,14 @@ require_once __DIR__.'/config.php';require_once __DIR__.'/outbox.php';
 try{
     $settings=config();$flags=$settings['migration']??[];
     $mode=$argv[1]??'';
+    if ($mode === '--reconcile-wallet-payments') {
+        if (empty($flags['apiEnabled']) || empty($flags['writesEnabled'])) exit;
+        require_once __DIR__.'/router.php';
+        $store=new Store(db());$wallet=new Wallet($store);
+        $provider=new RazorpayWallet($store,$wallet,new WalletTopUps($store,$wallet,$settings),$settings);
+        echo json_encode($provider->checkPendingPayments(),JSON_THROW_ON_ERROR).PHP_EOL;
+        exit;
+    }
     if ($mode === '--sync-online-payments') {
         if (empty($flags['apiEnabled']) || empty($flags['writesEnabled']) || empty($settings['razorpayOnlinePayments']['scheduledSync'])) exit;
         require_once __DIR__.'/router.php';

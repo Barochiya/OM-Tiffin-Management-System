@@ -64,6 +64,11 @@ final class OnlinePayments {
             'refundedPaise' => $refunded, 'feePaise' => $fee, 'taxPaise' => $tax,
             'exceptions' => $exceptions, 'lastVerifiedAt' => time(),
         ];
+        foreach (['error_code','error_source','error_step','error_reason'] as $field) {
+            $value = $payment[$field] ?? null;
+            if (is_string($value) && preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $value)) $record[$field] = $value;
+            elseif (isset($current[$field])) $record[$field] = $current[$field];
+        }
         if (isset($current['createdAt'])) $record['createdAt'] = $current['createdAt'];
         if (!$current) $store->prepareCollections([self::PAYMENTS]);
         $store->put(self::PAYMENTS, $record, !$current);
@@ -332,6 +337,8 @@ final class OnlinePayments {
             'captureVerifiedAt' => $row['capturedAtObserved'], 'verifiedAt' => $row['lastVerifiedAt'],
             'method' => $row['method'], 'status' => $row['status'], 'captured' => $row['captured'],
             'allocation' => $row['allocation'], 'currency' => $row['currency'], 'amountPaise' => $row['amountPaise'],
+            'providerErrorCode' => $row['error_code'] ?? null, 'providerErrorSource' => $row['error_source'] ?? null,
+            'providerErrorStep' => $row['error_step'] ?? null, 'providerErrorReason' => $row['error_reason'] ?? null,
             'referenceMasked' => $row['referenceMasked'], 'feePaise' => $fee, 'taxPaise' => $tax,
             'feeExcludingTaxPaise' => $tax !== null ? $fee - $tax : null,
             'refundedPaise' => $row['refundedPaise'],

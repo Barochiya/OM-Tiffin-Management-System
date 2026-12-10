@@ -34,6 +34,12 @@ final class RazorpayWallet {
         return $pilot;
     }
 
+    public function availability(string $customer): array {
+        $mode = self::mode($this->settings, $customer);
+        $pilot = $mode === 'pilot' ? self::livePilot($this->settings['razorpayWallet'], $customer) : null;
+        return success(['mode' => $mode, 'pilotAmountPaise' => $pilot['amountPaise'] ?? null]);
+    }
+
     public function credentials(): array {
         $config = $this->settings['razorpayWallet'] ?? [];
         $mode = $config['environment'] ?? '';
@@ -110,7 +116,8 @@ final class RazorpayWallet {
                 if (!$person || !$this->wallet->account($customer)) throw new HttpError(409, 'Wallet is awaiting activation.');
             }
             foreach ($regular as $existing) {
-                if ($existing['status'] !== 'gateway_pending' || $existing['amountPaise'] !== $amount) continue;
+                if ($existing['status'] !== 'gateway_pending') continue;
+                if ($existing['amountPaise'] !== $amount) throw new HttpError(409, 'Check the existing recharge before starting another.');
                 if (count($existing['gatewayRequestIds']) >= 50) throw new HttpError(409, 'An existing recharge is awaiting payment.');
                 $existing['gatewayRequestIds'][] = $requestId;
                 return [$this->store->put('wallettopups', $existing), false];
@@ -126,6 +133,9 @@ final class RazorpayWallet {
             ], true), true];
         });
         if ($row['status'] === 'approved') return success(['requestId' => $row['_id'], 'status' => 'credited']);
+        if (!$create && isset($row['gatewayOrderId'])) {
+            return success(['requestId' => $row['_id'], 'status' => 'pending', 'orderId' => $row['gatewayOrderId']], null, 202);
+        }
         if (!isset($row['gatewayOrderId'])) {
             // Never repeat a create request after an ambiguous response. Recover by the saved receipt.
             if ($create) {
@@ -148,10 +158,121 @@ final class RazorpayWallet {
                 return $this->store->put('wallettopups', $current);
             });
         }
+        if (!$create) return success(['requestId' => $row['_id'], 'status' => 'pending', 'orderId' => $row['gatewayOrderId']], null, 202);
         return success([
             'requestId' => $row['_id'], 'status' => $row['status'] === 'approved' ? 'credited' : 'pending',
             'orderId' => $row['gatewayOrderId'], 'keyId' => $config['keyId'], 'amount' => $amount, 'currency' => 'INR',
         ]);
+    }
+
+    public function checkPayment(string $customer, string $id): array {
+        $config = $this->credentials();
+        $row = $this->store->transaction(function () use ($customer, $id, $config) {
+            $row = $this->store->get('wallettopups', $id);
+            if (!$row || ($row['customer'] ?? null) !== $customer || ($row['gateway'] ?? null) !== 'razorpay'
+                || ($row['gatewayEnvironment'] ?? null) !== $config['environment'] || ($row['gatewayAccountId'] ?? null) !== $config['accountId']) {
+                throw new HttpError(404, 'Recharge order not found.');
+            }
+            $now = time();
+            if ($row['status'] === 'approved' || (int)($row['gatewayCheckedAt'] ?? 0) + 15 > $now
+                || (int)($row['gatewayCheckLeaseUntil'] ?? 0) > $now) return $row;
+            $row['gatewayCheckedAt'] = $now;
+            $row['gatewayCheckLeaseUntil'] = $now + 60;
+            return [...$this->store->put('wallettopups', $row), 'checkClaimed' => true];
+        });
+        if ($row['status'] === 'approved') return $this->paymentStatus($row, 'credited');
+        if (empty($row['checkClaimed'])) return $this->paymentStatus($row, $row['gatewayOutcome'] ?? 'verifying');
+
+        $orderId = $row['gatewayOrderId'] ?? null;
+        if ($orderId === null) {
+            $orders = $this->api($config, '/orders?count=2&receipt='.$id)['items'] ?? [];
+            if (!is_array($orders) || count($orders) !== 1) return $this->paymentStatus($row, 'verifying');
+            $order = $orders[0];
+            $orderId = self::identifier($order['id'] ?? null, 'order');
+        } else {
+            $orderId = self::identifier($orderId, 'order');
+            $order = $this->api($config, '/orders/'.$orderId);
+        }
+        $this->verifyOrder($row, $config, $orderId, $order);
+        $items = $this->api($config, '/orders/'.$orderId.'/payments')['items'] ?? null;
+        if (!is_array($items)) throw new HttpError(502, 'Razorpay attempts are awaiting verification.');
+        $attempts = $this->walletAttempts($items, $row, $orderId);
+        $captured = array_values(array_filter($attempts, fn($a) => $a['status'] === 'captured' && ($a['captured'] ?? null) === true));
+        $outcome = $this->orderOutcome($order, $attempts);
+        if ($outcome === 'refund_pending' && count($attempts) === 1) {
+            $payment = reset($attempts);
+            $refunds = $this->api($config, '/payments/'.$payment['id'].'/refunds')['items'] ?? [];
+            $processed = [];
+            foreach ($refunds as $refund) {
+                if (($refund['payment_id'] ?? null) === $payment['id'] && ($refund['status'] ?? null) === 'processed'
+                    && ($refund['currency'] ?? 'INR') === 'INR' && is_int($refund['amount'] ?? null) && $refund['amount'] > 0) {
+                    $processed[self::identifier($refund['id'] ?? null, 'rfnd')] = $refund['amount'];
+                }
+            }
+            if (array_sum($processed) === $row['amountPaise']) $outcome = 'refunded';
+        }
+        if (count($captured) === 1 && ($order['status'] ?? null) === 'paid'
+            && ($order['amount_paid'] ?? null) === $row['amountPaise']) {
+            $credited = $this->reconcile($config, $captured[0]['id'], $orderId, $row, order: $order);
+            if ($credited[0] === 200) $outcome = 'credited';
+        }
+        return $this->store->transaction(function () use ($config, $id, $orderId, $order, $attempts, $outcome) {
+            $current = $this->store->get('wallettopups', $id);
+            $this->verifyOrder($current, $config, $orderId, $order);
+            foreach ($attempts as $attempt) {
+                // An inconsistent capture must never enter successful collection totals.
+                if (($attempt['captured'] ?? false) === true && ($current['gatewayPaymentId'] ?? null) !== $attempt['id']) continue;
+                OnlinePayments::observe($this->store, $config, $this->onlineIdentity($current), $attempt);
+            }
+            if ($current['status'] === 'approved') return $this->paymentStatus($current, 'credited');
+            $current['gatewayOrderId'] = $orderId;
+            $current['gatewayOutcome'] = $outcome;
+            if ($attempts) {
+                $recent = array_values($attempts);
+                usort($recent, fn($a, $b) => (int)($b['created_at'] ?? 0) <=> (int)($a['created_at'] ?? 0));
+                $current['gatewayLatestAttemptId'] = $recent[0]['id'];
+            }
+            unset($current['gatewayCheckLeaseUntil']);
+            $this->store->put('wallettopups', $current);
+            return $this->paymentStatus($current, $outcome);
+        });
+    }
+
+    private function walletAttempts(array $items, array $row, string $orderId): array {
+        $attempts = [];
+        foreach (array_slice($items, 0, 100) as $a) {
+            if (!is_array($a) || ($a['order_id'] ?? null) !== $orderId || ($a['amount'] ?? null) !== $row['amountPaise']
+                || ($a['currency'] ?? null) !== 'INR' || !in_array($a['status'] ?? null, ['created','authorized','captured','failed','refunded'], true)) continue;
+            $attempts[self::identifier($a['id'] ?? null, 'pay')] = $a;
+        }
+        return $attempts;
+    }
+
+    private function orderOutcome(array $order, array $attempts): string {
+        if (array_filter($attempts, fn($a) => $a['status'] === 'refunded' || ($a['amount_refunded'] ?? 0) > 0)) return 'refund_pending';
+        if (($order['status'] ?? '') === 'paid' || array_intersect(array_column($attempts, 'status'), ['authorized','captured'])) return 'verifying';
+        if ($attempts && count(array_filter($attempts, fn($a) => $a['status']==='failed'))===count($attempts)) return 'failed';
+        if (in_array($order['status'] ?? '', ['cancelled','expired'], true)) return $order['status'];
+        return $attempts || ($order['status'] ?? '') !== 'created' ? 'verifying' : 'awaiting';
+    }
+
+    private function paymentStatus(array $row, string $status): array {
+        return success(['requestId' => $row['_id'], 'status' => $status,
+            'paymentId' => $row['gatewayPaymentId'] ?? $row['gatewayLatestAttemptId'] ?? null, 'retryAfter' => 15]);
+    }
+
+    public function checkPendingPayments(int $limit = 2): array {
+        $config = $this->credentials();
+        $rows = $this->store->find('wallettopups', fn($row) => ($row['status'] ?? null) === 'gateway_pending'
+            && ($row['gatewayEnvironment'] ?? null) === $config['environment'] && ($row['gatewayAccountId'] ?? null) === $config['accountId']);
+        usort($rows, fn($a,$b) => ($a['gatewayCheckedAt'] ?? 0) <=> ($b['gatewayCheckedAt'] ?? 0));
+        $outcomes = [];
+        foreach (array_slice($rows, 0, min(5, max(1, $limit))) as $row) {
+            try { $status = $this->checkPayment($row['customer'], $row['_id'])[1]['data']['status']; }
+            catch (HttpError) { $status = 'verification_error'; }
+            $outcomes[$status] = ($outcomes[$status] ?? 0) + 1;
+        }
+        return $outcomes;
     }
 
     public function checkout(string $customer, string $id, array $body): array {
@@ -209,8 +330,11 @@ final class RazorpayWallet {
                 return $result;
             }
             if (($payment['amount'] ?? null) !== $row['amountPaise']) throw new HttpError(409, 'Razorpay payment amount requires review.');
-            OnlinePayments::observe($this->store, $config, $this->onlineIdentity($row), $payment,
-                exception: OnlinePayments::providerException($body));
+            if (($payment['captured'] ?? false) !== true || $row['status'] === 'approved'
+                || (($order['status'] ?? null) === 'paid' && ($order['amount_paid'] ?? null) === $row['amountPaise'])) {
+                OnlinePayments::observe($this->store, $config, $this->onlineIdentity($row), $payment,
+                    exception: OnlinePayments::providerException($body));
+            }
             if ($type === 'payment.authorized') return [204, []];
             $this->store->prepareCollections(['razorpaywalletaudits']);
             $this->store->put('razorpaywalletaudits', [
@@ -231,7 +355,9 @@ final class RazorpayWallet {
         }
         if (($payment['status'] ?? null) !== 'captured' || ($payment['captured'] ?? false) !== true
             || ($order['status'] ?? null) !== 'paid' || ($order['amount_paid'] ?? null) !== $row['amountPaise']) {
-            $this->store->transaction(fn() => OnlinePayments::observe($this->store, $config, $this->onlineIdentity($row), $payment));
+            if (($payment['captured'] ?? false) !== true) {
+                $this->store->transaction(fn() => OnlinePayments::observe($this->store, $config, $this->onlineIdentity($row), $payment));
+            }
             return success(['requestId' => $row['_id'], 'status' => 'pending'], null, 202);
         }
         $key = hash('sha256', 'razorpay-wallet-payment:'.$config['accountId'].':'.$config['environment'].':'.$paymentId);

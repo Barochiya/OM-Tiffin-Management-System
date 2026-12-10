@@ -5,6 +5,16 @@ import customerApi from '../services/customerAuthService';
 import { getWhatsAppMedia } from '../services/whatsappInboxService';
 
 const razorpayPath = '/customer-portal/wallet/razorpay';
+const presets = [100, 500, 1000, 2000];
+const statusLabels = {
+  awaiting: 'Awaiting payment', verifying: 'Payment verification pending',
+  failed: 'Payment failed', cancelled: 'Payment cancelled', expired: 'Payment expired',
+  refund_pending: 'Refund verification pending', refunded: 'Refund verified',
+  approved: 'Payment verified', rejected: 'Request rejected', pending: 'Pending review',
+};
+const formatAmount = value => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(value);
+const pendingMessage = 'Payment verification pending. Your wallet updates automatically if Razorpay confirms the payment.';
+const failedMessage = 'Razorpay reported a failed payment. Use Check Payment Status to check this recharge.';
 let checkoutScript;
 
 function loadCheckout() {
@@ -32,8 +42,14 @@ export default function WalletTopUps({ admin = false, onCredit }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(false);
   const [mode, setMode] = useState(null);
+  const [pilotAmount, setPilotAmount] = useState(null);
   const [gatewayNotice, setGatewayNotice] = useState('');
+  const [activeOrder, setActiveOrder] = useState(null);
+  const [checking, setChecking] = useState(false);
   const checkoutActive = useRef(false);
+  const statusActive = useRef(false);
+  const credited = useRef(new Set());
+  const gatewayRequest = useRef(null);
   const request = useRef(null);
   const [proof, setProof] = useState(null);
   const [selectedProof, setSelectedProof] = useState({});
@@ -54,11 +70,63 @@ export default function WalletTopUps({ admin = false, onCredit }) {
   }, [client, path]);
   useEffect(() => {
     refresh().catch(() => setError('Unable to load top-up requests.'));
-    if (!admin) client.get(`${razorpayPath}/status`).then(({ data }) => setMode(data.data.mode)).catch(() => {
+    if (!admin) client.get(`${razorpayPath}/status`).then(({ data }) => {
+      setMode(data.data.mode);
+      if (data.data.pilotAmountPaise != null) {
+        const value = data.data.pilotAmountPaise / 100;
+        setPilotAmount(value);
+        setAmount(current => current || String(value));
+      }
+    }).catch(() => {
       // Customers on a previous API release still have access to manual recharge.
       setMode('manual');
     });
   }, [admin, client, refresh]);
+  const unresolved = activeOrder || rows.find(row => row.gateway === 'razorpay' && row.status === 'gateway_pending')?._id;
+  const markCredited = useCallback(id => {
+    if (credited.current.has(id)) return;
+    credited.current.add(id);
+    setActiveOrder(null);
+    gatewayRequest.current = null;
+    setAmount('');
+    setGatewayNotice('Your wallet recharge was verified.');
+    onCredit?.();
+  }, [onCredit]);
+  const checkPayment = useCallback(async (id, announce = false) => {
+    if (statusActive.current) return;
+    statusActive.current = true;
+    if (announce) {
+      setChecking(true);
+      setError('');
+    }
+    try {
+      const { data } = await client.post(razorpayPath + '/orders/' + id + '/status-check', {});
+      if (data.data.status === 'credited') markCredited(id);
+      else if (announce) setGatewayNotice(statusLabels[data.data.status] || pendingMessage);
+      await refresh();
+      return data.data.status;
+    } catch {
+      if (announce) setGatewayNotice(pendingMessage);
+    } finally {
+      statusActive.current = false;
+      if (announce) setChecking(false);
+    }
+  }, [client, markCredited, refresh]);
+  useEffect(() => {
+    if (admin || !unresolved) return;
+    let timer;
+    let stopped = false;
+    let attempts = 0;
+    async function poll() {
+      const status = await checkPayment(unresolved);
+      if (!stopped && status !== 'credited' && ++attempts < 8) timer = window.setTimeout(poll, 16000);
+    }
+    timer = window.setTimeout(poll, 16000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [admin, checkPayment, unresolved]);
   async function submit(url, body, onSuccess) {
     setBusy(true);
     setError('');
@@ -106,7 +174,7 @@ export default function WalletTopUps({ admin = false, onCredit }) {
   }
   async function recharge(event) {
     event.preventDefault();
-    if (checkoutActive.current) return;
+    if (checkoutActive.current || unresolved) return;
     checkoutActive.current = true;
     const dialog = event.currentTarget.closest('dialog');
     const finish = () => {
@@ -114,49 +182,63 @@ export default function WalletTopUps({ admin = false, onCredit }) {
       checkoutActive.current = false;
       setBusy(false);
     };
-    if (request.current?.amount !== amount) request.current = { amount, requestId: crypto.randomUUID() };
+    if (gatewayRequest.current?.amount !== amount) gatewayRequest.current = { amount, requestId: crypto.randomUUID() };
     setBusy(true);
     setError('');
     setGatewayNotice('');
-    const updateAfterCredit = () => {
-      request.current = null;
-      setAmount('');
-      setGatewayNotice('Your wallet recharge was verified.');
-      onCredit?.();
-    };
     try {
       const Checkout = await loadCheckout();
-      const { data } = await client.post(`${razorpayPath}/orders`, request.current);
+      const { data } = await client.post(`${razorpayPath}/orders`, gatewayRequest.current);
       const order = data.data;
       if (order.status === 'credited') {
-        updateAfterCredit();
+        markCredited(order.requestId);
         finish();
         await refresh();
         return;
       }
+      setActiveOrder(order.requestId);
+      if (!order.keyId) {
+        setGatewayNotice(pendingMessage);
+        finish();
+        await refresh();
+        return;
+      }
+      let failed = false;
       const checkout = new Checkout({
         key: order.keyId, order_id: order.orderId, amount: order.amount, currency: order.currency,
         name: 'OM Tiffin Service', description: 'Wallet recharge',
         handler: async (payment) => {
           try {
             const verification = await client.post(`${razorpayPath}/orders/${order.requestId}/verify`, payment);
-            if (verification.data.data.status === 'credited') updateAfterCredit();
-            else setGatewayNotice('Payment verification is pending. Your wallet will refresh when the payment is verified.');
+            if (verification.data.data.status === 'credited') markCredited(order.requestId);
+            else setGatewayNotice(pendingMessage);
             await refresh();
           } catch {
-            setGatewayNotice('Payment verification is pending. Check your wallet before trying again.');
+            setGatewayNotice(pendingMessage);
           } finally {
             finish();
           }
         },
-        modal: { ondismiss: finish },
+        retry: { enabled: false },
+        modal: { ondismiss: () => {
+          if (!failed && !credited.current.has(order.requestId)) setGatewayNotice(pendingMessage);
+          finish();
+        } },
       });
-      checkout.on('payment.failed', () => setGatewayNotice('Razorpay reported a failed payment. You can retry in Checkout.'));
+      checkout.on('payment.failed', () => {
+        failed = true;
+        setGatewayNotice(failedMessage);
+        checkout.close();
+        finish();
+        void checkPayment(order.requestId);
+      });
+      setGatewayNotice('Checkout opened. Awaiting payment.');
       if (dialog?.open) dialog.close();
       checkout.open();
     } catch (reason) {
       setError(reason.response?.data?.message || reason.message || 'Unable to open Razorpay Checkout.');
       finish();
+      await refresh().catch(() => {});
     }
   }
   const money = (paise) => (paise / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
@@ -188,17 +270,44 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     {gatewayNotice && <p role="status" className="rounded-lg bg-blue-50 p-3 text-blue-900">{gatewayNotice}</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {!admin &&
-      <form onSubmit={mode === 'gateway' ? recharge : create} className="flex flex-wrap items-end gap-2">
-        <label>Amount (₹)<input className="block rounded border p-2" type="number" min="1" max="50000" step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-        {[100, 500, 1000, 2000].map(value => <button key={value} type="button" className="rounded border p-2" onClick={() => setAmount(String(value))}>₹{value}</button>)}
-        {mode !== 'gateway' && <button disabled={busy || mode === null} className="rounded bg-blue-700 p-2 text-white">Request Payment Details</button>}
-        {['pilot', 'gateway'].includes(mode) && <button type={mode === 'gateway' ? 'submit' : 'button'} onClick={mode === 'pilot' ? recharge : undefined} disabled={busy || Number(amount) < 1 || Number(amount) > 50000} className="rounded bg-blue-700 p-2 text-white">Pay with Razorpay</button>}
+      <form onSubmit={mode === 'gateway' ? recharge : create} className="space-y-4">
+        <label className="block text-sm font-semibold text-slate-800">Recharge amount
+          <span className="mt-1.5 flex items-center gap-3 rounded-xl border border-slate-300 px-4 focus-within:border-blue-700">
+            <span aria-hidden="true" className="text-lg text-slate-500">₹</span>
+            <input className="min-w-0 flex-1 bg-transparent py-3 text-lg font-semibold outline-none" type="number" inputMode="decimal" min="1" max="50000" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} />
+          </span>
+        </label>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Quick recharge amounts">
+          {presets.map(value => <button key={value} type="button" aria-pressed={Number(amount) === value} className="min-h-11 rounded-xl border border-slate-200 px-2 text-sm font-semibold text-slate-700 hover:border-blue-500 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800" onClick={() => setAmount(String(value))}>₹{formatAmount(value)}</button>)}
+        </div>
+        {['pilot', 'gateway'].includes(mode) && <>
+          <button type={mode === 'gateway' ? 'submit' : 'button'} onClick={mode === 'pilot' ? recharge : undefined}
+            disabled={busy || Boolean(unresolved) || Number(amount) < 1 || Number(amount) > 50000 || (pilotAmount !== null && Number(amount) !== pilotAmount)}
+            className="min-h-12 w-full rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600">
+            {busy ? 'Processing…' : Number(amount) > 0 ? 'Pay ₹' + formatAmount(Number(amount)) + ' with Razorpay' : 'Pay with Razorpay'}
+          </button>
+          <p className="text-center text-xs font-medium text-slate-600">Secure Payment · Powered by Razorpay</p>
+        </>}
+        {mode !== 'gateway' && <button disabled={busy || mode === null} className="min-h-11 w-full rounded-xl border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50">Request Payment Details</button>}
       </form>}
-    {!admin && <button type="button" className="text-sm text-blue-700 underline" onClick={refreshRequests}>Refresh requests</button>}
+    {!admin && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
+      <h3 className="font-semibold text-slate-900">Recharge history</h3>
+      {unresolved && <button type="button" disabled={checking} className="min-h-10 rounded-lg border border-blue-200 px-3 text-sm font-semibold text-blue-800 disabled:opacity-50" onClick={() => checkPayment(unresolved, true)}>{checking ? 'Checking…' : 'Check Payment Status'}</button>}
+    </div>}
     {admin && pendingCount === 0 && <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">No wallet payments awaiting review.</p>}
     {rows.map(row => <article key={row._id} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <p className="font-semibold">{money(row.amountPaise)} · {row.gateway === 'razorpay' ? (row.gatewayStatus === 'captured' ? 'Razorpay verified' : 'Awaiting payment') : row.status}</p>
-      <p className="break-all text-xs">{row._id} · {new Date(row.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-base font-semibold tabular-nums">{money(row.amountPaise)}</p>
+        <span className={[
+          'rounded-full px-2.5 py-1 text-xs font-semibold',
+          row.status === 'approved' ? 'bg-emerald-100 text-emerald-900'
+            : ['failed', 'refunded', 'cancelled', 'expired', 'rejected'].includes(row.gatewayOutcome || row.status)
+              ? 'bg-rose-100 text-rose-900' : 'bg-amber-100 text-amber-900',
+        ].join(' ')}>{statusLabels[row.status === 'approved' ? row.status : row.gatewayOutcome || (row.gateway === 'razorpay' ? 'awaiting' : row.status)] || row.status}</span>
+      </div>
+      <p className="text-xs text-slate-600">{new Date(row.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })} IST</p>
+      {!admin && <p className="break-all text-xs text-slate-600">Recharge reference {row._id}</p>}
+      {(row.gatewayPaymentId || row.gatewayLatestAttemptId) && <p className="break-all text-xs text-slate-600">Razorpay payment ID {row.gatewayPaymentId || row.gatewayLatestAttemptId}</p>}
       {admin && <p>{row.name} · {row.userId} · {row.phone}</p>}
       {admin && row.status === 'pending' && <div className="space-y-2">
         <p className="text-sm font-semibold">Recent WhatsApp images from this customer</p>

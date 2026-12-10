@@ -80,4 +80,40 @@ denied(fn() => $wrongMode->create($customer, $input), 503);
 $cutover = new OMT\WalletTopUps($store, $wallet, [...$settings, 'razorpayWallet' => ['mode' => 'gateway', 'environment' => 'live', 'liveVerified' => true]]);
 denied(fn() => $cutover->create($customer, $input), 409);
 denied(fn() => $cutover->sendQr($customer, $id), 409);
+
+$pilotStore = new WalletStore();
+$pilotWallet = new OMT\Wallet($pilotStore);
+$pilotStore->put('tiffins', ['_id'=>$customer,'customerName'=>'Synthetic pilot','phone'=>'9999999999']);
+$pilotWallet->activate($customer, $pilotWallet->preview($customer)['fingerprint'], 'synthetic');
+$pilotSettings = $settings;
+$pilotSettings['razorpayWallet']['environment'] = 'live';
+$pilotSettings['razorpayWallet']['keyId'] = 'rzp_live_Synthetic';
+$topups = new OMT\WalletTopUps($pilotStore, $pilotWallet, $pilotSettings);
+$factory = fn(array $config) => new OMT\RazorpayWallet($pilotStore, $pilotWallet, $topups, $config, $transport);
+check(OMT\RazorpayWallet::mode($pilotSettings,$customer)==='manual', 'Unbounded live pilot cannot activate');
+$pilotSettings['razorpayWallet']['livePilot'] = ['customer'=>$customer,'authorizationId'=>str_repeat('c',24),
+    'amountPaise'=>500,'confirmationRecipient'=>'919999999999'];
+$pilotGateway = $factory($pilotSettings);
+$pilotInput = ['amount'=>'5.00','requestId'=>'33333333-3333-4333-8333-333333333333'];
+denied(fn() => $pilotGateway->create($customer, [...$pilotInput,'amount'=>'6.00']), 409);
+denied(fn() => $pilotGateway->create(str_repeat('b',24), $pilotInput), 409);
+$pilotStore->data['tiffins'][$customer]['phone'] = '8888888888';
+denied(fn() => $pilotGateway->create($customer, $pilotInput), 409);
+$pilotStore->data['tiffins'][$customer]['phone'] = '9999999999';
+$pilotCheckout = $pilotGateway->create($customer, $pilotInput)[1]['data'];
+$freshRequest = [...$pilotInput,'requestId'=>'44444444-4444-4444-8444-444444444444'];
+check($pilotGateway->create($customer,$freshRequest)[1]['data']['orderId']===$pilotCheckout['orderId'] && $creates===2,
+    'Alternate request IDs reopen one bounded order');
+$order = [...$order, 'status'=>'paid','amount_paid'=>500];
+$payment = ['id'=>'pay_Fixture','order_id'=>'order_Fixture','amount'=>500,'currency'=>'INR','status'=>'captured','captured'=>true];
+$pilotGateway->checkout($customer,$pilotCheckout['requestId'],$callback);
+$pilotGateway->webhook($raw,$event,$headers);
+$pilotGateway->webhook($raw,$event,$headers);
+check($pilotGateway->create($customer,$freshRequest)[1]['data']['status']==='credited' && $creates===2,
+    'Credited pilot cannot create another provider order');
+check($pilotWallet->account($customer)['balancePaise']===500
+    && $pilotStore->events['wallet-credit:'.$pilotCheckout['requestId']]['to']==='919999999999', 'Exact ₹5 credit and one authorized confirmation intent');
+$pilotAudits = $pilotStore->all('razorpaywalletaudits');
+check(count($pilotAudits)===1 && $pilotAudits[0]['captureVerified'] && $pilotAudits[0]['paymentId']==='pay_Fixture',
+    'A signed capture webhook is recorded once even when Checkout credited first');
 echo "PASS isolated Razorpay wallet fixture: pilot access, raw signatures, captured amount, concurrent callbacks and retry deduplication, cutover and test isolation.\n";

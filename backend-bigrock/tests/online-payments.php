@@ -80,4 +80,15 @@ $store->put('admins', ['_id' => $admin]);
 $adminToken = OMT\signToken(['id' => $admin, 'type' => 'admin'], $settings['JWT_SECRET'], 300);
 check($router->dispatch('GET', '/online-payments/export', ['range' => 'all'], token: $adminToken)[1]['data']['summary'] === $totals,
     'Admin export uses exactly the dashboard totals');
+$failedStore = new WalletStore();
+for ($index=0;$index<7;$index++) {
+    OMT\OnlinePayments::observe($failedStore,['environment'=>'live','accountId'=>$settings['razorpayWallet']['accountId']],
+        ['purpose'=>'wallet','reference'=>'synthetic-order','customer'=>$customer],
+        ['id'=>'pay_RiskFixture'.$index,'amount'=>500,'currency'=>'INR','status'=>'failed','captured'=>false]);
+}
+$risk = (new OMT\OnlinePayments($failedStore,$settings))->report(['range'=>'all']);
+check($risk['summary']['failed']===7 && $risk['summary']['successful']===0 && $risk['summary']['grossPaise']===0
+    && array_sum(array_column($risk['transactions'],'capturedPaise'))===0
+    && array_sum(array_column($risk['transactions'],'amountPaise'))===3500,
+    'Seven failed INR 5 attempts show INR 35 attempted and INR 0 captured');
 echo "PASS Online Payments: isolated provider state, GST, refunds, settlement attribution, reporting filters, write isolation, admin gates and sync throttling.\n";

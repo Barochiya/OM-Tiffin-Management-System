@@ -139,8 +139,12 @@ final class OnlinePayments {
         $limit = 25;
         if ($all && count($rows) > 5000) throw new HttpError(422, 'Select a shorter date range to export up to 5,000 transactions at a time.');
         $sync = $this->store->get(self::SYNC, $this->syncIdentity()) ?? [];
+        $transactions = $all ? $rows : array_map(static function(array $row):array {
+            unset($row['events'],$row['settlements']);
+            return $row;
+        },array_slice($rows, ($page - 1) * $limit, $limit));
         return ['basis' => $basis, 'range' => $range, 'from' => $from, 'to' => $to, 'summary' => $summary,
-            'transactions' => $all ? $rows : array_slice($rows, ($page - 1) * $limit, $limit),
+            'transactions' => $transactions,
             'settlements' => $all ? $groups : array_slice($groups, ($page - 1) * $limit, $limit),
             'total' => count($rows), 'settlementTotal' => count($groups), 'page' => $page, 'pageSize' => $limit,
             'lastSync' => $sync['completedAt'] ?? null, 'syncStatus' => $sync['result'] ?? null];
@@ -161,15 +165,15 @@ final class OnlinePayments {
 
     public function pdf(array $query): array {
         $report = $this->report($query, true);
-        $rows = $report['transactions'];
-        if (count($rows) > 1000) throw new HttpError(422, 'Select a shorter date range for a PDF report of up to 1,000 transactions.');
-        $data = ['basis' => $report['basis'], 'from' => $report['from'], 'to' => $report['to'],
+        $view = $query['view'] ?? 'transactions';
+        if (!in_array($view, ['transactions', 'settlements'], true)) throw new HttpError(400, 'Invalid report view.');
+        $rows = $report[$view];
+        if (count($rows) > 1000) throw new HttpError(422, 'Select a shorter date range for a PDF report of up to 1,000 rows.');
+        $data = ['view' => $view, 'basis' => $report['basis'], 'from' => $report['from'], 'to' => $report['to'],
             'filters' => array_intersect_key($query, array_flip(['purpose', 'method', 'status', 'search'])),
-            'summary' => $report['summary'], 'generatedAt' => time(),
-            'transactions' => array_map(fn($row) => only($row, ['paymentDate', 'paymentId', 'customerName', 'purpose',
-                'billNumber', 'amountPaise', 'feePaise', 'taxPaise', 'refundedPaise', 'expectedNetPaise', 'status']), $rows),
-            'settlements' => $report['settlements']];
-        return [200, new PdfResponse((new PdfRenderer())->run(['type' => 'online-payments', 'data' => $data]), 'OM-Tiffin-Online-Payments.pdf')];
+            'summary' => $report['summary'], 'generatedAt' => time(), 'lastSync' => $report['lastSync'], 'rows' => $rows];
+        return [200, new PdfResponse((new PdfRenderer())->run(['type' => 'online-payments', 'data' => $data]),
+            'OM-Tiffin-Razorpay-'.ucfirst($view).'.pdf')];
     }
 
     public function sync(RazorpayWallet $gateway, string $actor): array {
@@ -337,6 +341,7 @@ final class OnlinePayments {
             'captureVerifiedAt' => $row['capturedAtObserved'], 'verifiedAt' => $row['lastVerifiedAt'],
             'method' => $row['method'], 'status' => $row['status'], 'captured' => $row['captured'],
             'allocation' => $row['allocation'], 'currency' => $row['currency'], 'amountPaise' => $row['amountPaise'],
+            'capturedPaise' => $row['captured'] ? $row['amountPaise'] : 0,
             'providerErrorCode' => $row['error_code'] ?? null, 'providerErrorSource' => $row['error_source'] ?? null,
             'providerErrorStep' => $row['error_step'] ?? null, 'providerErrorReason' => $row['error_reason'] ?? null,
             'referenceMasked' => $row['referenceMasked'], 'feePaise' => $fee, 'taxPaise' => $tax,
@@ -405,6 +410,7 @@ final class OnlinePayments {
             'utr' => count($utrs) === 1 ? $utrs[0] : null, 'status' => 'provider_settled',
             'reconciliationStatus' => $requiresReview ? 'review_required' : 'bank_confirmation_unavailable',
             'transactionCount' => count(array_unique(array_column($payments, 'paymentId'))),
+            'paymentIds' => array_values(array_unique(array_column($entries, 'paymentId'))),
             'grossPaise' => array_sum(array_column($payments, 'amountPaise')),
             'feesPaise' => array_sum(array_column($payments, 'feePaise')),
             'taxPaise' => array_sum(array_column($payments, 'taxPaise')),

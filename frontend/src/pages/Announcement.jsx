@@ -1,14 +1,14 @@
-import { notify, confirmAction } from "../services/notifications";
-import { useEffect, useMemo, useState } from "react";
-import { getCustomers } from "../services/customerService";
-import { API_BASE_URL } from "../services/apiBaseUrl";
+import { useEffect, useRef, useState } from "react";
+import api from "../services/api";
+import "./announcement-center.css";
 import {
   Megaphone,
   Bell,
   Users,
   Send,
-  Smartphone,
-  CheckCircle2,
+  Moon,
+  Sun,
+  UserCheck,
   CalendarDays,
   PartyPopper,
   Truck,
@@ -40,6 +40,26 @@ const ANNOUNCEMENT_TYPES = [
     icon: UtensilsCrossed,
   },
 ];
+const AUDIENCES = [
+  ["all", "All Customers", Users],
+  ["active", "Active Customers", UserCheck, "Active Customers Only"],
+  ["lunch", "Lunch Customers", Sun],
+  ["dinner", "Dinner Customers", Moon],
+  ["both", "Lunch + Dinner Customers", UtensilsCrossed],
+];
+const REQUIRED = {
+  service: ["message"],
+  festival: ["festivalName"],
+  holiday: ["holidayDate", "reason", "resumeDate"],
+  delay: ["delayReason", "expectedTime"],
+  menu: ["breakfast", "lunch", "dinner"],
+};
+const COUNTS = [
+  ["Total customers", "totalCustomers"], ["Active customers", "activeCustomers"],
+  ["Selected customers", "selectedCustomers"], ["Valid WhatsApp numbers", "validNumbers"],
+  ["Invalid or missing numbers", "invalidNumbers"], ["Duplicates excluded", "duplicateNumbers"],
+  ["Opted out", "optedOut"], ["Final recipients", "eligibleRecipients"],
+];
 const INITIAL_FORM = {
   title: "",
   message: "",
@@ -56,258 +76,82 @@ const INITIAL_FORM = {
 export default function Announcement() {
   const [templateType, setTemplateType] = useState("service");
   const [form, setForm] = useState(INITIAL_FORM);
-  const [customers, setCustomers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-  // =========================================
-  // LOAD CUSTOMERS
-  // =========================================
+  const [audience, setAudience] = useState("all");
+  const [counts, setCounts] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState("");
+  const [reload, setReload] = useState(0);
+  const dialog = useRef(null);
+  const action = useRef(false);
+  const currentAudience = AUDIENCES.find(([key]) => key === audience);
+  const selectedType = ANNOUNCEMENT_TYPES.find(item => item.value === templateType);
+  const valid = (REQUIRED[templateType] ?? []).every(key => form[key].trim());
+
   useEffect(() => {
-    loadCustomers();
-  }, []);
-  const loadCustomers = async () => {
-    try {
-      setLoading(true);
-      const res = await getCustomers(1, 1000);
-      setCustomers(res?.data || []);
-    } catch (error) {
-      console.error("Failed to load customers:", error);
-      notify(
-        error?.response?.data?.message ||
-          "Failed to load customers."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-  // =========================================
-  // CUSTOMERS WITH VALID PHONE NUMBERS
-  // =========================================
-  const customersWithPhone = useMemo(() => {
-    return customers.filter((customer) => {
-      const phone =
-        customer?.phone ||
-        customer?.mobile ||
-        customer?.whatsappNumber;
-      return (
-        String(phone || "")
-          .replace(/\D/g, "")
-          .length >= 10
-      );
-    });
-  }, [customers]);
-  // =========================================
-  // FORM HELPERS
-  // =========================================
-  const updateField = (field, value) => {
-    setForm((previous) => ({
-      ...previous,
-      [field]: value,
-    }));
-  };
-  const resetForm = () => {
+    const controller = new AbortController();
+    api.get("/announcements/audience", { params: { audience }, signal: controller.signal, timeout: 15000 })
+      .then(({ data }) => { if (!controller.signal.aborted) setCounts(data.data); })
+      .catch(exception => { if (!controller.signal.aborted) setError(exception.response?.data?.message || "Could not load audience counts."); });
+    return () => controller.abort();
+  }, [audience, reload]);
+
+  useEffect(() => {
+    if (preview && !dialog.current.open) dialog.current.showModal();
+    if (!preview && dialog.current.open) dialog.current.close();
+  }, [preview]);
+
+  function updateField(field, value) {
+    setForm(previous => ({ ...previous, [field]: value }));
+  }
+
+  function resetForm() {
     setForm(INITIAL_FORM);
-  };
-  // =========================================
-  // VALIDATION
-  // =========================================
-  const validateForm = () => {
-    if (templateType === "custom") {
-      if (!form.title.trim()) {
-        notify("Please enter the announcement title.");
-        return false;
-      }
-      if (!form.message.trim()) {
-        notify("Please enter the announcement message.");
-        return false;
-      }
-    }
-    if (templateType === "service") {
-      if (!form.message.trim()) {
-        notify("Please enter the service update message.");
-        return false;
-      }
-    }
-    if (templateType === "festival") {
-      if (!form.festivalName.trim()) {
-        notify("Please enter the festival name.");
-        return false;
-      }
-    }
-    if (templateType === "holiday") {
-      if (!form.holidayDate.trim()) {
-        notify("Please enter the holiday date.");
-        return false;
-      }
-      if (!form.reason.trim()) {
-        notify("Please enter the holiday reason.");
-        return false;
-      }
-      if (!form.resumeDate.trim()) {
-        notify("Please enter the resume date.");
-        return false;
-      }
-    }
-    if (templateType === "delay") {
-      if (!form.delayReason.trim()) {
-        notify("Please enter the delay reason.");
-        return false;
-      }
-      if (!form.expectedTime.trim()) {
-        notify("Please enter the expected delivery time.");
-        return false;
-      }
-    }
-    if (templateType === "menu") {
-      if (!form.breakfast.trim()) {
-        notify("Please enter breakfast.");
-        return false;
-      }
-      if (!form.lunch.trim()) {
-        notify("Please enter lunch.");
-        return false;
-      }
-      if (!form.dinner.trim()) {
-        notify("Please enter dinner.");
-        return false;
-      }
-    }
-    return true;
-  };
-  // =========================================
-  // BUILD PAYLOAD
-  // =========================================
-  const buildPayload = (customerIds) => {
-    const payload = {
-      templateType,
-      audience: "all",
-      customerIds,
-    };
-    if (templateType === "custom") {
-      payload.title = form.title.trim();
-      payload.message = form.message.trim();
-    }
-    if (templateType === "service") {
-      payload.message = form.message.trim();
-    }
-    if (templateType === "festival") {
-      payload.festivalName = form.festivalName.trim();
-    }
-    if (templateType === "holiday") {
-      payload.holidayDate = form.holidayDate.trim();
-      payload.reason = form.reason.trim();
-      payload.resumeDate = form.resumeDate.trim();
-    }
-    if (templateType === "delay") {
-      payload.delayReason = form.delayReason.trim();
-      payload.expectedTime = form.expectedTime.trim();
-    }
-    if (templateType === "menu") {
-      payload.breakfast = form.breakfast.trim();
-      payload.lunch = form.lunch.trim();
-      payload.dinner = form.dinner.trim();
-    }
-    return payload;
-  };
-  // =========================================
-  // SEND ANNOUNCEMENT
-  // =========================================
-  const sendAnnouncement = async () => {
-    if (!validateForm()) {
-      return;
-    }
-    if (customersWithPhone.length === 0) {
-      notify(
-        "No customers with valid phone numbers were found."
-      );
-      return;
-    }
-    const selectedType =
-      ANNOUNCEMENT_TYPES.find(
-        (item) => item.value === templateType
-      );
-    const confirmed = await confirmAction(
-      `Send ${selectedType?.label || "announcement"} to ${customersWithPhone.length} customer(s)?`
-    );
-    if (!confirmed) {
-      return;
-    }
+  }
+
+  async function prepare() {
+    if (action.current || !valid || !counts?.eligibleRecipients) return;
+    action.current = true;
+    setBusy("preview");
+    setError("");
+    setNotice("");
+    const draft = { ...form, templateType, audience };
     try {
-      setSending(true);
-      const customerIds = customersWithPhone
-        .map((customer) => customer._id)
-        .filter(Boolean);
-      const response = await fetch(
-        `${API_BASE_URL}/announcements/send`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${sessionStorage.getItem("token") || ""}`,
-            "Idempotency-Key": crypto.randomUUID(),
-          },
-          body: JSON.stringify(
-            buildPayload(customerIds)
-          ),
-        }
-      );
-      const rawResponse = await response.text();
-      let data = {};
-      try {
-        data = rawResponse
-          ? JSON.parse(rawResponse)
-          : {};
-      } catch (parseError) {
-        console.error(
-          "Announcement response JSON parse failed:",
-          parseError,
-          rawResponse
-        );
-        throw new Error(
-          "Server returned an invalid response."
-        );
-      }
-      if (!response.ok || !data.success) {
-        throw new Error(
-          data.message ||
-            "Failed to send announcement."
-        );
-      }
-      console.log(
-        "Announcement API response:",
-        data
-      );
-      const sent = data.data?.sent || 0;
-      const failed = data.data?.failed || 0;
-      const total =
-        data.data?.totalCustomers ||
-        customerIds.length;
-      notify(
-        `Announcement Sending Completed!\n\n` +
-          `Type: ${selectedType?.label || "Announcement"}\n` +
-          `Total Customers: ${total}\n` +
-          `WhatsApp Sent: ${sent}\n` +
-          `Failed: ${failed}`
-      );
-      if (failed === 0) {
-        resetForm();
-      }
-    } catch (error) {
-      console.error(
-        "Announcement error:",
-        error
-      );
-      notify(
-        error?.message ||
-          "Something went wrong while sending announcement."
-      );
+      const { data } = await api.post("/announcements/preview", draft, { timeout: 15000 });
+      setPreview({ ...data.data, draft });
+      setCounts(data.data.counts);
+    } catch (exception) {
+      setError(exception.response?.data?.message || "Could not load the announcement preview.");
     } finally {
-      setSending(false);
+      action.current = false;
+      setBusy("");
     }
-  };
-  // =========================================
-  // RENDER FORM
-  // =========================================
+  }
+
+  async function confirmSend() {
+    if (!preview || action.current) return;
+    action.current = true;
+    setBusy("send");
+    setError("");
+    try {
+      const { data } = await api.post("/announcements/send", { ...preview.draft, confirmation: preview.confirmation }, { timeout: 20000 });
+      setNotice(data.data.queued + " WhatsApp announcement(s) queued. Follow delivery under Announcement Status.");
+      setPreview(null);
+      resetForm();
+    } catch (exception) {
+      if (exception.response?.status === 409) {
+        setPreview(null);
+        setCounts(null);
+        setReload(value => value + 1);
+      }
+      setError(exception.response?.data?.message || "Delivery could not be confirmed. Retry this same confirmation to avoid duplicates.");
+    } finally {
+      action.current = false;
+      setBusy("");
+    }
+  }
+
   const renderFormFields = () => {
     if (templateType === "custom") {
       return (
@@ -552,17 +396,17 @@ export default function Announcement() {
       <main className="w-full px-3 py-4 sm:px-5 sm:py-6 lg:px-8 lg:py-8">
         <div className="mx-auto w-full max-w-5xl">
           {/* HEADER */}
-          <div className="mb-6 rounded-3xl bg-white p-5 shadow-sm sm:p-7">
+          <div className="announcement-hero mb-6 rounded-2xl p-5 shadow-sm sm:p-7">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
-                <h1 className="break-words text-2xl font-bold text-slate-800 sm:text-3xl">
+                <h1 className="break-words text-2xl font-bold text-white sm:text-3xl">
                   <Megaphone
                     className="mr-2 inline-block"
                     size={24}
                   />
                   Announcement Center
                 </h1>
-                <p className="mt-2 text-sm text-slate-500 sm:text-base">
+                <p className="mt-2 text-sm text-blue-100 sm:text-base">
                   Send WhatsApp announcements to your OM Tiffin customers.
                 </p>
               </div>
@@ -573,7 +417,7 @@ export default function Announcement() {
                     Customers
                   </p>
                   <p className="font-bold text-blue-800">
-                    {loading ? "..." : customers.length}
+                    {counts?.totalCustomers ?? "?"}
                   </p>
                 </div>
               </div>
@@ -615,87 +459,62 @@ export default function Announcement() {
           {/* MAIN FORM */}
           <div className="rounded-3xl bg-white p-5 shadow-sm sm:p-7">
             {renderFormFields()}
-            {/* AUDIENCE */}
-            <div className="mb-7 rounded-2xl border border-blue-200 bg-blue-50 p-4">
-              <div className="flex items-start gap-3">
-                <Users
-                  className="mt-0.5 shrink-0 text-blue-700"
-                  size={22}
-                />
-                <div>
-                  <p className="font-semibold text-blue-800">
-                    Audience: All Customers
-                  </p>
-                  <p className="mt-1 text-sm leading-6 text-blue-700">
-                    This announcement will be sent to all customers
-                    with a valid WhatsApp number.
-                  </p>
-                </div>
+            <fieldset disabled={Boolean(busy)} className="mb-6 min-w-0">
+              <legend className="mb-3 text-sm font-semibold text-slate-800">Customer audience</legend>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {AUDIENCES.map(([key, label, Icon, cardLabel]) => (
+                  <button type="button" key={key} aria-pressed={audience === key}
+                    onClick={() => {
+                      if (audience === key) return;
+                      setAudience(key);
+                      setCounts(null);
+                      setError("");
+                      setNotice("");
+                    }}
+                    className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-center text-sm font-semibold text-slate-700 hover:bg-blue-50 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-900">
+                    <Icon size={19} aria-hidden="true" />{cardLabel || label}
+                  </button>
+                ))}
               </div>
-            </div>
-            {/* CUSTOMER INFO */}
-            <div className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="rounded-2xl border border-blue-100 bg-blue-50 p-4">
-                <div className="flex items-center gap-3">
-                  <Users size={22} />
-                  <div>
-                    <p className="text-xs font-medium text-blue-600">
-                      Total Customers
-                    </p>
-                    <p className="mt-1 text-2xl font-bold text-blue-800">
-                      {loading ? "..." : customers.length}
-                    </p>
-                  </div>
+              <p className="mt-3 text-sm text-slate-600">{audience === "active" ? "Inactive customers are excluded." : "Includes eligible inactive customers in this selection."}</p>
+            </fieldset>
+            <dl aria-live="polite" className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {COUNTS.map(([label, key]) => (
+                <div key={key} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <dt className="text-xs text-slate-600">{label}</dt>
+                  <dd className="mt-1 text-lg font-bold tabular-nums text-slate-900">{counts?.[key] ?? "?"}</dd>
                 </div>
-              </div>
-              <div className="rounded-2xl border border-green-100 bg-green-50 p-4">
-                <div className="flex items-center gap-3">
-                  <CheckCircle2 size={22} />
-                  <div>
-                    <p className="text-xs font-medium text-green-600">
-                      Valid WhatsApp Numbers
-                    </p>
-                    <p className="mt-1 text-2xl font-bold text-green-800">
-                      {customersWithPhone.length}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-            {/* WHATSAPP INFO */}
-            <div className="mb-7 rounded-2xl border border-green-200 bg-green-50 p-4">
-              <div className="flex items-start gap-3">
-                <Smartphone
-                  className="mt-0.5 shrink-0"
-                  size={22}
-                />
-                <div>
-                  <p className="font-semibold text-green-800">
-                    WhatsApp Announcement
-                  </p>
-                  <p className="mt-1 text-sm leading-6 text-green-700">
-                    The selected announcement will be sent using
-                    the existing approved OM Tiffin WhatsApp template.
-                  </p>
-                </div>
-              </div>
-            </div>
-            {/* SEND */}
-            <button
-              type="button"
-              onClick={sendAnnouncement}
-              disabled={sending || loading}
-              className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-3.5 text-center font-semibold text-white shadow-sm transition hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-slate-400"
-            >
-              {sending ? (
-                <>Sending...</>
-              ) : (
-                <>
-                  <Send size={19} />
-                  Send Announcement to All Customers
-                </>
-              )}
+              ))}
+            </dl>
+            {error && !preview && <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-900">
+              <span>{error}</span>{!counts && !busy && <button type="button" onClick={() => { setError(""); setReload(value => value + 1); }} className="font-semibold underline">Retry counts</button>}
+            </div>}
+            {notice && <p role="status" className="mb-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
+            <button type="button" onClick={prepare} disabled={Boolean(busy) || !valid || !counts?.eligibleRecipients}
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-800 px-4 py-3 text-center font-semibold text-white hover:bg-blue-900 disabled:opacity-50">
+              <Send size={18} aria-hidden="true" />
+              {busy === "preview" ? "Preparing preview?" : "Send Announcement to " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
             </button>
+            <dialog ref={dialog} aria-labelledby="announcement-confirm-title" onCancel={event => {
+              event.preventDefault();
+              if (!busy) setPreview(null);
+            }} className="m-auto max-h-[90dvh] w-[min(94vw,560px)] max-w-none overflow-y-auto rounded-2xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/60">
+              {preview && <>
+                <h2 id="announcement-confirm-title" className="text-xl font-bold">Confirm announcement</h2>
+                <p className="mt-2 text-sm text-slate-600">{selectedType?.label} ? {currentAudience[1]}</p>
+                <blockquote className="my-4 whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm">{preview.message}</blockquote>
+                <p className="text-sm text-slate-700">{preview.counts.selectedCustomers} selected ? {preview.counts.validNumbers} valid numbers ? {preview.counts.selectedCustomers - preview.counts.eligibleRecipients} excluded ? <strong>{preview.counts.eligibleRecipients} WhatsApp recipients</strong></p>
+                <p className="mt-4 text-xs font-semibold text-slate-600">Recipient preview</p>
+                <ul className="mt-2 flex flex-wrap gap-2 text-xs">
+                  {preview.recipientPreview.map((recipient, index) => <li key={index} className="rounded-lg bg-slate-100 px-2 py-1">{recipient.number}{recipient.customers > 1 ? " ? " + recipient.customers + " customers" : ""}</li>)}
+                </ul>
+                {error && <p role="alert" className="mt-4 text-sm text-rose-800">{error}</p>}
+                <div className="mt-5 flex flex-wrap justify-end gap-2">
+                  <button type="button" disabled={Boolean(busy)} onClick={() => setPreview(null)} className="rounded-xl border border-slate-300 px-4 py-2 font-semibold">Cancel</button>
+                  <button type="button" disabled={Boolean(busy)} onClick={confirmSend} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy === "send" ? "Queueing?" : "Confirm Send"}</button>
+                </div>
+              </>}
+            </dialog>
           </div>
         </div>
       </main>

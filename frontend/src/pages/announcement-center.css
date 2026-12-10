@@ -1,0 +1,11 @@
+.om-admin-shell .announcement-hero {
+  background: linear-gradient(112deg, #142c4c, #20456a) !important;
+}
+
+.om-admin-shell .announcement-hero h1 {
+  color: white !important;
+}
+
+.om-admin-shell .announcement-hero p.text-blue-100 {
+  color: #dbeafe !important;
+}

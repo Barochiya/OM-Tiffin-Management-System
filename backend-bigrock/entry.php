@@ -30,4 +30,4 @@ try {
     }
     http_response_code($status);foreach($responseHeaders as $key=>$value)header($key.': '.$value);echo $bytes;
 }catch(HttpError $e){http_response_code($e->status);header('Content-Type: application/json');header('Cache-Control: no-store');echo json_encode(['success'=>false,'message'=>$e->getMessage()]);}
-catch(\Throwable){http_response_code(503);header('Content-Type: application/json');header('Cache-Control: no-store');echo '{"success":false,"message":"OM Tiffin API is unavailable."}';}
+catch(\Throwable){error_log('OM_TIFFIN_RUNTIME ENTRY_FAILED');http_response_code(503);header('Content-Type: application/json');header('Cache-Control: no-store');echo '{"success":false,"message":"OM Tiffin API is unavailable."}';}

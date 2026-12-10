@@ -1,15 +1,17 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/document-retention.php';
 
 final class OperationalStatus {
-    public function __construct(private readonly array $settings) {}
+    public function __construct(private readonly array $settings, private readonly Store $store) {}
 
     public function security(): array {
         $length = fn(string $name) => strlen((string)($this->settings[$name] ?? ''));
         $metaSecret = $this->settings['META_APP_SECRET'] ?? null;
         return success([
             'sessionExpiryRequired'=>true,
+            'businessDatabaseNativePrepares'=>$this->store->usesNativePrepares(),
             'adminSessionSigningConfigured'=>$length('JWT_SECRET') >= 16,
             'customerSessionSigningConfigured'=>$length('CUSTOMER_JWT_SECRET') >= 16,
             'walletWebhookSecretConfigured'=>strlen((string)($this->settings['razorpayWallet']['webhookSecret'] ?? '')) >= 32,
@@ -37,6 +39,6 @@ final class OperationalStatus {
             }
             $folders[$key]=$usage;
         }
-        return success(['folders'=>$folders,'retentionDays'=>30,'automaticCleanupAvailable'=>false,'quotaPercent'=>null]);
+        return success(['folders'=>$folders,'retentionDays'=>DocumentRetention::ACTIVE_COPY_DAYS,'automaticCleanupAvailable'=>false,'quotaPercent'=>null]);
     }
 }

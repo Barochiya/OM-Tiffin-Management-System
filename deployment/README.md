@@ -14,4 +14,12 @@ The public document root will point to `/home1/maapn1f6/omtiffinservices.com/cur
 
 `deploy.py` and the workflow are prepared code. Their presence does not confirm that a production deployment, cron, DNS change, backup schedule or end-to-end verification has been completed.
 
+## Historical active PDF copies
+
+The BigRock CLI `storage-audit.php --verify-cleanup <snapshot> <manifest-sha256>` is read-only. It checks the isolated restore report, the backup copy and the protected owner-bound archive. Its archive-and-backup match category still requires policy and recovery review. Current and future billing cycles, copies at or below 30 days of age, pending or disputed payments, payment screenshot hashes and ambiguous records are held. Only inspected PDFs under `private/uploads` and `private/document-cache` are candidates. The archive, database, backups and releases are outside the removal paths.
+
+The daily `pdf-cleanup-runner.php` reads `private/pdf-cleanup-approval.json`. The private file authorizes approved document identities and hashes, the verified backup snapshot and hash, and the exact current and rollback releases. Record the actual customer and admin view/download, resend, retention, rollback and scheduler checks before creating that approval or installing the daily job. Keep `private/document-cache` private and writable for exact original recovery. The cache first-write timestamp determines the 30-day age of a restored copy.
+
+Before enabling the schedule, verify the active and rollback health checks and run the initial approved cleanup using the same runner. Confirm the summary's removed and retained counts, allocated bytes removed and observed filesystem free-space delta. The free-space delta is a separate measurement on the shared filesystem. Re-run authorized original recovery and protected-record verification. After a release or rollback changes, recheck the job's approval against the serving runtime before automatic removals resume.
+
 Visitor analytics has an additional independent activation gate and isolated database requirements documented in `visitor-analytics.md`. Never point it at the OM Tiffin business database.

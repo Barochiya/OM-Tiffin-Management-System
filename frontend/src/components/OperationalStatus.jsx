@@ -3,6 +3,7 @@ import api from "../services/api";
 
 const securityChecks = {
   sessionExpiryRequired: "Session expiry enforced",
+  businessDatabaseNativePrepares: "Business database uses native prepared statements",
   adminSessionSigningConfigured: "Admin session signing configured",
   customerSessionSigningConfigured: "Customer session signing configured",
   walletWebhookSecretConfigured: "Wallet webhook secret configured",

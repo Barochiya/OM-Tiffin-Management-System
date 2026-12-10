@@ -5,36 +5,58 @@ require_once __DIR__.'/documents.php';
 require_once __DIR__.'/billing.php';
 final class DocumentNotifications {
     public function __construct(private readonly Store $store,private readonly Documents $documents,private readonly ?string $uploads=null,private readonly ?RazorpayBills $razorpayBills=null){}
-    public function storePdf(string $bytes):array {
+    private function requirePdf(string $bytes): void {
         if(!str_starts_with($bytes,'%PDF-')||strlen($bytes)>10*1024*1024)throw new HttpError(400,'A valid PDF file up to 10 MB is required.');
-        $directory=$this->uploads??(getenv('OMTIFFIN_UPLOADS')?:'/home1/maapn1f6/omtiffin-private/private/uploads');if(!is_dir($directory)&&!mkdir($directory,0700,true))throw new HttpError(503,'Private uploads are unavailable.');
-        $hash=hash('sha256',$bytes);$path=$directory.'/'.$hash.'.pdf';
-        if(!file_exists($path)){if(file_put_contents($path,$bytes,LOCK_EX)!==strlen($bytes))throw new HttpError(503,'Unable to save document.');chmod($path,0600);}
-        if(!hash_equals($hash,hash_file('sha256',$path)))throw new HttpError(503,'Document integrity check failed.');return ['path'=>$path,'sha256'=>$hash];
+    }
+    public function storePdf(string $bytes):array {
+        $this->requirePdf($bytes);
+        $configured=$this->uploads??(getenv('OMTIFFIN_UPLOADS')?:'/home1/maapn1f6/omtiffin-private/private/uploads');
+        if (!is_dir($configured) && !is_link($configured)) @mkdir($configured,0700,true);
+        $directory=realpath($configured);
+        if ($directory===false || is_link($configured) || !is_dir($directory)) throw new HttpError(503,'Private uploads are unavailable.');
+        $hash=hash('sha256',$bytes);
+        $path=$directory.DIRECTORY_SEPARATOR.$hash.'.pdf';
+        if (!file_exists($path) && !is_link($path)) {
+            $temporary=tempnam($directory,'upload-');
+            if ($temporary===false) throw new HttpError(503,'Unable to save document.');
+            try {
+                if (dirname($temporary)!==$directory || !chmod($temporary,0600)
+                    || file_put_contents($temporary,$bytes,LOCK_EX)!==strlen($bytes)) throw new HttpError(503,'Unable to save document.');
+                // Publish a complete file without replacing a concurrent writer or a pre-existing path.
+                @link($temporary,$path);
+            } finally {
+                unlink($temporary);
+            }
+            clearstatcache(true,$path);
+        }
+        $actual=!is_link($path) && is_file($path) && filesize($path)===strlen($bytes) ? hash_file('sha256',$path) : false;
+        if (!is_string($actual) || !hash_equals($hash,$actual)) throw new HttpError(503,'Document integrity check failed.');
+        return ['path'=>$path,'sha256'=>$hash];
     }
     public function send(string $type,string $id,string $bytes):array {
         $collection=$type==='bill'?'bills':'payments';$record=$this->store->get($collection,$id);if(!$record)throw new HttpError(404,ucfirst($type).' not found.');$customer=$this->store->get('tiffins',$record['customer']);if(!$customer)throw new HttpError(404,'Customer not found.');if(empty($customer['phone']))throw new HttpError(400,'Customer phone number not found.');
-        $file=$this->storePdf($bytes);$today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('d/m/Y');
+        $this->requirePdf($bytes);
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('d/m/Y');
         $number=$type==='bill'?($record['invoiceNo']??$id):($record['receiptNo']??strtoupper(substr($id,-6)));$filename='OM-Tiffin-'.($type==='bill'?'Bill-':'Payment-Receipt-').preg_replace('/[^A-Za-z0-9_-]/','_',$number).'.pdf';
         if ($type === 'bill' && $this->razorpayBills?->enabled() && Wallet::paise($record['pendingAmount'] ?? 0) >= 100
             && ($record['status'] ?? '') !== 'Cancelled' && empty($record['carriedForward'])) {
             $link = $this->razorpayBills->link($id, $record['customer'])[1]['data'];
-            return $this->sendPayableBill($id, $record, $customer, $number, $filename, $file, $link);
+            return $this->sendPayableBill($id, $record, $customer, $number, $filename, $bytes, $link);
         }
         $variables=$type==='bill'?[$customer['customerName']??'Customer',$number,(string)($record['totalAmount']??0),$today]:[$customer['customerName']??'Customer',$number,(string)($record['amount']??0),$record['paymentMethod']??'Cash',(new \DateTimeImmutable($record['paymentDate']??'now'))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('d/m/Y')];
-        return $this->store->transaction(function()use($type,$id,$record,$customer,$file,$filename,$variables){$key=$type.'-pdf:'.$id.':'.bin2hex(random_bytes(12));$this->store->queue($key,['kind'=>'document-template','documentType'=>$type,'documentId'=>$id,'to'=>$customer['phone'],'attachment'=>$file,'filename'=>$filename,'templateName'=>$type==='bill'?'om_tiffin_bill':'om_tiffin_payment_receipt','languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>$v],$variables)]]]);
+        return $this->store->transaction(function()use($type,$id,$record,$customer,$bytes,$filename,$variables){$file=$this->storePdf($bytes);$key=$type.'-pdf:'.$id.':'.bin2hex(random_bytes(12));$this->store->queue($key,['kind'=>'document-template','documentType'=>$type,'documentId'=>$id,'to'=>$customer['phone'],'attachment'=>$file,'filename'=>$filename,'templateName'=>$type==='bill'?'om_tiffin_bill':'om_tiffin_payment_receipt','languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>$v],$variables)]]]);
             {$record=$this->store->get($type==='bill'?'bills':'payments',$id);$record['whatsappDelivery']=['messageId'=>null,'status'=>'pending','delivered'=>false,'sentAt'=>null,'deliveredAt'=>null,'readAt'=>null,'failedAt'=>null,'reason'=>'Notification queued','eventKey'=>$key];$this->store->put($type==='bill'?'bills':'payments',$record);}
             return [200,['success'=>true,'message'=>ucfirst($type).' PDF notification queued.','data'=>['queued'=>true,'eventKey'=>$key]]];
         });
     }
-    private function sendPayableBill(string $id, array $bill, array $customer, string $number, string $filename, array $file, array $link): array {
+    private function sendPayableBill(string $id, array $bill, array $customer, string $number, string $filename, string $bytes, array $link): array {
         $key = 'bill-pay-online:'.$link['linkId'];
         $period = sprintf('%02d/%04d, cycle %s', $bill['month'], $bill['year'], $bill['cycle']);
         $values = [$customer['customerName'] ?? 'Customer', $number, $period,
             number_format((float)$bill['totalAmount'], 2, '.', ''), number_format(($bill['walletAppliedPaise'] ?? 0) / 100, 2, '.', ''),
             number_format($link['amountPaise'] / 100, 2, '.', ''),
         ];
-        return $this->store->transaction(function () use ($id, $customer, $filename, $file, $link, $key, $values) {
+        return $this->store->transaction(function () use ($id, $customer, $filename, $bytes, $link, $key, $values) {
             $current = $this->store->get('bills', $id);
             if (($current['whatsappDelivery']['eventKey'] ?? null) === $key) return success(['queued' => true, 'eventKey' => $key]);
             if (!$this->razorpayBills->enabled() || !empty($current['carriedForward']) || Wallet::paise($current['pendingAmount'] ?? 0) !== $link['amountPaise']) {
@@ -42,7 +64,7 @@ final class DocumentNotifications {
             }
             $this->store->queue($key, [
                 'kind' => 'document-template', 'documentType' => 'bill', 'documentId' => $id,
-                'to' => $customer['phone'], 'attachment' => $file, 'filename' => $filename,
+                'to' => $customer['phone'], 'attachment' => $this->storePdf($bytes), 'filename' => $filename,
                 'templateName' => 'om_tiffin_bill_pay_online', 'languageCode' => 'en_GB',
                 'payOnlineAmountPaise' => $link['amountPaise'], 'payOnlineExpiry' => $link['expiresAt'],
                 'components' => [

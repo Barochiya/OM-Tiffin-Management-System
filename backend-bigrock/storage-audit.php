@@ -7,6 +7,7 @@ require_once __DIR__.'/config.php';
 require_once __DIR__.'/security.php';
 require_once __DIR__.'/store.php';
 require_once __DIR__.'/document-originals.php';
+require_once __DIR__.'/document-retention.php';
 
 try {
     $private = '/home1/maapn1f6/omtiffin-private/private';
@@ -14,11 +15,12 @@ try {
     $archive = $private.'/document-originals';
     if (realpath($private) !== $private || realpath($uploads) !== $uploads) throw new \RuntimeException();
     $mode = $argv[1] ?? '';
+    $apply = $mode === '--apply-cleanup';
     $backupUploads = null;
     $backupFiles = [];
     if ($mode !== '') {
         [$command, $snapshot, $manifestHash] = array_pad(array_slice($argv, 1), 3, '');
-        if (count($argv) !== 4 || !in_array($command, ['--plan-archive', '--preserve-archive'], true)
+        if (count($argv) !== 4 || !in_array($command, ['--plan-archive', '--preserve-archive', '--verify-cleanup', '--apply-cleanup'], true)
             || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z-[a-f0-9]{8}$/D', $snapshot)
             || !preg_match('/^[a-f0-9]{64}$/D', $manifestHash)) throw new \RuntimeException();
         $backup = dirname($private).'/backups/'.$snapshot;
@@ -31,29 +33,48 @@ try {
         $verifiedManifest = json_decode($manifestBytes, true, 512, JSON_THROW_ON_ERROR);
         if (($verifiedManifest['database'] ?? null) !== 'maapn1f6_omtiffin'
             || ($verifiedManifest['consistentSnapshot'] ?? null) !== true) throw new \RuntimeException();
+        if ($apply || $mode === '--verify-cleanup') {
+            $verification = $backup.'/verification.json';
+            if (is_link($verification) || !is_file($verification) || filesize($verification) > 8192) throw new \RuntimeException();
+            $restore = json_decode((string)file_get_contents($verification), true, 16, JSON_THROW_ON_ERROR);
+            if (($restore['success'] ?? null) !== true || ($restore['backupPath'] ?? null) !== $backup
+                || ($restore['realProviderCalls'] ?? null) !== 0 || ($restore['restoreProbe'] ?? null) !== [
+                    'tables' => count($verifiedManifest['tables']),
+                    'rows' => array_sum(array_column($verifiedManifest['tables'], 'rows')),
+                    'allValuesMatched' => true,
+                    'originalTablesModified' => false,
+                ]) throw new \RuntimeException();
+        }
         foreach ($verifiedManifest['uploads'] as $entry) {
             $name = $entry['file'];
             if (isset($backupFiles[$name])) throw new \RuntimeException();
             $backupFiles[$name] = $entry;
         }
     }
+    $approved = $apply ? cleanupApproval($private, $snapshot, $manifestHash) : [];
     $settings = config();
     $pdo = db();
     $store = new Store($pdo);
     $originals = new DocumentOriginals($archive, cache: null);
-    $summary = $store->readSnapshot(function () use ($pdo, $store, $settings, $uploads, $originals, $backupUploads, $backupFiles, $mode) {
+    $scan = function () use ($pdo, $store, $settings, $private, $uploads, $originals, $backupUploads, $backupFiles, $mode, $apply, $approved) {
+        $now = new \DateTimeImmutable();
+        $retention = new DocumentRetention($store, $now);
         $references = [];
         $documentDigests = [];
+        $inFlight = [];
         $unreadablePayloads = 0;
         $queue = $pdo->query('SELECT event_key, payload, status FROM omt_outbox');
         while ($row = $queue->fetch(\PDO::FETCH_ASSOC)) {
             try { $event = OutboxCrypto::decode($row['event_key'], $row['payload'], $settings['JWT_SECRET'] ?? ''); }
             catch (\Throwable) { $unreadablePayloads++; continue; }
+            $type = ($event['kind'] ?? null) === 'receipt-auto' ? 'receipt' : ($event['documentType'] ?? null);
+            $id = $event['documentId'] ?? null;
+            if ($row['status'] !== 'accepted' && in_array($type, ['bill','receipt'], true) && is_string($id)) {
+                $inFlight[$type.':'.$id] = true;
+            }
             $attachment = $event['attachment'] ?? [];
             $digest = $attachment['sha256'] ?? '';
             if (!is_string($digest) || !preg_match('/^[a-f0-9]{64}$/D', $digest)) continue;
-            $type = $event['documentType'] ?? null;
-            $id = $event['documentId'] ?? null;
             if (($event['kind'] ?? null) === 'document-template' && in_array($type, ['bill', 'receipt'], true)
                 && is_string($id) && preg_match('/^[a-f0-9]{24}$/D', $id)) $documentDigests[$type.':'.$id][$digest] = true;
             $references[$digest][] = ['kind' => $event['kind'] ?? null, 'type' => $type, 'id' => $id,
@@ -62,20 +83,28 @@ try {
 
         $totals = [];
         $archiveCounts = ['bill' => 0, 'receipt' => 0];
-        $cutoff = time() - 30 * 86400;
-        foreach (new \FilesystemIterator($uploads, \FilesystemIterator::SKIP_DOTS) as $file) {
+        $cutoff = $now->getTimestamp() - DocumentRetention::ACTIVE_COPY_DAYS * 86400;
+        $roots = [$uploads];
+        $cache = $private.'/document-cache';
+        if (($mode === '--verify-cleanup' || $apply) && realpath($cache) === $cache && is_dir($cache) && !is_link($cache)) $roots[] = $cache;
+        $deleted = $retained = $removedBytes = $releasedBlocks = 0;
+        $freeBefore = $apply ? disk_free_space($uploads) : false;
+        $removals = [];
+        foreach ($roots as $root) foreach (new \FilesystemIterator($root, \FilesystemIterator::SKIP_DOTS) as $file) {
             if ($file->isLink() || !$file->isFile() || strtolower($file->getExtension()) !== 'pdf') continue;
+            $size = $file->getSize();
             $digest = $file->getBasename('.pdf');
             $category = 'retained_unclassified';
             $links = $references[$digest] ?? [];
-            if ($file->getMTime() >= $cutoff) $category = 'retained_under_30_days';
+            if ($retention->isPaymentProof($digest)) $category = 'retained_payment_screenshot';
+            elseif ($file->getMTime() >= $cutoff) $category = 'retained_under_30_days';
             elseif ($links !== [] && preg_match('/^[a-f0-9]{64}$/D', $digest) && $file->getSize() <= 10 * 1024 * 1024
                 && hash_equals($digest, (string)hash_file('sha256', $file->getPathname()))) {
                 $category = 'retained_unclassified';
                 $document = null;
                 foreach ($links as $link) {
                     if ($link['kind'] !== 'document-template' || !in_array($link['type'], ['bill', 'receipt'], true)
-                        || $link['status'] !== 'accepted' || $link['path'] !== $file->getPathname()
+                        || $link['status'] !== 'accepted' || $link['path'] !== $uploads.'/'.$digest.'.pdf'
                         || !is_string($link['id']) || !preg_match('/^[a-f0-9]{24}$/D', $link['id'])) { $document = null; break; }
                     $key = $link['type'].':'.$link['id'];
                     if (count($documentDigests[$key] ?? []) !== 1 || ($document !== null && $document !== $key)) {
@@ -85,32 +114,55 @@ try {
                 }
                 if ($document !== null) {
                     [$type, $id] = explode(':', $document);
-                    $category = reviewOriginal($store, $originals, $type, $id, $digest, $file, $links,
+                    $category = isset($inFlight[$document]) ? 'retained_delivery_in_flight'
+                        : reviewOriginal($store, $originals, $retention, $type, $id, $digest, $file, $links,
                         $backupUploads, $backupFiles[$digest.'.pdf'] ?? [], $mode, $unreadablePayloads);
                     if (in_array($category, ['archive_plan_requires_access_review', 'archive_preserved_requires_access_review'], true)) $archiveCounts[$type]++;
+                    if ($apply && $category === 'archive_and_backup_verified_requires_policy_review') {
+                        if (($approved[$document] ?? null) !== $digest) $category = 'retained_unapproved_or_changed';
+                        else { $removals[] = [$file, $digest, $size]; continue; }
+                    }
                 }
             }
+            $retained++;
             $totals[$category] ??= ['files' => 0, 'bytes' => 0];
             $totals[$category]['files']++;
-            $totals[$category]['bytes'] += $file->getSize();
+            $totals[$category]['bytes'] += $size;
         }
+        // Finish examining every record before any removal so a bad scan cannot partially apply a plan.
+        foreach ($removals as [$file, $digest, $size]) {
+            $removed = DocumentRetention::removeVerifiedActiveCopy($file, $digest, $cutoff);
+            $category = $removed === null ? 'retained_unapproved_or_changed' : 'deleted_verified_active_copy';
+            $totals[$category] ??= ['files' => 0, 'bytes' => 0];
+            $totals[$category]['files']++;
+            $totals[$category]['bytes'] += $size;
+            if ($removed === null) { $retained++; continue; }
+            $deleted++;
+            $removedBytes += $removed['size'];
+            $releasedBlocks += max(0, $removed['blocks']);
+        }
+        $freeAfter = $apply ? disk_free_space($uploads) : false;
         return ['categories' => $totals, 'archiveDocuments' => $archiveCounts,
-            'unreadableOutboxPayloads' => $unreadablePayloads, 'deletedFiles' => 0];
-    });
+            'unreadableOutboxPayloads' => $unreadablePayloads, 'deletedFiles' => $deleted, 'retainedFiles' => $retained,
+            'deletedFileBytes' => $removedBytes, 'deletedFileAllocatedBytes' => $releasedBlocks * 512,
+            'filesystemFreeBytesDelta' => $freeBefore === false || $freeAfter === false ? null : $freeAfter - $freeBefore];
+    };
+    // The business lock excludes concurrent payment updates and document enqueueing while applying a reviewed plan.
+    $summary = $apply ? $store->transaction($scan) : $store->readSnapshot($scan);
     echo json_encode($summary, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
 } catch (\Throwable) {
-    fwrite(STDERR, 'OM Tiffin read-only document audit could not complete. Private details withheld.'.PHP_EOL);
+    fwrite(STDERR, 'OM Tiffin document audit or verified cleanup could not complete. Private details withheld.'.PHP_EOL);
     exit(1);
 }
 
-function reviewOriginal(Store $store, DocumentOriginals $originals, string $type, string $id, string $digest,
+function reviewOriginal(Store $store, DocumentOriginals $originals, DocumentRetention $retention, string $type, string $id, string $digest,
     \SplFileInfo $file, array $links, ?string $backupUploads, array $backupEntry, string $mode, int $unreadablePayloads): string {
     $record = $store->get($type === 'bill' ? 'bills' : 'payments', $id);
     $customer = $record['customer'] ?? null;
     $bill = $type === 'receipt' && is_string($record['bill'] ?? null) ? $store->get('bills', $record['bill']) : null;
-    if (!is_string($customer) || !preg_match('/^[a-f0-9]{24}$/D', $customer) || protectedDocument($record)
-        || ($type === 'receipt' && (($record['status'] ?? 'Success') !== 'Success' || !$bill
-            || ($bill['customer'] ?? null) !== $customer || protectedDocument($bill)))) return 'retained_protected_or_unmatched';
+    if (!is_string($customer) || !preg_match('/^[a-f0-9]{24}$/D', $customer)) return 'retained_protected_or_unmatched';
+    $hold = $retention->holdReason($type, $record, $bill);
+    if ($hold !== null) return $hold;
     $profile = $store->get('tiffins', $customer);
     $contact = documentPhone($profile['phone'] ?? null);
     foreach ($links as $link) {
@@ -118,22 +170,49 @@ function reviewOriginal(Store $store, DocumentOriginals $originals, string $type
     }
     try { $archived = $originals->restore($type, $id, $customer); }
     catch (HttpError) { return 'retained_archive_requires_repair'; }
-    if ($archived !== null) return hash_equals($digest, hash('sha256', $archived))
-        ? 'archive_matches_requires_policy_review' : 'retained_ambiguous_original';
+    if ($archived !== null && !hash_equals($digest, hash('sha256', $archived))) return 'retained_ambiguous_original';
+    $verifyCleanup = in_array($mode, ['--verify-cleanup', '--apply-cleanup'], true);
+    if ($verifyCleanup && $archived === null) return 'retained_missing_verified_archive';
+    if ($archived !== null && !$verifyCleanup) return 'archive_matches_requires_policy_review';
     if ($backupUploads === null) return 'retained_missing_verified_archive';
     if ($unreadablePayloads > 0) return 'retained_unreadable_delivery_history';
     $copy = $backupUploads.'/'.$digest.'.pdf';
     if (($backupEntry['sha256'] ?? null) !== $digest || ($backupEntry['bytes'] ?? null) !== $file->getSize()
         || is_link($copy) || !is_file($copy) || filesize($copy) !== $file->getSize()
         || !hash_equals($digest, (string)hash_file('sha256', $copy))) return 'retained_backup_unverified';
+    if ($verifyCleanup) return 'archive_and_backup_verified_requires_policy_review';
     if ($mode === '--plan-archive') return 'archive_plan_requires_access_review';
     $originals->preserve($type, $id, $customer, $digest, $copy);
     return 'archive_preserved_requires_access_review';
 }
 
-function protectedDocument(array $record): bool {
-    return !empty($record['legalHold']) || !empty($record['dispute'])
-        || in_array(strtolower((string)($record['status'] ?? '')), ['cancelled', 'reversed', 'disputed', 'failed', 'refunded'], true);
+function cleanupApproval(string $private, string $snapshot, string $manifestHash): array {
+    $path = $private.'/pdf-cleanup-approval.json';
+    if (is_link($path) || !is_file($path) || filesize($path) > 1024 * 1024 || (fileperms($path) & 0077) !== 0) {
+        throw new \RuntimeException('The cleanup approval is unavailable or not private');
+    }
+    $gate = json_decode((string)file_get_contents($path), true, 16, JSON_THROW_ON_ERROR);
+    $base = dirname($private);
+    $cache = $private.'/document-cache';
+    $active = trim((string)file_get_contents($base.'/current-release.txt'));
+    $rollback = trim((string)file_get_contents($base.'/previous-release.txt'));
+    if (($gate['policyVersion'] ?? null) !== 1 || !preg_match('/^[a-f0-9]{40}$/D', $active)
+        || ($gate['release'] ?? null) !== $active || ($gate['rollback'] ?? null) !== $rollback
+        || realpath(__DIR__) !== $base.'/releases/'.$active.'/php' || !is_file($rollback.'/index.html')
+        || realpath($cache) !== $cache || !is_dir($cache) || is_link($cache) || !is_writable($cache)
+        || (fileperms($cache) & 0077) !== 0
+        || ($gate['snapshot'] ?? null) !== $snapshot || ($gate['manifestSha256'] ?? null) !== $manifestHash
+        || ($gate['verified'] ?? null) !== [
+            'ownerViewAndDownload'=>true,'adminViewAndDownload'=>true,'resend'=>true,
+            'retention'=>true,'rollback'=>true,'scheduler'=>true,
+        ] || !is_array($gate['approvedOriginals'] ?? null) || !$gate['approvedOriginals']) {
+        throw new \RuntimeException('Cleanup safety gates have not been verified');
+    }
+    foreach ($gate['approvedOriginals'] as $document=>$digest) {
+        if (!is_string($document) || !preg_match('/^(?:bill|receipt):[a-f0-9]{24}$/D', $document)
+            || !is_string($digest) || !preg_match('/^[a-f0-9]{64}$/D', $digest)) throw new \RuntimeException('Invalid approved original');
+    }
+    return $gate['approvedOriginals'];
 }
 
 function documentPhone(mixed $phone): string {

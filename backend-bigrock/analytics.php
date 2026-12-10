@@ -102,7 +102,10 @@ final class VisitorAnalytics {
         foreach(['device'=>'device_category','browser'=>'browser_name','customer'=>'customer_id']as $key=>$column)if(($query[$key]??'')!==''){$where[]="$column=?";$args[]=$this->text($query[$key],100,$key);}
         if(($query['kind']??'')==='guest')$where[]='customer_id IS NULL';if(($query['kind']??'')==='customer')$where[]='customer_id IS NOT NULL';
         if(($query['active']??'')==='true')$where[]='last_activity>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE)';if(($query['active']??'')==='false')$where[]='last_activity<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE)';
-        if(($query['path']??'')!==''){$where[]='last_page LIKE ?';$args[]='%'.$this->text($query['path'],200,'path').'%';}
+        if (($query['path'] ?? '') !== '') {
+            $where[]="last_page LIKE ? ESCAPE '!'";
+            $args[]='%'.strtr($this->text($query['path'],200,'path'),['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        }
         if(($query['from']??'')!==''){$where[]='first_seen>=?';$args[]=$this->date($query['from'],false);}if(($query['to']??'')!==''){$where[]='first_seen<=?';$args[]=$this->date($query['to'],true);}
         if(($query['ip']??'')!==''){if(!$fullIp)throw new HttpError(403,'Full IP search requires additional authorization.');$where[]='ip_hash=?';$args[]=$this->hashValue($query['ip'],'ipHashKey');}
         $clause=$where?' WHERE '.implode(' AND ',$where):'';
@@ -117,19 +120,29 @@ final class VisitorAnalytics {
             $offset=($page-1)*$limit;
         }
         $sorts=['firstVisit'=>'first_seen','lastActivity'=>'last_activity','device'=>'device_category','browser'=>'browser_name','page'=>'last_page'];$sort=$sorts[$query['sort']??'lastActivity']??'last_activity';$direction=strtolower((string)($query['direction']??'desc'))==='asc'?'ASC':'DESC';
-        $sql='SELECT * FROM visitor_sessions'.$clause.' ORDER BY '.$sort.' '.$direction.', session_id '.$direction.' LIMIT '.$limit.' OFFSET '.$offset;
-        $q=$this->pdo->prepare($sql);$q->execute($args);$rows=[];$names=[];
+        $sql='SELECT * FROM visitor_sessions'.$clause.' ORDER BY '.$sort.' '.$direction.', session_id '.$direction.' LIMIT ? OFFSET ?';
+        $q=$this->pdo->prepare($sql);
+        foreach ($args as $index=>$arg) $q->bindValue($index+1,$arg,\PDO::PARAM_STR);
+        $q->bindValue(count($args)+1,$limit,\PDO::PARAM_INT);
+        $q->bindValue(count($args)+2,$offset,\PDO::PARAM_INT);
+        $q->execute();$rows=[];$names=[];
+        $csv="Visit ID,First visit IST,Last activity IST,IP,Type,Customer ID,Customer,Device,OS,Browser,Entry page,Last page,Duration seconds\r\n";
         while ($row=$q->fetch(\PDO::FETCH_ASSOC)) {
             $full=$this->decryptIp($row['ip_cipher']);
             $customerId=$row['customer_id'];
             if ($customerId && !array_key_exists($customerId,$names)) {
                 $names[$customerId]=$this->businessStore->get('tiffins',$customerId)['customerName']??null;
             }
+            if ($export) {
+                $csv.=$this->csv([$row['session_id'],$this->ist($row['first_seen'].'Z'),$this->ist($row['last_activity'].'Z'),$full,
+                    $customerId?'customer':'guest',$customerId,$names[$customerId]??null,$row['device_category'],$row['os_name'],
+                    trim($row['browser_name'].' '.$row['browser_version']),$row['entry_page'],$row['last_page'],
+                    max(0,strtotime($row['last_activity'])-strtotime($row['first_seen']))]);
+                continue;
+            }
             $rows[]=['visitId'=>$row['session_id'],'firstVisit'=>$row['first_seen'].'Z','lastActivity'=>$row['last_activity'].'Z','durationSeconds'=>max(0,strtotime($row['last_activity'])-strtotime($row['first_seen'])),'entryPage'=>$row['entry_page'],'lastPage'=>$row['last_page'],'ip'=>$fullIp?$full:self::maskIp($full),'customerId'=>$customerId,'customerName'=>$names[$customerId]??null,'kind'=>$customerId?'customer':'guest','device'=>$row['device_category'],'os'=>$row['os_name'],'browser'=>trim($row['browser_name'].' '.$row['browser_version']),'screen'=>$row['screen_resolution'],'viewport'=>$row['viewport_resolution'],'orientation'=>$row['orientation'],'country'=>$row['country'],'state'=>$row['state'],'city'=>$row['city'],'returning'=>(bool)$row['is_returning'],'active'=>strtotime($row['last_activity'])>=time()-300];
         }
         if(!$export)return [200,['success'=>true,'page'=>$page,'total'=>$total,'totalPages'=>$totalPages,'data'=>$rows]];
-        $csv="Visit ID,First visit IST,Last activity IST,IP,Type,Customer ID,Customer,Device,OS,Browser,Entry page,Last page,Duration seconds\r\n";
-        foreach($rows as $row)$csv.=$this->csv([$row['visitId'],$this->ist($row['firstVisit']),$this->ist($row['lastActivity']),$row['ip'],$row['kind'],$row['customerId'],$row['customerName'],$row['device'],$row['os'],$row['browser'],$row['entryPage'],$row['lastPage'],$row['durationSeconds']]);
         return new CsvResponse($csv,'visitor-logs-'.gmdate('Y-m-d').'.csv');
     }
     private function group(string $column,string $range,array $args):array {$q=$this->pdo->prepare("SELECT $column label,COUNT(*) value FROM visitor_sessions$range GROUP BY $column ORDER BY value DESC LIMIT 12");$q->execute($args);return $q->fetchAll(\PDO::FETCH_ASSOC);}

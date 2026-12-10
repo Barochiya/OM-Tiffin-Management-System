@@ -53,7 +53,7 @@ final class Router {
         $this->route('POST','/pg/charges/:id/payments','admin',fn($p,$q,$b,$u)=>$pg->payment($p['id'],$b,$u['_id']));
         $this->route('GET','/pg/payments/:id/pdf','admin',fn($p)=>$pg->receipt($p['id']));
         $announcements=new Announcements($store,$settings['JWT_SECRET']??'');
-        $operations=new OperationalStatus($settings);
+        $operations=new OperationalStatus($settings,$store);
         $this->route('GET','/operational-status/security','admin',fn()=>$operations->security());
         $this->route('GET','/operational-status/storage','admin',fn()=>$operations->storage());
         $reviews=new ReviewInvitations($store,$settings);

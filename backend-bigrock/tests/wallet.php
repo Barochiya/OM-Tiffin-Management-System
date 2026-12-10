@@ -2,14 +2,27 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/router.php';
 final class WalletStore extends OMT\Store {
-    public array $data=[],$events=[];public function __construct(){}
+    public array $data=[],$events=[],$operations=[];public function __construct(){}
     public function all(string $c):array{return array_values($this->data[$c]??[]);}
     public function get(string $c,string $id):?array{return $this->data[$c][$id]??null;}
     public function put(string $c,array $d,bool $insert=false):array{$d['_id']??=bin2hex(random_bytes(12));$d['createdAt']??=gmdate('c');$this->data[$c][$d['_id']]=$d;return $d;}
     public function delete(string $c,string $id):bool{$exists=isset($this->data[$c][$id]);unset($this->data[$c][$id]);return $exists;}
     public function prepareWalletCollections():void{}
+    public function prepareCollections(array $names):void{}
     public function queue(string $k,array $p):void{$this->events[$k]=$p;}
-    public function transaction(callable $f):mixed{$old=[$this->data,$this->events];try{return $f($this);}catch(Throwable $e){[$this->data,$this->events]=$old;throw $e;}}
+    public function transaction(callable $f):mixed{$old=[$this->data,$this->events,$this->operations];try{return $f($this);}catch(Throwable $e){[$this->data,$this->events,$this->operations]=$old;throw $e;}}
+    public function operation(string $key,string $hash,callable $callback):array {
+        return $this->transaction(function () use ($key, $hash, $callback) {
+            if (isset($this->operations[$key])) {
+                [$previous, $result] = $this->operations[$key];
+                if ($previous !== $hash) throw new OMT\HttpError(409, 'Operation mismatch');
+                return $result;
+            }
+            $result = $callback();
+            $this->operations[$key] = [$hash, $result];
+            return $result;
+        });
+    }
 }
 function check(bool $v,string $message):void{if(!$v)throw new RuntimeException($message);}
 function denied(callable $f,int $status):void{try{$f();}catch(OMT\HttpError $e){check($e->status===$status,'Wrong rejection '.$e->status);return;}throw new RuntimeException('Expected rejection');}

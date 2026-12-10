@@ -1,6 +1,7 @@
 import { House, CreditCard, LogOut, Megaphone, Inbox, MessageCircle, FileText, Download, ChartColumn, UtensilsCrossed } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import BillPaymentButton, { useBillPaymentMode } from "../components/BillPaymentButton";
 import {
   getCustomerBillById,
   downloadCustomerBillPdf,
@@ -9,6 +10,7 @@ import {
 const CustomerBillDetail = () => {
   const { billId } = useParams();
   const navigate = useNavigate();
+  const onlinePayment = useBillPaymentMode();
   const [bill, setBill] = useState(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -224,6 +226,7 @@ const CustomerBillDetail = () => {
             </div>
           </div>
           <div className="p-5 sm:p-7">
+            <BillPaymentButton bill={bill} enabled={onlinePayment} />
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
                 <p className="text-xs text-slate-400 font-semibold">

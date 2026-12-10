@@ -33,6 +33,7 @@ export default function VisitorAnalytics() {
         <button type="button" className="visitor-analytics__export" disabled={!dashboard?.fullIpAuthorized} onClick={download}><Download size={17} aria-hidden="true"/>Export CSV</button>
       </div>
     </header>
+    {dashboard?.enabled === false && <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">Visitor tracking is off. Previous activity remains available.</p>}
     {error && <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
     <section className="visitor-analytics__metrics">{cards.map(([key,label,Icon])=><article key={key} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-xl bg-blue-50 p-2 text-blue-700"><Icon size={18} aria-hidden="true"/></span><strong className="min-w-0 break-all text-xl text-slate-900 sm:text-2xl">{dashboard?.metrics?.[key] ?? "—"}</strong></div><p className="mt-3 text-xs font-semibold text-slate-600">{label}</p></article>)}</section>
     <article className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Estimated average session duration: <strong className="text-slate-900">{duration(dashboard?.metrics?.averageDurationSeconds || 0)}</strong></article>

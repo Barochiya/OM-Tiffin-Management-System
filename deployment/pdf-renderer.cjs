@@ -17,6 +17,10 @@ process.stdin.on('end',async()=>{
    if(!payload.data||typeof payload.data!=='object')throw Error('Invalid report data');
    process.stdout.write(await require('./backend/utils/financialReportPdf')(payload.data,payload.brand || {}));return;
   }
+  if(payload.type==='online-payments'){
+   if(!payload.data||typeof payload.data!=='object')throw Error('Invalid online payment report');
+   process.stdout.write(await require('./backend/utils/onlinePaymentsPdf')(payload.data));return;
+  }
   const designModule=require('./backend/utils/documentDesign');
   if(payload.operation==='validate-design'){process.stdout.write(JSON.stringify(designModule.validate(payload.design,payload.type)));return;}
   if(!['bill','receipt','salary','pg','walk-in'].includes(payload.type)||!payload.data||typeof payload.data!=='object')throw Error('Invalid PDF payload');

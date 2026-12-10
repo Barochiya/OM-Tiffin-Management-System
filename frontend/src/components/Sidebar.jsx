@@ -214,6 +214,10 @@ const closeSidebar = () => {
           <FaMoneyBillWave className="text-green-300" />
           Payments
         </Link>
+            <Link to="/online-payments" onClick={closeSidebar} className={"flex items-center gap-3 rounded-lg px-4 py-3 transition-all " +
+              (location.pathname === "/online-payments" ? "bg-white text-blue-700 font-semibold shadow" : "hover:bg-blue-600")}>
+              <FaMoneyBillWave className="text-cyan-300" />Online Payments
+            </Link>
             <Link to="/document-design" onClick={closeSidebar} className={`flex items-center gap-3 rounded-lg px-4 py-3 transition-all ${(location.pathname === "/document-design") ? "bg-white text-blue-700 font-semibold shadow" : "hover:bg-blue-600"}`}><FaCog />Bill &amp; Receipt Design</Link>
           </div>
         </section>

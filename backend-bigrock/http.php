@@ -6,6 +6,7 @@ final class HttpApplication {
     public function __construct(private readonly Router $router,private readonly ?Webhook $webhook=null,private readonly ?WhatsApp $whatsapp=null,private readonly bool $stagingOrigin=false){}
     public function handle(string $method,string $uri,array $headers,string $raw,array $query=[],array $form=[],array $files=[],array $context=[]):array {
         $headers=array_change_key_case($headers,CASE_LOWER);$method=strtoupper($method);
+        $path = '';
         $response=['Cache-Control'=>'no-store','X-Content-Type-Options'=>'nosniff','Referrer-Policy'=>'same-origin'];
         try {
             $origin=$headers['origin']??null;
@@ -40,15 +41,30 @@ final class HttpApplication {
             }
             $token=null;$authorization=$headers['authorization']??'';
             if($authorization!==''){if(!preg_match('/^Bearer ([A-Za-z0-9._-]+)$/D',$authorization,$match))throw new HttpError(401,'Token Failed');$token=$match[1];}
+            if ($method === 'POST' && in_array(rtrim($path, '/'), ['/api/razorpay/wallet/webhook', '/api/razorpay/bills/webhook'], true)) $context['rawWebhook'] = $raw;
             $data=$this->router->dispatch($method,$path,$query,$body,$token,$headers['idempotency-key']??null,[...$context,'headers'=>$headers]);
             if($data instanceof CsvResponse)return [200,[...$response,'Content-Type'=>'text/csv; charset=utf-8','Content-Disposition'=>'attachment; filename="'.$data->filename.'"'],$data->text];
             [$status,$data]=$data;
+            if($status===204)return [204,$response,''];
             if($data instanceof TextResponse)return [$status,[...$response,'Content-Type'=>'text/plain; charset=utf-8'],$data->text];
             if($data instanceof BinaryResponse)return [$status,[...$response,'Content-Type'=>$data->mime,'Content-Disposition'=>'attachment','Content-Length'=>(string)strlen($data->bytes)],$data->bytes];
             if($data instanceof PdfResponse)return [$status,[...$response,'Content-Type'=>'application/pdf','Content-Disposition'=>'inline; filename="'.$data->filename.'"','Content-Length'=>(string)strlen($data->bytes)],$data->bytes];
+            $this->logSecuritySignal($status, $method, $path);
             return $this->json($status,$response,$data);
-        }catch(HttpError $e){return $this->json($e->status,$response,['success'=>false,'message'=>$e->getMessage(),...$e->details]);}
+        }catch(HttpError $e){$this->logSecuritySignal($e->status,$method,is_string($path)?$path:'');return $this->json($e->status,$response,['success'=>false,'message'=>$e->getMessage(),...$e->details]);}
         catch(\Throwable){return $this->json(500,$response,['success'=>false,'message'=>'Unable to complete request.']);}
+    }
+    private function logSecuritySignal(int $status, string $method, string $path): void {
+        if ($method !== 'POST' || !in_array($status, [400, 401, 403, 409, 423, 429], true)) return;
+        $path = rtrim($path, '/');
+        $signal = match (true) {
+            in_array($path, ['/api/admin/login', '/api/customer-auth/login', '/api/employee-auth/login'], true) => 'LOGIN_REJECTED',
+            preg_match('~^/api/(?:customer-auth|employee-auth)/.+/(?:send-otp|verify-otp)$~D', $path) === 1 => 'OTP_REJECTED',
+            in_array($path, ['/api/razorpay/wallet/webhook', '/api/razorpay/bills/webhook'], true) => 'RAZORPAY_WEBHOOK_REJECTED',
+            str_starts_with($path, '/api/customer-portal/wallet/razorpay/') => 'WALLET_CHECKOUT_REJECTED',
+            default => null,
+        };
+        if ($signal !== null) error_log('OM_TIFFIN_SECURITY '.$signal.' '.$status);
     }
     private function json(int $status,array $headers,mixed $data):array{return [$status,[...$headers,'Content-Type'=>'application/json; charset=utf-8'],json_encode($data,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE)];}
 }

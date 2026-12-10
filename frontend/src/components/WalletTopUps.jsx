@@ -4,7 +4,25 @@ import api from '../services/api';
 import customerApi from '../services/customerAuthService';
 import { getWhatsAppMedia } from '../services/whatsappInboxService';
 
-export default function WalletTopUps({ admin = false }) {
+const razorpayPath = '/customer-portal/wallet/razorpay';
+let checkoutScript;
+
+function loadCheckout() {
+  if (window.Razorpay) return Promise.resolve(window.Razorpay);
+  checkoutScript ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => window.Razorpay ? resolve(window.Razorpay) : reject(new Error('Razorpay Checkout is unavailable.'));
+    script.onerror = () => reject(new Error('Razorpay Checkout could not be loaded.'));
+    document.head.appendChild(script);
+  }).catch(error => {
+    checkoutScript = null;
+    throw error;
+  });
+  return checkoutScript;
+}
+
+export default function WalletTopUps({ admin = false, onCredit }) {
   const client = admin ? api : customerApi;
   const path = admin ? '/wallet-top-ups' : '/customer-portal/wallet/top-ups';
   const [rows, setRows] = useState([]);
@@ -13,6 +31,9 @@ export default function WalletTopUps({ admin = false }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(false);
+  const [mode, setMode] = useState(null);
+  const [gatewayNotice, setGatewayNotice] = useState('');
+  const checkoutActive = useRef(false);
   const request = useRef(null);
   const [proof, setProof] = useState(null);
   const [selectedProof, setSelectedProof] = useState({});
@@ -33,7 +54,11 @@ export default function WalletTopUps({ admin = false }) {
   }, [client, path]);
   useEffect(() => {
     refresh().catch(() => setError('Unable to load top-up requests.'));
-  }, [refresh]);
+    if (!admin) client.get(`${razorpayPath}/status`).then(({ data }) => setMode(data.data.mode)).catch(() => {
+      // Customers on a previous API release still have access to manual recharge.
+      setMode('manual');
+    });
+  }, [admin, client, refresh]);
   async function submit(url, body, onSuccess) {
     setBusy(true);
     setError('');
@@ -79,6 +104,61 @@ export default function WalletTopUps({ admin = false }) {
       return data.data;
     });
   }
+  async function recharge(event) {
+    event.preventDefault();
+    if (checkoutActive.current) return;
+    checkoutActive.current = true;
+    const dialog = event.currentTarget.closest('dialog');
+    const finish = () => {
+      if (dialog?.isConnected && !dialog.open) dialog.showModal();
+      checkoutActive.current = false;
+      setBusy(false);
+    };
+    if (request.current?.amount !== amount) request.current = { amount, requestId: crypto.randomUUID() };
+    setBusy(true);
+    setError('');
+    setGatewayNotice('');
+    const updateAfterCredit = () => {
+      request.current = null;
+      setAmount('');
+      setGatewayNotice('Your wallet recharge was verified.');
+      onCredit?.();
+    };
+    try {
+      const Checkout = await loadCheckout();
+      const { data } = await client.post(`${razorpayPath}/orders`, request.current);
+      const order = data.data;
+      if (order.status === 'credited') {
+        updateAfterCredit();
+        finish();
+        await refresh();
+        return;
+      }
+      const checkout = new Checkout({
+        key: order.keyId, order_id: order.orderId, amount: order.amount, currency: order.currency,
+        name: 'OM Tiffin Service', description: 'Wallet recharge',
+        handler: async (payment) => {
+          try {
+            const verification = await client.post(`${razorpayPath}/orders/${order.requestId}/verify`, payment);
+            if (verification.data.data.status === 'credited') updateAfterCredit();
+            else setGatewayNotice('Payment verification is pending. Your wallet will refresh when the payment is verified.');
+            await refresh();
+          } catch {
+            setGatewayNotice('Payment verification is pending. Check your wallet before trying again.');
+          } finally {
+            finish();
+          }
+        },
+        modal: { ondismiss: finish },
+      });
+      checkout.on('payment.failed', () => setGatewayNotice('Razorpay reported a failed payment. You can retry in Checkout.'));
+      if (dialog?.open) dialog.close();
+      checkout.open();
+    } catch (reason) {
+      setError(reason.response?.data?.message || reason.message || 'Unable to open Razorpay Checkout.');
+      finish();
+    }
+  }
   const money = (paise) => (paise / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
   const refreshRequests = () => refresh().catch(() => setError('Unable to refresh top-ups.'));
   const pendingCount = rows.filter(row => row.status === 'pending').length;
@@ -105,17 +185,19 @@ export default function WalletTopUps({ admin = false }) {
       </dl>
     </header> : <h2 className="text-xl font-semibold text-slate-900">Add money</h2>}
     {notice && <div role="status" className="rounded-lg bg-green-50 p-3 text-green-800">Payment details sent to your WhatsApp. <button type="button" className="underline" onClick={() => setNotice(false)}>Dismiss</button></div>}
+    {gatewayNotice && <p role="status" className="rounded-lg bg-blue-50 p-3 text-blue-900">{gatewayNotice}</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {!admin &&
-      <form onSubmit={create} className="flex flex-wrap items-end gap-2">
+      <form onSubmit={mode === 'gateway' ? recharge : create} className="flex flex-wrap items-end gap-2">
         <label>Amount (₹)<input className="block rounded border p-2" type="number" min="1" max="50000" step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
         {[100, 500, 1000, 2000].map(value => <button key={value} type="button" className="rounded border p-2" onClick={() => setAmount(String(value))}>₹{value}</button>)}
-        <button disabled={busy} className="rounded bg-blue-700 p-2 text-white">Request Payment Details</button>
+        {mode !== 'gateway' && <button disabled={busy || mode === null} className="rounded bg-blue-700 p-2 text-white">Request Payment Details</button>}
+        {['pilot', 'gateway'].includes(mode) && <button type={mode === 'gateway' ? 'submit' : 'button'} onClick={mode === 'pilot' ? recharge : undefined} disabled={busy || Number(amount) < 1 || Number(amount) > 50000} className="rounded bg-blue-700 p-2 text-white">Pay with Razorpay</button>}
       </form>}
     {!admin && <button type="button" className="text-sm text-blue-700 underline" onClick={refreshRequests}>Refresh requests</button>}
     {admin && pendingCount === 0 && <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">No wallet payments awaiting review.</p>}
     {rows.map(row => <article key={row._id} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <p className="font-semibold">{money(row.amountPaise)} · {row.status}</p>
+      <p className="font-semibold">{money(row.amountPaise)} · {row.gateway === 'razorpay' ? (row.gatewayStatus === 'captured' ? 'Razorpay verified' : 'Awaiting payment') : row.status}</p>
       <p className="break-all text-xs">{row._id} · {new Date(row.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
       {admin && <p>{row.name} · {row.userId} · {row.phone}</p>}
       {admin && row.status === 'pending' && <div className="space-y-2">
@@ -127,9 +209,16 @@ export default function WalletTopUps({ admin = false }) {
         {proof?.id === row._id && <><img src={proof.url} alt="Customer WhatsApp screenshot" className="max-h-96 max-w-full object-contain" /><button type="button" onClick={() => setProof(null)}>Close image</button></>}
       </div>}
       {row.reference && <p className="break-words">Payment reference {row.reference}</p>}
+      {admin && row.gatewayOrderId && <p className="break-words">Razorpay order {row.gatewayOrderId}</p>}
+      {admin && row.gatewayEvents?.length > 0 && <details className="text-sm">
+        <summary className="cursor-pointer">Razorpay payment events</summary>
+        <ul className="mt-2 space-y-1">{row.gatewayEvents.map(event => <li key={event._id} className="break-words">
+          {event.event} · {event.paymentId} {event.exceptionId && `· ${event.exceptionId}`}
+        </li>)}</ul>
+      </details>}
       {row.rejectionReason && <p className="break-words">{row.rejectionReason}</p>}
       {row.whatsappStatus && <p className="text-sm">WhatsApp · {row.whatsappStatus}</p>}
-      {!admin && row.status === 'pending' && (!row.whatsappStatus || row.whatsappStatus === 'failed') &&
+      {!admin && mode !== 'gateway' && row.status === 'pending' && (!row.whatsappStatus || row.whatsappStatus === 'failed') &&
         <button type="button" disabled={busy} className="mr-3 rounded border p-2" onClick={() => sendRequest(() => row)}>Retry WhatsApp</button>}
       {admin && row.status === 'pending' && <div className="flex flex-wrap gap-2">
         <input aria-label="Reference (optional) or reason for rejection" placeholder="Reference (optional) or reason for rejection" className="rounded border p-2" value={details[row._id] || ''} onChange={e => setDetails(previous => ({ ...previous, [row._id]: e.target.value }))} />

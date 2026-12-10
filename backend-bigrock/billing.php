@@ -117,8 +117,8 @@ final class Billing {
             return success($this->read->populate($bill,'customer','tiffins'));
         });
     }
-    public function addPayment(array $body,string $actor=''):array {
-        return $this->store->transaction(function()use($body,$actor){
+    public function addPayment(array $body,string $actor='',?array $verifiedGateway=null):array {
+        return $this->store->transaction(function()use($body,$actor,$verifiedGateway){
             $customer=(string)($body['customer']??'');$billId=(string)($body['bill']??'');
             $person=$this->store->get('tiffins',$customer);$bill=$this->store->get('bills',$billId);
             if(!$person)throw new HttpError(404,'Customer not found');if(!$bill)throw new HttpError(404,'Bill not found');
@@ -137,7 +137,8 @@ final class Billing {
             PaymentEvidence::assertUnused($this->store,$reference,$proof);
             $applied=min(Wallet::paise($amount),Wallet::paise($bill['pendingAmount']??0));
             $excess=Wallet::paise($amount)-$applied;
-            $payment=$this->store->put('payments',['__v'=>0,'customer'=>$customer,'bill'=>$billId,'amount'=>$amount,'amountAppliedPaise'=>$applied,'excessWalletCreditPaise'=>$excess,'requestId'=>$key?:null,'approvedBy'=>$actor,'approvedAt'=>gmdate(DATE_ATOM),'paymentMethod'=>$method,'note'=>(string)($body['remark']??''),'transactionId'=>$reference,'proofSha256'=>$proof,'gateway'=>'','paymentDate'=>gmdate('Y-m-d\TH:i:s.000\Z'),'status'=>'Success'],true);
+            if ($verifiedGateway !== null && $excess > 0) throw new HttpError(409, 'Gateway payment exceeds the current bill balance.');
+            $payment=$this->store->put('payments',['__v'=>0,'customer'=>$customer,'bill'=>$billId,'amount'=>$amount,'amountAppliedPaise'=>$applied,'excessWalletCreditPaise'=>$excess,'requestId'=>$key?:null,'approvedBy'=>$actor,'approvedAt'=>gmdate(DATE_ATOM),'paymentMethod'=>$method,'note'=>(string)($body['remark']??''),'transactionId'=>$reference,'proofSha256'=>$proof,'gateway'=>$verifiedGateway===null?'':'Razorpay','paymentDate'=>$verifiedGateway['capturedAt']??gmdate('Y-m-d\TH:i:s.000\Z'),'status'=>'Success',...($verifiedGateway===null?[]:['gatewayPaymentId'=>$verifiedGateway['paymentId'],'gatewayLinkId'=>$verifiedGateway['linkId']])],true);
             $paid=Wallet::paise($bill['paidAmount']??0)+$applied;if(!(new Wallet($this->store))->account($customer))$person['advanceBalance']=(Wallet::paise($person['advanceBalance']??0)+$excess)/100.0;
             $bill['directPaymentsAppliedPaise']=(int)($bill['directPaymentsAppliedPaise']??0)+$applied;
             $bill['paidAmount']=min($paid,Wallet::paise($bill['totalAmount']))/100.0;$bill['pendingAmount']=max(0,(Wallet::paise($bill['totalAmount'])-$paid)/100.0);$bill['status']=$bill['pendingAmount']<=0?'Paid':($bill['paidAmount']>0?'Partial':'Pending');

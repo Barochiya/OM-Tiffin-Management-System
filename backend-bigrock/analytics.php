@@ -5,14 +5,51 @@ namespace OMT;
 final class CsvResponse {public function __construct(public readonly string $text,public readonly string $filename){}}
 
 final class VisitorAnalytics {
-    private ?\PDO $pdo=null;private ?string $unavailable=null;
-    public function __construct(private readonly array $settings,private readonly Store $businessStore){
-        if(empty($settings['analytics']['enabled']))return;
-        try{$this->pdo=analyticsDb($settings);$this->validateSecrets();}catch(\Throwable $e){$this->unavailable='Visitor analytics storage is unavailable.';error_log('OM_TIFFIN_ANALYTICS_UNAVAILABLE');}
+    private const COLLECTION = 'analyticssettings';
+    private const SETTINGS_ID = '000000000000000000000001';
+    private ?\PDO $pdo = null;
+
+    public function __construct(private readonly array $settings,private readonly Store $businessStore) {}
+
+    public function trackingStatus(): array {
+        return success(['enabled' => $this->trackingEnabled()]);
+    }
+
+    public function trackingSettings(): array {
+        $setting = $this->businessStore->get(self::COLLECTION, self::SETTINGS_ID);
+        $history = sorted($this->businessStore->all('analyticssettingchanges'), ['changedAt' => -1]);
+        return success([
+            'enabled' => $setting['enabled'] ?? !empty($this->settings['analytics']['enabled']),
+            'history' => array_map(fn($change) => only($change, ['enabled', 'changedAt', 'admin']), $history),
+        ]);
+    }
+
+    public function updateTracking(array $body, array $admin): array {
+        if (!is_bool($body['enabled'] ?? null)) throw new HttpError(400, 'Select whether visitor tracking is enabled.');
+        $enabled = $body['enabled'];
+        if ($enabled) $this->requireAvailable();
+        $this->businessStore->transaction(function () use ($enabled, $admin) {
+            $existing = $this->businessStore->get(self::COLLECTION, self::SETTINGS_ID);
+            if ($enabled === ($existing['enabled'] ?? !empty($this->settings['analytics']['enabled']))) return;
+            $this->businessStore->prepareCollections([self::COLLECTION, 'analyticssettingchanges']);
+            $this->businessStore->put(self::COLLECTION, ['_id' => self::SETTINGS_ID, 'enabled' => $enabled], $existing === null);
+            $this->businessStore->put('analyticssettingchanges', [
+                'enabled' => $enabled,
+                'changedAt' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.v\Z'),
+                'admin' => $admin['username'] ?? $admin['_id'],
+            ], true);
+        });
+        return $this->trackingSettings();
+    }
+
+    private function trackingEnabled(): bool {
+        return $this->businessStore->get(self::COLLECTION, self::SETTINGS_ID)['enabled']
+            ?? !empty($this->settings['analytics']['enabled']);
     }
     public function track(array $body,array $context,?array $customer):array {
-        if(empty($this->settings['analytics']['enabled'])||!$this->pdo)return [204,[]];
+        if (!$this->trackingEnabled()) return [204, []];
         try{
+            $this->requireAvailable();
             $session=$this->text($body['sessionId']??'',64,'session');$visitor=$this->text($body['visitorId']??'',64,'visitor');
             if(!preg_match('/^[A-Za-z0-9_-]{16,64}$/D',$session)||!preg_match('/^[A-Za-z0-9_-]{16,64}$/D',$visitor))throw new HttpError(400,'Invalid analytics identity.');
             $page=$this->path($body['page']??'/');$entry=$this->path($body['entryPage']??$page);$headers=$context['headers']??[];
@@ -31,20 +68,20 @@ final class VisitorAnalytics {
             $duplicate=$current&&$current['last_page']===$page&&strtotime($current['last_activity'])>=time()-30;
             if(!$duplicate)$this->pdo->prepare('INSERT INTO visitor_pageviews(session_id,path,visited_at) VALUES(?,?,?)')->execute([$session,$page,$now]);
             $this->pdo->commit();
-            if(random_int(1,100)===1)$this->purge();
-        }catch(HttpError $e){if($this->pdo?->inTransaction())$this->pdo->rollBack();throw $e;}
+        }catch(HttpError $e){if($this->pdo?->inTransaction())$this->pdo->rollBack();if($e->status!==503)throw $e;}
         catch(\Throwable){if($this->pdo?->inTransaction())$this->pdo->rollBack();error_log('OM_TIFFIN_ANALYTICS_TRACK_FAILED');}
         return [204,[]];
     }
     public function dashboard(array $query,array $admin):array {
         $this->requireAvailable();$from=$this->date($query['from']??null,false);$to=$this->date($query['to']??null,true);$conditions=[];$args=[];if($from){$conditions[]='first_seen>=?';$args[]=$from;}if($to){$conditions[]='first_seen<=?';$args[]=$to;}$range=$conditions?' WHERE '.implode(' AND ',$conditions):'';$andRange=$conditions?' AND '.implode(' AND ',$conditions):'';$pageRange=str_replace('first_seen','visited_at',$range);
         $one=function(string $sql,array $params=[]) { $q=$this->pdo->prepare($sql);$q->execute($params);return $q->fetchColumn();};
-        $today="DATE(CONVERT_TZ(first_seen,'+00:00','+05:30'))=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+05:30'))";
+        $dayStart="CAST(DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+05:30')) AS DATETIME) - INTERVAL 330 MINUTE";
+        $today="first_seen >= ($dayStart) AND first_seen < ($dayStart + INTERVAL 1 DAY)";
         $metrics=[
             'todayVisits'=>(int)$one("SELECT COUNT(*) FROM visitor_sessions WHERE $today"),
             'todayUnique'=>(int)$one("SELECT COUNT(DISTINCT visitor_hash) FROM visitor_sessions WHERE $today"),
             'active'=>(int)$one('SELECT COUNT(*) FROM visitor_sessions WHERE last_activity>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE)'),
-            'yesterday'=>(int)$one("SELECT COUNT(*) FROM visitor_sessions WHERE DATE(CONVERT_TZ(first_seen,'+00:00','+05:30'))=DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+05:30')),INTERVAL 1 DAY)"),
+            'yesterday'=>(int)$one("SELECT COUNT(*) FROM visitor_sessions WHERE first_seen >= ($dayStart - INTERVAL 1 DAY) AND first_seen < ($dayStart)"),
             'week'=>(int)$one('SELECT COUNT(*) FROM visitor_sessions WHERE first_seen>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY)'),
             'month'=>(int)$one('SELECT COUNT(*) FROM visitor_sessions WHERE first_seen>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY)'),
             'new'=>(int)$one('SELECT COUNT(*) FROM visitor_sessions WHERE is_returning=0'.$andRange,$args),
@@ -56,7 +93,7 @@ final class VisitorAnalytics {
             'desktop'=>(int)$one("SELECT COUNT(*) FROM visitor_sessions WHERE device_category='Desktop'".$andRange,$args),
             'averageDurationSeconds'=>(int)$one('SELECT COALESCE(AVG(TIMESTAMPDIFF(SECOND,first_seen,last_activity)),0) FROM visitor_sessions'.$range,$args)
         ];
-        return [200,['success'=>true,'enabled'=>true,'fullIpAuthorized'=>$this->canFullIp($admin),'metrics'=>$metrics,'devices'=>$this->group('device_category',$range,$args),'browsers'=>$this->group('browser_name',$range,$args),'operatingSystems'=>$this->group('os_name',$range,$args),'daily'=>$this->traffic('DATE(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'))','day',30,$pageRange,$args),'hourly'=>$this->traffic('HOUR(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'))','hour',24,$pageRange,$args),'monthly'=>$this->traffic('DATE_FORMAT(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'),\'%Y-%m\')','month',12,$pageRange,$args),'pages'=>$this->pages($pageRange,$args)]];
+        return [200,['success'=>true,'enabled'=>$this->trackingEnabled(),'fullIpAuthorized'=>$this->canFullIp($admin),'metrics'=>$metrics,'devices'=>$this->group('device_category',$range,$args),'browsers'=>$this->group('browser_name',$range,$args),'operatingSystems'=>$this->group('os_name',$range,$args),'daily'=>$this->traffic('DATE(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'))','day',30,$pageRange,$args),'hourly'=>$this->traffic('HOUR(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'))','hour',24,$pageRange,$args),'monthly'=>$this->traffic('DATE_FORMAT(CONVERT_TZ(visited_at,\'+00:00\',\'+05:30\'),\'%Y-%m\')','month',12,$pageRange,$args),'pages'=>$this->pages($pageRange,$args)]];
     }
     public function logs(array $query,array $admin,bool $export=false):array|CsvResponse {
         $this->requireAvailable();$page=max(1,(int)($query['page']??1));$limit=$export?10000:min(100,max(10,(int)($query['limit']??25)));$where=[];$args=[];
@@ -78,8 +115,18 @@ final class VisitorAnalytics {
     private function group(string $column,string $range,array $args):array {$q=$this->pdo->prepare("SELECT $column label,COUNT(*) value FROM visitor_sessions$range GROUP BY $column ORDER BY value DESC LIMIT 12");$q->execute($args);return $q->fetchAll(\PDO::FETCH_ASSOC);}
     private function traffic(string $expression,string $label,int $limit,string $range,array $args):array {$q=$this->pdo->prepare("SELECT $expression `$label`,COUNT(*) value FROM visitor_pageviews$range GROUP BY $expression ORDER BY `$label` DESC LIMIT $limit");$q->execute($args);return array_reverse($q->fetchAll(\PDO::FETCH_ASSOC));}
     private function pages(string $range,array $args):array {$q=$this->pdo->prepare('SELECT path label,COUNT(*) value FROM visitor_pageviews'.$range.' GROUP BY path ORDER BY value DESC LIMIT 12');$q->execute($args);return $q->fetchAll(\PDO::FETCH_ASSOC);}
-    private function purge():void {$days=max(7,min(730,(int)($this->settings['analytics']['retentionDays']??180)));$this->pdo->prepare('DELETE FROM visitor_sessions WHERE last_activity<DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)')->execute([$days]);}
-    private function requireAvailable():void {if(empty($this->settings['analytics']['enabled']))throw new HttpError(503,'Visitor analytics is disabled.');if(!$this->pdo)throw new HttpError(503,$this->unavailable??'Visitor analytics storage is unavailable.');}
+    private function requireAvailable(): void {
+        if ($this->pdo !== null) return;
+        try {
+            $this->validateSecrets();
+            $settings = $this->settings;
+            $settings['analytics']['enabled'] = true;
+            $this->pdo = analyticsDb($settings);
+        } catch (\Throwable) {
+            error_log('OM_TIFFIN_ANALYTICS_UNAVAILABLE');
+            throw new HttpError(503, 'Visitor analytics storage is unavailable.');
+        }
+    }
     private function validateSecrets():void {foreach(['ipEncryptionKey','ipHashKey','visitorHashKey']as $key)if(strlen((string)($this->settings['analytics'][$key]??''))<32)throw new \RuntimeException('Analytics secrets are not configured');}
     private function canFullIp(array $admin):bool {return in_array($admin['_id']??'',(array)($this->settings['analytics']['fullIpAdminIds']??[]),true);}
     private function hashValue(string $value,string $key):string {return hash_hmac('sha256',$value,(string)$this->settings['analytics'][$key]);}
@@ -90,7 +137,15 @@ final class VisitorAnalytics {
     private function resolution(mixed $value):string {return preg_match('/^\d{2,5}x\d{2,5}$/D',(string)$value)?(string)$value:'Unknown';}
     private function date(mixed $value,bool $end):?string {if($value===null||$value==='')return null;$date=\DateTimeImmutable::createFromFormat('!Y-m-d',(string)$value,new \DateTimeZone('Asia/Kolkata'));if(!$date||$date->format('Y-m-d')!==$value)throw new HttpError(400,'Invalid date range.');if($end)$date=$date->modify('+1 day -1 millisecond');return $date->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s.v');}
     private function ist(string $value):string {return (new \DateTimeImmutable($value))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('Y-m-d H:i:s');}
-    private function csv(array $fields):string {return implode(',',array_map(fn($v)=>'"'.str_replace('"','""',(string)$v).'"',$fields))."\r\n";}
+    private function csv(array $fields): string {
+        return implode(',', array_map(static function ($value) {
+            $text = (string)$value;
+            if (preg_match('/^[\p{Z}\p{Cc}\p{Cf}]*[=+@\-]/u', $text) || preg_match('/^[\t\r\n]/', $text)) {
+                $text = "'".$text;
+            }
+            return '"'.str_replace('"', '""', $text).'"';
+        }, $fields))."\r\n";
+    }
     public static function maskIp(string $ip):string {if(filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)){$p=explode('.',$ip);return $p[0].'.'.$p[1].'.***.***';}if(filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_IPV6)){$p=explode(':',$ip);return implode(':',array_slice($p,0,2)).':****:****';}return 'Unknown';}
     public static function parseUserAgent(string $ua):array {$browser='Unknown';$version='';foreach(['Edg/'=>'Edge','OPR/'=>'Opera','Chrome/'=>'Chrome','Firefox/'=>'Firefox','Version/'=>'Safari']as $needle=>$name)if(($p=strpos($ua,$needle))!==false){$browser=$name;preg_match('/'.preg_quote($needle,'/').'([\d.]+)/',$ua,$m);$version=$m[1]??'';break;}$os=str_contains($ua,'Android')?'Android':(preg_match('/iPhone|iPad/',$ua)?'iOS':(str_contains($ua,'Windows')?'Windows':(str_contains($ua,'Mac OS')?'macOS':(str_contains($ua,'Linux')?'Linux':'Unknown'))));$device=preg_match('/iPad|Tablet/i',$ua)?'Tablet':(preg_match('/Mobile|Android|iPhone/i',$ua)?'Mobile':'Desktop');return compact('browser','version','os','device');}
     public static function clientIp(string $remote,string $forwarded,array $trusted):string {$remote=trim($remote);if(!filter_var($remote,FILTER_VALIDATE_IP))return 'Unknown';if(!self::inCidrs($remote,$trusted)||$forwarded==='')return $remote;$chain=array_values(array_filter(array_map('trim',explode(',',$forwarded)),fn($v)=>filter_var($v,FILTER_VALIDATE_IP)));$chain[]=$remote;for($i=count($chain)-1;$i>=0;$i--)if(!self::inCidrs($chain[$i],$trusted))return $chain[$i];return $chain[0]??$remote;}

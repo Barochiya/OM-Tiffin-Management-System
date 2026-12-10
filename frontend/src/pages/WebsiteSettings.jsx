@@ -1,5 +1,7 @@
 import {Link} from "react-router-dom";
-﻿import { useEffect, useState } from "react";
+import VisitorTrackingSettings from "../components/VisitorTrackingSettings";
+import AutomaticBillPaymentSettings from "../components/AutomaticBillPaymentSettings";
+import { useEffect, useState } from "react";
 import {
   FaGlobe,
   FaList,
@@ -198,6 +200,9 @@ const WebsiteSettings = () => {
       )}
       <Link to="/document-design" className="block rounded-xl bg-white border border-slate-200 p-4 font-semibold text-emerald-800">Bill &amp; Receipt Design →</Link>
       {/* Website */}
+      <VisitorTrackingSettings />
+      <AutomaticBillPaymentSettings />
+
       <section className="space-y-3">
         <div>
           <h2 className="text-xl font-bold text-slate-800">

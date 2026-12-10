@@ -64,7 +64,11 @@ async function services(apiUrl) {
     requests.push({ method: config.method, url: new URL(axios.getUri(config), 'http://audit.local').pathname, authorization: config.headers.get('Authorization') });
     return { data: { success: true }, status: 200, statusText: 'OK', headers: {}, config };
   };
-  const context = vm.createContext({ console, crypto: webcrypto, setTimeout: () => 0, clearTimeout: () => {}, document: { body: { dataset: {} } }, sessionStorage: { getItem: key => storage.get(key), removeItem: key => storage.delete(key) }, window: { location: { href: '' } } });
+  const fetch = async (url, options) => {
+    requests.push({ method: 'get', url: new URL(url, 'http://audit.local').pathname, authorization: options?.headers?.Authorization });
+    return { ok: true, json: async () => ({ data: { enabled: true } }) };
+  };
+  const context = vm.createContext({ console, crypto: webcrypto, fetch, setTimeout: () => 0, clearTimeout: () => {}, document: { body: { dataset: {} } }, sessionStorage: { getItem: key => storage.get(key), removeItem: key => storage.delete(key) }, window: { location: { href: '' } } });
   const modules = new Map();
   async function load(file) {
     if (modules.has(file)) return modules.get(file);
@@ -106,7 +110,8 @@ async function services(apiUrl) {
         assert(hasRoute(app._router.stack,req.method,req.url) || hasPhpRoute(req.method,req.url), name+' has no backend route: '+req.method+' '+req.url);
         assert(!req.url.includes('/api/api/'),name+' duplicated API prefix');
         const customer = file === 'customerAuthService.js' || file === 'customerModificationService.js';
-        assert.equal(req.authorization,customer?'Bearer audit-customer-token':'Bearer audit-admin-token',name+' token');
+        const publicStatus = name === 'getVisitorTrackingStatus';
+        assert.equal(req.authorization,publicStatus ? undefined : customer ? 'Bearer audit-customer-token' : 'Bearer audit-admin-token',name+' token');
       }
     }
     return requests.length;

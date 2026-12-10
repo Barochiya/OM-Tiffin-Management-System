@@ -50,6 +50,19 @@ final class OutboxWorker {
             // Claim commits BEFORE HTTP. A crash or ambiguous provider response must never auto-resend.
             try{
                 $eligible=true;
+                if (($payload['templateName'] ?? null) === 'om_tiffin_bill_pay_online') {
+                    require_once __DIR__.'/razorpay-bills.php';
+                    require_once __DIR__.'/wallet.php';
+                    $bill = $this->store->get('bills', $payload['documentId']);
+                    $person = $bill ? $this->store->get('tiffins', $bill['customer']) : null;
+                    if (!RazorpayBills::notificationModeEnabled($this->store, $this->settings)
+                        || !$bill || !empty($bill['carriedForward']) || ($bill['status'] ?? '') === 'Cancelled'
+                        || Wallet::paise($bill['pendingAmount'] ?? 0) !== $payload['payOnlineAmountPaise']
+                        || ($person['phone'] ?? null) !== $payload['to'] || $payload['payOnlineExpiry'] <= time()) {
+                        $this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Bill payment link changed before delivery.']));
+                        $outcomes[$key]='cancelled';continue;
+                    }
+                }
                 if(($payload['documentType']??null)==='receipt'){
                     $receiptPayment=$this->store->get('payments',(string)($payload['documentId']??''));
                     if($receiptPayment&&($receiptPayment['status']??'Success')!=='Success')throw new \RuntimeException('Payment is no longer approved');

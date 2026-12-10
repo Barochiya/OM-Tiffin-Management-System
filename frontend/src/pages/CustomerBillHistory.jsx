@@ -1,6 +1,7 @@
 import { House, CreditCard, LogOut, Megaphone, Inbox, MessageCircle, FileText, Download, ChartColumn, UtensilsCrossed } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import BillPaymentButton, { useBillPaymentMode } from "../components/BillPaymentButton";
 import {
   getCustomerBills,
   downloadCustomerBillPdf,
@@ -9,6 +10,7 @@ import {
 
 const CustomerBillHistory = () => {
   const navigate = useNavigate();
+  const onlinePayment = useBillPaymentMode();
 
   const [bills, setBills] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -320,6 +322,7 @@ const CustomerBillHistory = () => {
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 mt-4">
+                      {onlinePayment && <div className="col-span-2"><BillPaymentButton bill={bill} enabled={onlinePayment} /></div>}
                       <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
                         <p className="text-xs text-slate-400 font-semibold">
                           Period
@@ -546,6 +549,7 @@ const CustomerBillHistory = () => {
                                   </>
                                 )}
                               </button>
+                              <BillPaymentButton bill={bill} enabled={onlinePayment} />
                             </div>
                           </td>
                         </tr>

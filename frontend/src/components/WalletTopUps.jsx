@@ -5,6 +5,7 @@ import customerApi from '../services/customerAuthService';
 import { getWhatsAppMedia } from '../services/whatsappInboxService';
 
 const razorpayPath = '/customer-portal/wallet/razorpay';
+const closedGatewayOutcomes = ['failed', 'refunded', 'cancelled', 'expired'];
 const presets = [100, 500, 1000, 2000];
 const statusLabels = {
   awaiting: 'Awaiting payment', verifying: 'Payment verification pending',
@@ -84,8 +85,9 @@ export default function WalletTopUps({ admin = false, onCredit }) {
       setMode('manual');
     });
   }, [admin, client, refresh]);
-  const unresolved = activeOrder || (mode === 'pilot' && pilotRequestId !== undefined
-    ? pilotRequestId : rows.find(row => row.gateway === 'razorpay' && row.status === 'gateway_pending')?._id);
+  const pendingOrder = rows.find(row => row.gateway === 'razorpay' && row.status === 'gateway_pending'
+    && !closedGatewayOutcomes.includes(row.gatewayOutcome));
+  const unresolved = activeOrder || (mode === 'pilot' && pilotRequestId !== undefined ? pilotRequestId : pendingOrder?._id);
   const markCredited = useCallback(id => {
     if (credited.current.has(id)) return;
     credited.current.add(id);
@@ -105,10 +107,16 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     }
     try {
       const { data } = await client.post(razorpayPath + '/orders/' + id + '/status-check', {});
-      if (data.data.status === 'credited') markCredited(id);
-      else if (announce) setGatewayNotice(statusLabels[data.data.status] || pendingMessage);
+      const status = data.data.status;
+      if (status === 'credited') markCredited(id);
+      else if (closedGatewayOutcomes.includes(status)) {
+        setActiveOrder(previous => previous === id ? null : previous);
+        setPilotRequestId(previous => previous === id ? null : previous);
+        gatewayRequest.current = null;
+        setGatewayNotice(statusLabels[status]);
+      } else if (announce) setGatewayNotice(statusLabels[status] || pendingMessage);
       await refresh();
-      return data.data.status;
+      return status;
     } catch {
       if (announce) setGatewayNotice(pendingMessage);
     } finally {

@@ -98,6 +98,22 @@ $cutover = new OMT\WalletTopUps($store, $wallet, [...$settings, 'razorpayWallet'
 denied(fn() => $cutover->create($customer, $input), 409);
 denied(fn() => $cutover->sendQr($customer, $id), 409);
 
+$regular = $settings;
+$regular['razorpayWallet'] = [...$settings['razorpayWallet'], 'mode'=>'gateway', 'environment'=>'live',
+    'keyId'=>'rzp_live_Synthetic', 'liveVerified'=>true];
+$older = $store->put('wallettopups', ['customer'=>$customer,'status'=>'gateway_pending','gateway'=>'razorpay',
+    'gatewayEnvironment'=>'live','gatewayAccountId'=>'acc_Fixture','gatewayOrderId'=>'order_Older',
+    'gatewayOutcome'=>'failed','pilotAuthorizationId'=>str_repeat('e',24),'amountPaise'=>100,
+    'gatewayRequestIds'=>['33333333-3333-4333-8333-333333333333']], true);
+$alwaysOn = new OMT\RazorpayWallet($store, $wallet, $cutover, $regular, $transport);
+denied(fn() => $alwaysOn->create($customer, ['amount'=>'1','requestId'=>$older['gatewayRequestIds'][0]]), 409);
+$fresh = $alwaysOn->create($customer, ['amount'=>'100','requestId'=>'44444444-4444-4444-8444-444444444444'])[1]['data'];
+check($fresh['requestId'] !== $older['_id'] && isset($fresh['keyId']), 'Closed pilot does not prevent a new regular recharge');
+check($store->get('wallettopups',$older['_id']) === $older, 'Closed pilot remains available for historical reconciliation');
+$freshRow = $store->get('wallettopups',$fresh['requestId']);
+$store->put('wallettopups',[...$freshRow,'gatewayOutcome'=>'refund_pending']);
+denied(fn() => $alwaysOn->create($customer,['amount'=>'500','requestId'=>'55555555-5555-4555-8555-555555555555']),409);
+
 $pilotStore = new WalletStore();
 $pilotWallet = new OMT\Wallet($pilotStore);
 $pilotStore->put('tiffins', ['_id'=>$customer,'customerName'=>'Synthetic pilot','phone'=>'9999999999']);

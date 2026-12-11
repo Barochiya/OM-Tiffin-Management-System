@@ -1,6 +1,6 @@
-import { UtensilsCrossed, Wallet } from "lucide-react";
+import { Bell, ClipboardList, CreditCard, SlidersHorizontal, UtensilsCrossed, Wallet } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import logo from "../assets/logo-screen.webp";
 import {
   getCustomerMealHistory,
@@ -10,11 +10,14 @@ import {
 import useCustomerAutoRefresh from "../customer/hooks/useCustomerAutoRefresh";
 import CustomerModificationRequest from "../customer/components/CustomerModificationRequest";
 import CustomerRankingCard from "../components/CustomerRankingCard";
+import CustomerOverview from "../customer/components/CustomerOverview";
+import { currentBillingPeriod } from "../services/billingCycle";
 const WalletDialog = lazy(() => import("../components/WalletDialog"));
 const CustomerDashboard = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const now = new Date();
+  const billing = currentBillingPeriod(now);
   const [customer, setCustomer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -84,6 +87,13 @@ const CustomerDashboard = () => {
     };
   }, [loadDashboard]);
   useEffect(() => { if (new URLSearchParams(location.search).get("wallet") === "open") setWalletOpen(true); }, [location.search]);
+  const closeWallet = () => {
+    setWalletOpen(false);
+    const params = new URLSearchParams(location.search);
+    if (!params.has("wallet")) return;
+    params.delete("wallet");
+    navigate({ search: params.toString(), hash: location.hash }, { replace: true, preventScrollReset: true });
+  };
   useCustomerAutoRefresh(loadDashboard);
   const handleManualRefresh = async () => {
     await loadDashboard({ showLoader: true });
@@ -181,7 +191,7 @@ const CustomerDashboard = () => {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="rounded-xl bg-red-500 hover:bg-red-600 px-3 sm:px-4 py-2.5 text-sm font-semibold transition shadow-sm"
+                className="cp-dashboard-logout rounded-xl bg-red-500 hover:bg-red-600 px-3 sm:px-4 py-2.5 text-sm font-semibold transition shadow-sm"
               >
                 Logout
               </button>
@@ -190,81 +200,33 @@ const CustomerDashboard = () => {
         </div>
       </header>
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-        {/* Welcome */}
-        <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-white via-white to-blue-50 border border-slate-200 shadow-sm">
-          <div className="absolute -right-20 -top-20 w-56 h-56 rounded-full bg-blue-100/60 blur-2xl" />
-          <div className="relative p-5 sm:p-7">
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-              <div className="min-w-0">
-                <div className="inline-flex items-center gap-2 rounded-full bg-blue-50 border border-blue-100 px-3 py-1 text-xs font-bold text-blue-700 uppercase tracking-wide">
-                  <span className="w-2 h-2 rounded-full bg-blue-600" />
-                  Customer Portal
-                </div>
-                <h2 className="mt-4 text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-slate-900">
-                  Welcome, {customer?.customerName || "Customer"}
-                </h2>
-                <p className="mt-2 text-slate-500">
-                  Manage your tiffin service and view your meal records.
-                </p>
-                <div className="flex flex-wrap items-center gap-2 mt-4">
-                  <span className="inline-flex items-center rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700">
-                    ID: {customer?.barcode || "—"}
-                  </span>
-                  <span className="inline-flex items-center rounded-lg bg-blue-100 px-3 py-1.5 text-sm font-semibold text-blue-700">
-                    {customer?.mealType || "Meal Type —"}
-                  </span>
-                  <span className="inline-flex items-center rounded-lg bg-emerald-50 border border-emerald-100 px-3 py-1.5 text-sm font-semibold text-emerald-700">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 mr-2" />
-                    {customer?.status || "Active"}
-                  </span>
-                </div>
-              </div>
-              <div className="w-full lg:w-auto lg:min-w-[230px] rounded-2xl bg-white border border-slate-200 shadow-sm p-5">
-                <p className="text-xs uppercase tracking-wider font-bold text-slate-400">
-                  Current Billing Cycle
-                </p>
-                <p className="mt-2 text-xl font-bold text-slate-900">
-                  {cycle === "1" ? "1st – 15th" : "16th – End"}
-                </p>
-                <p className="text-sm text-slate-500 mt-1">
-                  {monthName} {year}
-                </p>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-6">
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
-                <p className="text-xs uppercase tracking-wide font-bold text-slate-400">
-                  Phone
-                </p>
-                <p className="mt-1 font-semibold text-slate-800 break-all">
-                  {customer?.phone || "—"}
-                </p>
-              </div>
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
-                <p className="text-xs uppercase tracking-wide font-bold text-slate-400">
-                  Address
-                </p>
-                <p className="mt-1 font-semibold text-slate-800 whitespace-pre-line">
-                  {customer?.address || "—"}
-                </p>
-              </div>
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
-                <p className="text-xs uppercase tracking-wide font-bold text-slate-400">
-                  Last Updated
-                </p>
-                <p className="mt-1 font-semibold text-slate-800">
-                  {formatUpdatedTime()}
-                </p>
-                <p className="text-xs text-slate-400 mt-1">
-                  Auto refresh: every 5 minutes
-                </p>
-              </div>
-            </div>
+        <section className="cp-welcome" aria-label="Customer overview">
+          <div>
+            <p>Your tiffin service</p>
+            <h2>Welcome, {customer?.customerName || "Customer"}</h2>
+            <ul>
+              {customer?.barcode && <li>{customer.barcode}</li>}
+              {customer?.mealType && <li>{customer.mealType}</li>}
+              {customer?.status && <li>{customer.status}</li>}
+            </ul>
+          </div>
+          <div className="cp-cycle">
+            <p>Current billing cycle</p>
+            <strong>{new Date(billing.year, billing.month - 1, 1).toLocaleString("en-IN", { month: "long" })} {billing.year}</strong>
+            <p>{billing.cycle === "1" ? "1st – 15th" : "16th – End"}</p>
           </div>
         </section>
-        <CustomerRankingCard />
+        <nav className="cp-action-grid" aria-label="Quick actions">
+          <button type="button" onClick={() => setWalletOpen(true)}><Wallet size={19} aria-hidden="true" /> Wallet &amp; recharge</button>
+          <Link to="/customer/bills"><ClipboardList size={19} aria-hidden="true" /> Bills</Link>
+          <a href="#customer-modifications"><SlidersHorizontal size={19} aria-hidden="true" /> Modify tiffin</a>
+          <Link to="/customer/tiffin-plan"><UtensilsCrossed size={19} aria-hidden="true" /> Tiffin plan</Link>
+          <Link to="/customer/payments"><CreditCard size={19} aria-hidden="true" /> Payments</Link>
+          <Link to="/customer/announcements"><Bell size={19} aria-hidden="true" /> Announcements</Link>
+        </nav>
+        <CustomerOverview walletOpen={walletOpen} />
         {/* Meal Summary */}
-        {walletOpen && <Suspense fallback={<p role="status" className="p-4">Loading wallet…</p>}><WalletDialog onClose={() => setWalletOpen(false)} /></Suspense>}
+        {walletOpen && <Suspense fallback={<p role="status" className="p-4">Loading wallet…</p>}><WalletDialog onClose={closeWallet} /></Suspense>}
         <section>
           <div className="flex items-end justify-between gap-4 mb-4">
             <div>
@@ -327,7 +289,7 @@ const CustomerDashboard = () => {
             </div>
           </div>
         </section>
-        <CustomerModificationRequest />      {/* Meal History */}
+        <section id="customer-modifications" aria-label="Tiffin modification"><CustomerModificationRequest /></section>      {/* Meal History */}
         <section className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="p-5 sm:p-6 border-b border-slate-100">
             <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5">
@@ -572,6 +534,7 @@ const CustomerDashboard = () => {
             </>
           )}
         </section>
+        <CustomerRankingCard />
         {/* Footer Status */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-1 pb-3">
           <p className="text-xs text-slate-400">
@@ -587,17 +550,3 @@ const CustomerDashboard = () => {
   );
 };
 export default CustomerDashboard;
-
-
-
-
-
-
-
-
-
-
-
-
-
-

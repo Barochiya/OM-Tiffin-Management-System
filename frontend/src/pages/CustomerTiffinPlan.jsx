@@ -97,7 +97,7 @@ const CustomerTiffinPlan = () => {
       <div className="max-w-5xl mx-auto">
         <div className="bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
           {/* Header */}
-          <div className="px-5 py-6 sm:px-8 border-b border-slate-200">
+          <div className="cp-page-heading px-5 py-6 sm:px-8 border-b border-slate-200">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
                 <p className="text-sm font-semibold text-blue-600">

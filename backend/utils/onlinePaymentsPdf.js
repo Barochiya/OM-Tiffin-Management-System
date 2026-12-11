@@ -16,9 +16,11 @@ function transactionRow(row) {
     lines(time(row.paymentDate), row.customerName || 'Customer name unavailable', row.customer),
     lines(label(row.purpose), row.billNumber || row.reference, label(row.method)),
     lines(row.paymentId, row.orderId, row.linkId, row.referenceMasked && 'Bank ref ' + row.referenceMasked),
-    lines('Attempted ' + currency(row.amountPaise), 'Captured ' + currency(row.capturedPaise), 'Refunded ' + currency(row.refundedPaise)),
+    lines('Attempted ' + currency(row.amountPaise), 'Captured ' + currency(row.capturedPaise), 'Payment-reported refunds ' + currency(row.refundedPaise),
+      'Processed refunds ' + currency(row.processedRefundPaise)),
     lines('Fee ex GST ' + currency(row.feeExcludingTaxPaise), 'GST ' + currency(row.taxPaise), 'Total fee ' + currency(row.feePaise), 'Net ' + currency(row.expectedNetPaise)),
-    lines(label(row.status), 'Settlement ' + label(row.settlementStatus), 'Allocation ' + label(row.allocation), row.providerErrorReason && 'Reason ' + label(row.providerErrorReason)),
+    lines('Payment ' + label(row.paymentStatus ?? row.status), 'Refund ' + label(row.refundStatus),
+      'Settlement ' + label(row.settlementStatus), 'Allocation ' + label(row.allocation), row.providerErrorReason && 'Reason ' + label(row.providerErrorReason)),
   ];
 }
 
@@ -83,7 +85,7 @@ module.exports = function onlinePaymentsPdf(report) {
     const widths = settlement ? [145, 123, 133, 123, 145, contentWidth - 669] : [132, 114, 137, 125, 125, contentWidth - 633];
     const headings = settlement
       ? ['Settlement / UTR', 'Settlement dates (IST)', 'Gross / deductions', 'Gateway charges', 'Contribution / bank', 'Status']
-      : ['Date (IST) / customer', 'Purpose / reference', 'Razorpay IDs / bank ref', 'Payment amounts', 'Fees / net proceeds', 'Payment / settlement'];
+      : ['Date (IST) / customer', 'Purpose / reference', 'Razorpay IDs / bank ref', 'Payment amounts', 'Fees / net proceeds', 'Payment / refund / settlement'];
     let y = summary(header());
     function tableHeader() {
       doc.rect(left, y, contentWidth, 23).fill(navy);
@@ -124,6 +126,11 @@ module.exports = function onlinePaymentsPdf(report) {
               cells[part % 4] = lines(cells[part % 4], id);
               return cells;
             }, ['', '', '', ''])], true);
+          }
+        } else {
+          for (const refund of row.refunds ?? []) {
+            writeRow([time(refund.createdAt), 'Verified refund', lines(row.paymentId, refund.id), currency(refund.amountPaise),
+              lines('Refund bank reference', refund.bankReferenceMasked || 'Unavailable'), label(refund.status)], true);
           }
         }
       });

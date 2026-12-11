@@ -78,6 +78,7 @@ final class Router {
         $this->route('GET', '/online-payments', 'admin', fn($p,$q) => success($onlinePayments->report($q)));
         $this->route('GET', '/online-payments/export', 'admin', fn($p,$q) => success($onlinePayments->report($q, true)));
         $this->route('GET', '/online-payments/pdf', 'admin', fn($p,$q) => $onlinePayments->pdf($q));
+        $this->route('GET', '/online-payments/refund-reconciliation', 'admin', fn($p,$q) => $onlinePayments->reconcileRefund($razorpayWallet, $q));
         $this->route('GET', '/online-payments/transactions/:id', 'admin', fn($p) => $onlinePayments->detail($p['id'], false));
         $this->route('GET', '/online-payments/settlements/:id', 'admin', fn($p) => $onlinePayments->detail($p['id'], true));
         $this->route('POST', '/online-payments/sync', 'admin', fn($p,$q,$b,$admin) => $onlinePayments->sync($razorpayWallet, $admin['_id']));

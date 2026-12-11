@@ -85,18 +85,21 @@ export default function WalletTopUps({ admin = false, onCredit }) {
       setMode('manual');
     });
   }, [admin, client, refresh]);
-  const pendingOrder = rows.find(row => row.gateway === 'razorpay' && row.status === 'gateway_pending'
-    && !closedGatewayOutcomes.includes(row.gatewayOutcome));
+  const checkoutAmount = Number(amount);
+  const validAmount = /^\d{1,5}(?:\.\d{1,2})?$/.test(amount) && checkoutAmount >= 1 && checkoutAmount <= 50000;
+  const pendingOrder = rows.find(row => mode === 'gateway' ? row.isCurrentPendingOrder
+    : row.gateway === 'razorpay' && row.status === 'gateway_pending' && !closedGatewayOutcomes.includes(row.gatewayOutcome));
   const unresolved = activeOrder || (mode === 'pilot' && pilotRequestId !== undefined ? pilotRequestId : pendingOrder?._id);
-  const resumeOrder = mode === 'gateway' && pendingOrder?.canResumeCheckout && pendingOrder._id === unresolved ? pendingOrder : null;
-  const checkoutAmount = resumeOrder ? resumeOrder.amountPaise / 100 : Number(amount);
+  const selectedPending = mode === 'gateway' && validAmount
+    ? rows.find(row => row.isCurrentPendingOrder && row.amountPaise === Math.round(checkoutAmount * 100)) : null;
+  const resumeOrder = selectedPending?.canResumeCheckout ? selectedPending : null;
+  const checkoutBlocked = mode === 'pilot' ? Boolean(unresolved) : Boolean(selectedPending && !resumeOrder);
   const markCredited = useCallback(id => {
     if (credited.current.has(id)) return;
     credited.current.add(id);
-    setActiveOrder(null);
+    setActiveOrder(previous => previous === id ? null : previous);
     setPilotRequestId(previous => previous === id ? null : previous);
-    gatewayRequest.current = null;
-    setAmount('');
+    if (gatewayRequest.current?.order === id) gatewayRequest.current = null;
     setGatewayNotice('Your wallet recharge was verified.');
     onCredit?.();
   }, [onCredit]);
@@ -114,7 +117,7 @@ export default function WalletTopUps({ admin = false, onCredit }) {
       else if (closedGatewayOutcomes.includes(status)) {
         setActiveOrder(previous => previous === id ? null : previous);
         setPilotRequestId(previous => previous === id ? null : previous);
-        gatewayRequest.current = null;
+        if (gatewayRequest.current?.order === id) gatewayRequest.current = null;
         setGatewayNotice(statusLabels[status]);
       } else if (announce) setGatewayNotice(statusLabels[status] || pendingMessage);
       await refresh();
@@ -133,7 +136,9 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     let attempts = 0;
     async function poll() {
       const status = await checkPayment(unresolved);
-      if (!stopped && status !== 'credited' && ++attempts < 8) timer = window.setTimeout(poll, 16000);
+      if (!stopped && status !== 'credited' && !closedGatewayOutcomes.includes(status) && ++attempts < 8) {
+        timer = window.setTimeout(poll, 16000);
+      }
     }
     timer = window.setTimeout(poll, 16000);
     return () => {
@@ -186,9 +191,9 @@ export default function WalletTopUps({ admin = false, onCredit }) {
       return data.data;
     });
   }
-  async function recharge(event) {
+  async function recharge(event, existing = resumeOrder) {
     event.preventDefault();
-    if (checkoutActive.current || (unresolved && !resumeOrder)) return;
+    if (checkoutActive.current || (!existing && (checkoutBlocked || !validAmount))) return;
     checkoutActive.current = true;
     const dialog = event.currentTarget.closest('dialog');
     const finish = () => {
@@ -196,16 +201,18 @@ export default function WalletTopUps({ admin = false, onCredit }) {
       checkoutActive.current = false;
       setBusy(false);
     };
-    if (!resumeOrder && gatewayRequest.current?.amount !== amount) gatewayRequest.current = { amount, requestId: crypto.randomUUID() };
+    if (!existing && gatewayRequest.current?.amount !== amount) gatewayRequest.current = { amount, requestId: crypto.randomUUID() };
+    const submittedRequest = existing ? null : gatewayRequest.current;
     setBusy(true);
     setError('');
     setGatewayNotice('');
     try {
       const Checkout = await loadCheckout();
-      const { data } = resumeOrder
-        ? await client.post(`${razorpayPath}/orders/${resumeOrder._id}/resume`, {})
-        : await client.post(`${razorpayPath}/orders`, gatewayRequest.current);
+      const { data } = existing
+        ? await client.post(`${razorpayPath}/orders/${existing._id}/resume`, {})
+        : await client.post(`${razorpayPath}/orders`, { amount, requestId: submittedRequest.requestId });
       const order = data.data;
+      if (submittedRequest && gatewayRequest.current === submittedRequest) submittedRequest.order = order.requestId;
       if (order.status === 'credited') {
         markCredited(order.requestId);
         finish();
@@ -289,27 +296,28 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     {!admin &&
       <form onSubmit={mode === 'gateway' ? recharge : create} className="space-y-4">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Quick recharge amounts">
-          {presets.map(value => <button key={value} type="button" disabled={Boolean(resumeOrder)} aria-pressed={checkoutAmount === value} className="min-h-11 rounded-xl border border-slate-200 px-2 text-sm font-semibold text-slate-700 hover:border-blue-500 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800" onClick={() => setAmount(String(value))}>₹{formatAmount(value)}</button>)}
+          {presets.map(value => <button key={value} type="button" aria-pressed={checkoutAmount === value} className="min-h-11 rounded-xl border border-slate-200 px-2 text-sm font-semibold text-slate-700 hover:border-blue-500 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800" onClick={() => setAmount(String(value))}>₹{formatAmount(value)}</button>)}
         </div>
         <label className="block text-sm font-semibold text-slate-800">Recharge amount
           <span className="mt-1.5 flex items-center gap-3 rounded-xl border border-slate-300 px-4 focus-within:border-blue-700">
             <span aria-hidden="true" className="text-lg text-slate-500">₹</span>
-            <input className="min-w-0 flex-1 bg-transparent py-3 text-lg font-semibold outline-none" type="number" inputMode="decimal" min="1" max="50000" step="0.01" required readOnly={Boolean(resumeOrder)} value={resumeOrder ? checkoutAmount : amount} onChange={e => setAmount(e.target.value)} />
+            <input className="min-w-0 flex-1 bg-transparent py-3 text-lg font-semibold outline-none" type="number" inputMode="decimal" min="1" max="50000" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} />
           </span>
         </label>
         {['pilot', 'gateway'].includes(mode) && <>
           <button type={mode === 'gateway' ? 'submit' : 'button'} onClick={mode === 'pilot' ? recharge : undefined}
-            disabled={busy || Boolean(unresolved && !resumeOrder) || checkoutAmount < 1 || checkoutAmount > 50000 || (pilotAmount !== null && checkoutAmount !== pilotAmount)}
+            disabled={busy || checkoutBlocked || !validAmount || (pilotAmount !== null && checkoutAmount !== pilotAmount)}
             className="min-h-12 w-full rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600">
             {busy ? 'Processing…' : checkoutAmount > 0 ? `${resumeOrder ? 'Continue' : 'Pay'} ₹${formatAmount(checkoutAmount)} with Razorpay` : 'Pay with Razorpay'}
           </button>
+          {selectedPending && !resumeOrder && <p role="status" className="text-sm text-slate-600">A recharge for this amount already exists. Check its status in Recharge history.</p>}
           <p className="text-center text-xs font-medium text-slate-600">Secure Payment · Powered by Razorpay</p>
         </>}
         {mode !== 'gateway' && <button disabled={busy || mode === null} className="min-h-11 w-full rounded-xl border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50">Request Payment Details</button>}
       </form>}
     {!admin && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
       <h3 className="font-semibold text-slate-900">Recharge history</h3>
-      {unresolved && <button type="button" disabled={checking} className="min-h-10 rounded-lg border border-blue-200 px-3 text-sm font-semibold text-blue-800 disabled:opacity-50" onClick={() => checkPayment(unresolved, true)}>{checking ? 'Checking…' : 'Check Payment Status'}</button>}
+      {mode === 'pilot' && unresolved && <button type="button" disabled={checking} className="min-h-10 rounded-lg border border-blue-200 px-3 text-sm font-semibold text-blue-800 disabled:opacity-50" onClick={() => checkPayment(unresolved, true)}>{checking ? 'Checking…' : 'Check Payment Status'}</button>}
     </div>}
     {admin && pendingCount === 0 && <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">No wallet payments awaiting review.</p>}
     {rows.map(row => <article key={row._id} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -325,6 +333,10 @@ export default function WalletTopUps({ admin = false, onCredit }) {
       <p className="text-xs text-slate-600">{new Date(row.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })} IST</p>
       {!admin && <p className="break-all text-xs text-slate-600">Recharge reference {row._id}</p>}
       {(row.gatewayPaymentId || row.gatewayLatestAttemptId) && <p className="break-all text-xs text-slate-600">Razorpay payment ID {row.gatewayPaymentId || row.gatewayLatestAttemptId}</p>}
+      {!admin && mode === 'gateway' && row.isCurrentPendingOrder && <div className="flex flex-wrap gap-2">
+        {row.canResumeCheckout && <button type="button" disabled={busy} className="min-h-10 rounded-lg border border-blue-200 px-3 text-sm font-semibold text-blue-800 disabled:opacity-50" onClick={event => recharge(event, row)}>Continue {money(row.amountPaise)} with Razorpay</button>}
+        <button type="button" disabled={checking} className="min-h-10 rounded-lg border border-blue-200 px-3 text-sm font-semibold text-blue-800 disabled:opacity-50" onClick={() => checkPayment(row._id, true)}>{checking ? 'Checking…' : 'Check Payment Status'}</button>
+      </div>}
       {admin && <p>{row.name} · {row.userId} · {row.phone}</p>}
       {admin && row.status === 'pending' && <div className="space-y-2">
         <p className="text-sm font-semibold">Recent WhatsApp images from this customer</p>

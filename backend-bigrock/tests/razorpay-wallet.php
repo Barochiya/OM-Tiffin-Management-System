@@ -105,13 +105,15 @@ $older = $store->put('wallettopups', ['customer'=>$customer,'status'=>'gateway_p
     'gatewayEnvironment'=>'live','gatewayAccountId'=>'acc_Fixture','gatewayOrderId'=>'order_Older',
     'gatewayOutcome'=>'failed','pilotAuthorizationId'=>str_repeat('e',24),'amountPaise'=>100,
     'gatewayRequestIds'=>['33333333-3333-4333-8333-333333333333']], true);
-$regularOrder = [];
+$regularOrders = [];
+$regularPayments = [];
 $regularCreates = 0;
-$regularTransport = function (string $path, ?array $body) use (&$regularOrder, &$regularCreates): array {
-    if ($path === '/orders/order_Regular' && $body === null) return $regularOrder;
+$regularTransport = function (string $path, ?array $body) use (&$regularOrders, &$regularPayments, &$regularCreates): array {
+    if (preg_match('~^/orders/(order_Regular\d+)$~D', $path, $match)) return $regularOrders[$match[1]];
+    if (preg_match('~^/payments/(pay_Regular\d+)$~D', $path, $match)) return $regularPayments[$match[1]];
     if ($path !== '/orders' || $body === null) throw new RuntimeException('Unexpected regular wallet fixture request');
-    $regularCreates++;
-    return $regularOrder = [...$body, 'id'=>'order_Regular', 'status'=>'created',
+    $orderId = 'order_Regular'.++$regularCreates;
+    return $regularOrders[$orderId] = [...$body, 'id'=>$orderId, 'status'=>'created',
         'amount_paid'=>0, 'amount_due'=>$body['amount'], 'attempts'=>0];
 };
 $alwaysOn = new OMT\RazorpayWallet($store, $wallet, $cutover, $regular, $regularTransport);
@@ -129,6 +131,7 @@ denied(fn() => $gateway->resumeCheckout($customer, $fresh['requestId']), 409);
 $resumed = $alwaysOn->resumeCheckout($customer, $fresh['requestId'])[1]['data'];
 check($resumed === $fresh && $regularCreates === 1 && $store->get('wallettopups', $fresh['requestId']) === $freshRow,
     'Resume returns the same checkout and leaves the order and payment records untouched');
+$regularOrder = &$regularOrders[$fresh['orderId']];
 $regularOrder['attempts'] = 1;
 denied(fn() => $alwaysOn->resumeCheckout($customer, $fresh['requestId']), 409);
 $regularOrder['attempts'] = 0;
@@ -136,7 +139,38 @@ $regularOrder['amount_paid'] = 10000;
 denied(fn() => $alwaysOn->resumeCheckout($customer, $fresh['requestId']), 409);
 $store->put('wallettopups',[...$freshRow,'gatewayOutcome'=>'refund_pending']);
 denied(fn() => $alwaysOn->resumeCheckout($customer, $fresh['requestId']), 409);
-denied(fn() => $alwaysOn->create($customer,['amount'=>'500','requestId'=>'55555555-5555-4555-8555-555555555555']),409);
+$secondInput = ['amount'=>'500.25', 'requestId'=>'55555555-5555-4555-8555-555555555555'];
+$newCheckout = $alwaysOn->create($customer, $secondInput)[1]['data'];
+check($newCheckout['amount'] === 50025 && $newCheckout['orderId'] !== $fresh['orderId'] && $regularCreates === 2,
+    'A different amount opens its own exact checkout while the old amount is pending');
+foreach ([$secondInput, [...$secondInput, 'requestId'=>'66666666-6666-4666-8666-666666666666']] as $retry) {
+    $duplicate = $alwaysOn->create($customer, $retry);
+    check($duplicate[0] === 202 && $duplicate[1]['data']['requestId'] === $newCheckout['requestId'] && $regularCreates === 2,
+        'A repeat or other tab reuses the pending order for the same amount');
+}
+denied(fn() => $alwaysOn->create($customer, [...$secondInput, 'amount'=>'500']), 409);
+check($store->get('wallettopups', $fresh['requestId'])['gatewayOutcome'] === 'refund_pending',
+    'Creating a different recharge does not change the old outcome');
+check($alwaysOn->resumeCheckout($customer, $newCheckout['requestId'])[1]['data'] === $newCheckout,
+    'Checkout resumption uses the matching order and amount');
+
+$regularBefore = $wallet->account($customer)['balancePaise'];
+foreach ([$newCheckout, $fresh] as $checkoutIndex => $paidCheckout) {
+    $paidOrder = $paidCheckout['orderId'];
+    $paidAmount = $paidCheckout['amount'];
+    $paymentId = 'pay_Regular'.($checkoutIndex + 1);
+    $regularOrders[$paidOrder] = [...$regularOrders[$paidOrder], 'status'=>'paid', 'amount_paid'=>$paidAmount];
+    $regularPayments[$paymentId] = ['id'=>$paymentId, 'order_id'=>$paidOrder, 'amount'=>$paidAmount,
+        'currency'=>'INR', 'status'=>'captured', 'captured'=>true];
+    $paidEvent = ['account_id'=>'acc_Fixture', 'event'=>'payment.captured', 'payload'=>['payment'=>['entity'=>['id'=>$paymentId]]]];
+    $paidRaw = json_encode($paidEvent, JSON_THROW_ON_ERROR);
+    $paidHeaders = ['x-razorpay-event-id'=>'evt_regular_'.$checkoutIndex,
+        'x-razorpay-signature'=>hash_hmac('sha256', $paidRaw, $regular['razorpayWallet']['webhookSecret'])];
+    $alwaysOn->webhook($paidRaw, $paidEvent, $paidHeaders);
+    $alwaysOn->webhook($paidRaw, $paidEvent, $paidHeaders);
+}
+check($wallet->account($customer)['balancePaise'] === $regularBefore + 60025,
+    'The later capture of an older order credits each distinct payment exactly once');
 
 $pilotStore = new WalletStore();
 $pilotWallet = new OMT\Wallet($pilotStore);

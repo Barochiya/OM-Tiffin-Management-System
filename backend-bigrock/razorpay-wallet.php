@@ -26,7 +26,7 @@ final class RazorpayWallet {
         return 'manual';
     }
 
-    public static function canResumeCheckout(array $settings, string $customer, array $row): bool {
+    public static function isCurrentPendingOrder(array $settings, string $customer, array $row): bool {
         $config = $settings['razorpayWallet'] ?? [];
         return self::mode($settings, $customer) === 'gateway'
             && ($row['customer'] ?? null) === $customer
@@ -34,6 +34,11 @@ final class RazorpayWallet {
             && ($row['gatewayEnvironment'] ?? null) === $config['environment']
             && ($row['gatewayAccountId'] ?? null) === ($config['accountId'] ?? '')
             && ($row['status'] ?? null) === 'gateway_pending'
+            && !in_array($row['gatewayOutcome'] ?? null, self::CLOSED_OUTCOMES, true);
+    }
+
+    public static function canResumeCheckout(array $settings, string $customer, array $row): bool {
+        return self::isCurrentPendingOrder($settings, $customer, $row)
             && ($row['gatewayOutcome'] ?? 'awaiting') === 'awaiting'
             && !isset($row['pilotAuthorizationId']) && !isset($row['gatewayLatestAttemptId'])
             && !empty($row['gatewayOrderId']);
@@ -126,7 +131,7 @@ final class RazorpayWallet {
         [$amount, $requestId] = WalletTopUps::request($body);
         $pilot = $mode === 'pilot' ? self::livePilot($config, $customer) : null;
         if ($pilot !== null && $amount !== $pilot['amountPaise']) throw new HttpError(409, 'Enter the approved pilot amount.');
-        [$row, $create] = $this->store->transaction(function () use ($customer, $amount, $requestId, $config, $pilot) {
+        [$row, $create] = $this->store->transaction(function () use ($customer, $amount, $requestId, $config, $pilot, $mode) {
             $rows = $this->store->find('wallettopups', fn($row) => $row['customer'] === $customer
                 && ($row['gateway'] ?? null) === 'razorpay' && ($row['gatewayEnvironment'] ?? null) === $config['environment']
                 && ($row['gatewayAccountId'] ?? null) === $config['accountId']);
@@ -165,7 +170,10 @@ final class RazorpayWallet {
             }
             foreach ($regular as $existing) {
                 if ($existing['status'] !== 'gateway_pending' || in_array($existing['gatewayOutcome'] ?? null, self::CLOSED_OUTCOMES, true)) continue;
-                if ($existing['amountPaise'] !== $amount) throw new HttpError(409, 'Check the existing recharge before starting another.');
+                if ($existing['amountPaise'] !== $amount) {
+                    if ($mode === 'gateway') continue;
+                    throw new HttpError(409, 'Check the existing recharge before starting another.');
+                }
                 if (count($existing['gatewayRequestIds'] ?? []) >= 50) throw new HttpError(409, 'An existing recharge is awaiting payment.');
                 $existing['gatewayRequestIds'][] = $requestId;
                 return [$this->store->put('wallettopups', $existing), false];

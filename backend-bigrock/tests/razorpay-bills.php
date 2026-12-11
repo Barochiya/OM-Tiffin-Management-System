@@ -93,6 +93,24 @@ check($reconciliation->cancelUnusedLinks() === ['cancelled' => 1, 'needsRetry' =
 check($store->get('razorpaybilllinks', $unused['_id'])['status'] === 'cancelled', 'Provider cancellation saved locally');
 check($reconciliation->cancelUnusedLinks() === ['cancelled' => 0, 'needsRetry' => 0], 'Cancelled link is not cancelled again');
 
+$before = $store->get('bills', $invoiceId);
+$after = [...$before, 'pendingAmount' => 0, 'status' => 'Paid'];
+check(OMT\RazorpayBills::changesPayableBalance($before, $after), 'Settling a bill must close its old hosted link');
+check(!OMT\RazorpayBills::changesPayableBalance($before, [...$before, 'whatsappDelivery' => ['status' => 'read']]), 'Delivery status does not close the link');
+$store->put('razorpaybilllinks', $unused);
+$unusedRemote['status'] = 'created';
+$reconciliation->closeLinksBeforeBalanceChange($invoiceId, $unusedId);
+check($unusedRemote['status'] === 'created', 'The link allocating its verified payment is exempt');
+$unusedRemote['status'] = 'partially_paid';
+$unusedRemote['amount_paid'] = 100;
+$unusedRemote['payments'] = [['payment_id' => 'pay_InFlight', 'amount' => 100, 'status' => 'captured']];
+denied(fn() => $reconciliation->closeLinksBeforeBalanceChange($invoiceId, null), 409);
+check($store->get('razorpaybilllinks', $unusedId)['status'] === 'created', 'An in-flight capture is preserved for the webhook');
+$unusedRemote = [...$unusedRemote, 'status' => 'created', 'amount_paid' => 0, 'payments' => []];
+$reconciliation->closeLinksBeforeBalanceChange($invoiceId, null);
+check($unusedRemote['status'] === 'cancelled' && $store->get('razorpaybilllinks', $unusedId)['status'] === 'cancelled',
+    'An unused hosted link is cancelled before a manual balance change');
+
 $pilotStore = new WalletStore();
 $pilotCustomer = str_repeat('f', 24);
 $recipient = '919000000000';

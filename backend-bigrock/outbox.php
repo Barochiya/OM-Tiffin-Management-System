@@ -81,7 +81,7 @@ final class OutboxWorker {
                     $bill = $this->store->get('bills', $payload['documentId']);
                     $person = $bill ? $this->store->get('tiffins', $bill['customer']) : null;
                     if (!RazorpayBills::notificationModeEnabled($this->store, $this->settings)
-                        || !$bill || !empty($bill['carriedForward']) || ($bill['status'] ?? '') === 'Cancelled'
+                        || !$bill || !empty($bill['carriedForward']) || in_array($bill['status'] ?? '', ['Cancelled', 'Paid'], true)
                         || Wallet::paise($bill['pendingAmount'] ?? 0) !== $payload['payOnlineAmountPaise']
                         || ($person['phone'] ?? null) !== $payload['to'] || $payload['payOnlineExpiry'] <= time()) {
                         $this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Bill payment link changed before delivery.']));

@@ -4,6 +4,7 @@ namespace OMT;
 require_once __DIR__.'/outbox-crypto.php';
 class Store {
     private array $instantDocumentEvents=[];
+    private ?string $verifiedBillLinkRecord = null;
     public function instantDocumentEvents():array{return $this->instantDocumentEvents;}
     public function __construct(private readonly \PDO $pdo,private readonly ?string $outboxSecret=null) {}
     public function usesNativePrepares(): bool {
@@ -62,6 +63,7 @@ class Store {
         if($insert){$document['createdAt']??=$now;$document['__v']??=0;}
         $this->assertUnique($collection,$document);
         $json=json_encode($document,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION);
+        if ($collection === 'bills' && !$insert) $this->protectBillBalance($id, $document);
         if($insert){$q=$this->pdo->prepare('INSERT INTO omt_documents(collection_name,id,document,updated_at) VALUES(?,?,?,UTC_TIMESTAMP(3))');$q->execute([$collection,$id,$json]);}
         else{$q=$this->pdo->prepare('UPDATE omt_documents SET document=?,revision=revision+1,updated_at=UTC_TIMESTAMP(3) WHERE collection_name=? AND id=?');$q->execute([$json,$collection,$id]);if($q->rowCount()!==1)throw new HttpError(404,'Record not found');}
         return $document;
@@ -85,7 +87,26 @@ class Store {
     }
     public function delete(string $collection,string $id): bool {
         if(!$this->pdo->inTransaction())throw new \LogicException('Write requires a business transaction');
+        if ($collection === 'bills') $this->protectBillBalance($id, null);
         $q=$this->pdo->prepare('DELETE FROM omt_documents WHERE collection_name=? AND id=?');$q->execute([$collection,$id]);return $q->rowCount()===1;
+    }
+    public function withVerifiedBillLink(string $recordId, callable $allocate): mixed {
+        $previous = $this->verifiedBillLinkRecord;
+        $this->verifiedBillLinkRecord = $recordId;
+        try { return $allocate(); }
+        finally { $this->verifiedBillLinkRecord = $previous; }
+    }
+
+    private function protectBillBalance(string $id, ?array $next): void {
+        if (!function_exists(__NAMESPACE__.'\\config')) return;
+        require_once __DIR__.'/router.php';
+        $before = $this->get('bills', $id);
+        if (!RazorpayBills::changesPayableBalance($before, $next)) return;
+        $settings = config();
+        $wallet = new Wallet($this);
+        $gateway = new RazorpayWallet($this, $wallet, new WalletTopUps($this, $wallet, $settings), $settings);
+        (new RazorpayBills($this, new Billing($this), $gateway, $settings))
+            ->closeLinksBeforeBalanceChange($id, $this->verifiedBillLinkRecord);
     }
     public function preparePgCollections():void {
         if(!$this->pdo->inTransaction())throw new \LogicException('Transaction required');

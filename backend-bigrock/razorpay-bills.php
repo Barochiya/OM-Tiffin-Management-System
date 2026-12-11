@@ -138,9 +138,70 @@ final class RazorpayBills {
         return $summary;
     }
 
-    private function outstanding(?array $bill): int {
-        if (!$bill || ($bill['status'] ?? null) === 'Cancelled' || !empty($bill['carriedForward'])) return 0;
+    private static function outstanding(?array $bill): int {
+        if (!$bill || in_array($bill['status'] ?? null, ['Cancelled', 'Paid'], true) || !empty($bill['carriedForward'])) return 0;
         return Wallet::paise($bill['pendingAmount'] ?? 0);
+    }
+
+    public static function changesPayableBalance(?array $before, ?array $after): bool {
+        if (!$before || self::outstanding($before) < 100) return false;
+        return self::outstanding($before) !== self::outstanding($after)
+            || ($before['customer'] ?? null) !== ($after['customer'] ?? null);
+    }
+
+    public function closeLinksBeforeBalanceChange(string $billId, ?string $allocatingRecord): void {
+        $links = $this->store->find(self::LINKS, fn($row) => ($row['bill'] ?? null) === $billId
+            && $row['_id'] !== $allocatingRecord && !isset($row['pilotAuthorizationId'])
+            && !in_array($row['status'] ?? null, ['cancelled', 'expired', 'paid'], true));
+        if ($links === []) return;
+        $config = $this->gateway->credentials();
+        foreach ($links as $record) {
+            if ($record['account'] !== $config['accountId'] || $record['environment'] !== $config['environment']) {
+                throw new HttpError(409, 'The existing Pay online link requires reconciliation before the bill balance can change.');
+            }
+            if (isset($record['linkId'])) {
+                $linkId = $record['linkId'];
+                $link = $this->gateway->api($config, '/payment_links/'.$linkId);
+            } else {
+                $items = $this->gateway->api($config, '/payment_links?count=2&reference_id='.$record['_id'])['payment_links'] ?? null;
+                if (!is_array($items)) throw new HttpError(503, 'The Pay online link could not be verified.');
+                if ($items === [] && $record['expiresAt'] <= time()) {
+                    $this->store->put(self::LINKS, [...$record, 'status' => 'expired']);
+                    continue;
+                }
+                if (count($items) !== 1) throw new HttpError(409, 'The Pay online link is awaiting reconciliation.');
+                $link = $items[0];
+                $linkId = RazorpayWallet::identifier($link['id'] ?? null, 'plink');
+            }
+            $this->validateLink($record, $config, $link, $linkId);
+            if ($link['status'] === 'created' && ($link['amount_paid'] ?? null) === 0 && empty($link['payments'])) {
+                try { $link = $this->gateway->api($config, '/payment_links/'.$linkId.'/cancel', []); }
+                catch (HttpError) { $link = $this->gateway->api($config, '/payment_links/'.$linkId); }
+                $this->validateLink($record, $config, $link, $linkId);
+            }
+            if (!in_array($link['status'], ['cancelled', 'expired', 'paid'], true) || !$this->capturesAlreadyAccounted($link, $record)) {
+                throw new HttpError(409, 'The existing Pay online link may still receive a payment. Reconcile it before changing the bill balance.');
+            }
+            $this->store->put(self::LINKS, [...$record, 'linkId' => $linkId, 'status' => $link['status']]);
+        }
+    }
+
+    private function capturesAlreadyAccounted(array $link, array $record): bool {
+        $captured = $link['payments'] ?? [];
+        if ($captured === []) return ($link['amount_paid'] ?? null) === 0;
+        $entries = $this->store->find('payments', fn($payment) => ($payment['bill'] ?? null) === $record['bill']
+            && ($payment['gatewayLinkId'] ?? null) === $link['id']);
+        $accounted = 0;
+        foreach ($captured as $payment) {
+            $id = $payment['payment_id'] ?? null;
+            $amount = $payment['amount'] ?? null;
+            if (!is_string($id) || !is_int($amount) || $amount <= 0 || ($payment['status'] ?? null) !== 'captured') return false;
+            $matches = array_filter($entries, fn($entry) => ($entry['gatewayPaymentId'] ?? null) === $id
+                && Wallet::paise($entry['amount'] ?? 0) === $amount);
+            if (count($matches) !== 1) return false;
+            $accounted += $amount;
+        }
+        return $accounted === ($link['amount_paid'] ?? null);
     }
 
     public function link(string $billId, string $customer): array {
@@ -337,13 +398,13 @@ final class RazorpayBills {
                 return [204, []];
             }
             $method = match ($payment['method'] ?? '') { 'upi' => 'UPI', default => 'Bank' };
-            $this->billing->addPayment([
+            $this->store->withVerifiedBillLink($record['_id'], fn() => $this->billing->addPayment([
                 'customer' => $record['customer'], 'bill' => $record['bill'], 'amount' => $amount / 100,
                 'paymentMethod' => $method, 'reference' => str_replace('_', '-', $paymentId),
             ], 'gateway:razorpay', ['linkId' => $link['id'], 'paymentId' => $paymentId,
                 'capturedAt' => gmdate('Y-m-d\TH:i:s.000\Z', (int)($payment['created_at'] ?? time())),
                 'receiptRecipient' => $record['pilotConfirmationRecipient'] ?? null,
-            ]);
+            ]));
             OnlinePayments::observe($this->store, $config, $identity, $payment, 'allocated');
             return [204, []];
         });

@@ -29,7 +29,10 @@ final class WalletTopUps {
                 ($row['status']!=='gateway_pending'||!empty($row['gatewayEvents'])||!empty($row['gatewayOutcome']))&&($row['status']!=='pending'||!empty($row['screenshots']))));
         }
         foreach ($rows as &$row) {
-            if ($customer !== null && RazorpayWallet::canResumeCheckout($this->settings, $customer, $row)) $row['canResumeCheckout'] = true;
+            if ($customer !== null && RazorpayWallet::isCurrentPendingOrder($this->settings, $customer, $row)) {
+                $row['isCurrentPendingOrder'] = true;
+                $row['canResumeCheckout'] = RazorpayWallet::canResumeCheckout($this->settings, $customer, $row);
+            }
             unset($row['gatewayRequestIds'], $row['gatewayAccountId'], $row['pilotAuthorizationId'],
                 $row['pilotConfirmationRecipient'], $row['gatewayCheckedAt'], $row['gatewayCheckLeaseUntil']);
         }

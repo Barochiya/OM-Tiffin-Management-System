@@ -51,6 +51,60 @@ async function harness(file, mocks = {}, extras = {}) {
 let checks=0;
 async function check(name,fn){if(process.env.TEST_FILTER&&!name.includes(process.env.TEST_FILTER))return;await fn();checks++;console.log('PASS '+name);}
 (async()=>{
+  await check('Wallet recharge keeps presets and custom amounts available with a pending order', async () => {
+    const old = { _id: 'a'.repeat(24), amountPaise: 100, gateway: 'razorpay', status: 'gateway_pending',
+      gatewayOutcome: 'awaiting', isCurrentPendingOrder: true, canResumeCheckout: true, createdAt: '2026-12-11T17:09:00Z' };
+    const requests = [];
+    const checkouts = [];
+    const client = {
+      get: async url => ({ data: { data: url.endsWith('/status') ? { mode: 'gateway' } : [old] } }),
+      post: async (url, body) => {
+        requests.push({ url, body });
+        const resume = url.endsWith('/resume');
+        return { data: { data: { requestId: resume ? old._id : 'b'.repeat(24), orderId: resume ? 'order_Old' : 'order_New',
+          amount: resume ? 100 : 12345, currency: 'INR', status: 'pending', keyId: 'fixture' } } };
+      },
+    };
+    const h = await harness('components/WalletTopUps.jsx', { '../services/customerAuthService': { default: client } }, {
+      props: {}, globals: { crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' } },
+      window: { setTimeout: () => 1, clearTimeout() {}, Razorpay: class {
+        constructor(options) { this.options = options; }
+        on() {}
+        open() { checkouts.push(this.options); }
+      } },
+    });
+    const pay = () => h.nodes(node => node.type === 'button' && node.props.type === 'submit')[0];
+    const enter = value => h.nodes(node => node.type === 'input' && node.props.type === 'number')[0].props.onChange({ target: { value } });
+    const event = { preventDefault() {}, currentTarget: { closest: () => null } };
+    h.render(); await h.flush(); h.render(); await h.flush();
+    for (const [index, amount] of ['100', '500', '1,000', '2,000'].entries()) {
+      const preset = h.nodes(node => node.type === 'button' && 'aria-pressed' in node.props)[index];
+      assert(!preset.props.disabled);
+      preset.props.onClick(); h.render();
+      assert.equal(pay().props.children, `Pay ₹${amount} with Razorpay`);
+      assert.equal(pay().props.disabled, false);
+    }
+    enter('123.456'); h.render(); assert.equal(pay().props.disabled, true);
+    enter('123.45'); h.render();
+    assert.equal(pay().props.children, 'Pay ₹123.45 with Razorpay');
+    assert.equal(pay().props.disabled, false);
+    const submit = h.nodes(node => node.type === 'form')[0].props.onSubmit;
+    await Promise.all([submit(event), submit(event)]);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, '/customer-portal/wallet/razorpay/orders');
+    assert.equal(requests[0].body.amount, '123.45');
+    assert.equal(checkouts[0].order_id, 'order_New');
+    assert.equal(checkouts[0].amount, 12345);
+    checkouts[0].modal.ondismiss();
+    await h.flush(); h.render();
+    enter('1'); h.render();
+    assert.equal(pay().props.children, 'Continue ₹1 with Razorpay');
+    await h.nodes(node => node.type === 'form')[0].props.onSubmit(event);
+    assert.equal(requests[1].url, `/customer-portal/wallet/razorpay/orders/${old._id}/resume`);
+    assert.equal(checkouts[1].order_id, 'order_Old');
+    assert.equal(checkouts[1].amount, 100);
+    h.dispose();
+  });
   await check('single barcode sticker prints customer details as literal text',async()=>{
     let html='';
     const popup={document:{open(){},write(markup){html=markup;},close(){},querySelectorAll(){return [];}}};

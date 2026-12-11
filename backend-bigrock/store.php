@@ -169,7 +169,7 @@ class Store {
         $q=$this->pdo->prepare('SELECT payload FROM omt_outbox WHERE event_key=?');$q->execute([$eventKey]);$existing=$q->fetchColumn();
         if($existing!==false){if(OutboxCrypto::decode($eventKey,$existing,$this->outboxKey())!=$payload)throw new HttpError(409,'Notification event already exists with different data');return;}
         $q=$this->pdo->prepare('INSERT INTO omt_outbox(event_key,payload,available_at) VALUES(?,?,UTC_TIMESTAMP(3))');$q->execute([$eventKey,OutboxCrypto::encode($eventKey,$payload,$this->outboxKey())]);
-        if(in_array($payload['kind']??null,['walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you'],true))$this->instantDocumentEvents[]=$eventKey;
+        if(in_array($payload['kind']??null,['walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you','modification-admin','modification-approved','modification-rejected'],true))$this->instantDocumentEvents[]=$eventKey;
     }
     public function claimOutbox(string $eventKey):?array {
         if(!$this->pdo->inTransaction())throw new \LogicException('Outbox claim requires a business transaction');
@@ -195,6 +195,12 @@ class Store {
         $record=$this->get('walletfailurenotices',$event['payload']['documentId']);
         if ($record) $this->put('walletfailurenotices',[...$record,'status'=>'retry_pending','failureReason'=>$reason]);
     }
+    public function deferModificationOutbox(array $event): bool {
+        if(!$this->pdo->inTransaction())throw new \LogicException('Outbox retry requires a business transaction');
+        $q=$this->pdo->prepare("UPDATE omt_outbox SET status='pending',available_at=TIMESTAMPADD(SECOND,120*attempts,UTC_TIMESTAMP(3)),claimed_at=NULL WHERE id=? AND status='processing' AND attempts<3");
+        $q->execute([$event['id']]);
+        return $q->rowCount()===1;
+    }
     public function finishOutbox(array $event,array $notification):void {
         if(!$this->pdo->inTransaction())throw new \LogicException('Outbox completion requires a business transaction');
         $status=$notification['status']??'unknown';
@@ -202,6 +208,14 @@ class Store {
         $q=$this->pdo->prepare("UPDATE omt_outbox SET status=?,provider_id=?,completed_at=UTC_TIMESTAMP(3) WHERE id=? AND status='processing'");$q->execute([$status,$notification['messageId']??null,$event['id']]);
         if($q->rowCount()!==1)throw new \RuntimeException('Outbox claim is no longer active');
         $p=$event['payload'];
+        if(in_array($p['kind']??null,['modification-admin','modification-approved','modification-rejected'],true)){
+            $this->prepareCollections([Modifications::DELIVERIES]);
+            $this->put(Modifications::DELIVERIES,[
+                'eventKey'=>$event['event_key'],'request'=>$p['requestId'],'kind'=>$p['kind'],
+                'status'=>$status==='accepted'?'sent':$status,'whatsappMessageId'=>$notification['messageId']??null,
+                'providerCode'=>$notification['providerCode']??null,'dispatchRecordedAt'=>gmdate(DATE_ATOM),
+            ],true);
+        }
         if (($p['kind']??null)==='wallet-failure') {
             $record=$this->get('walletfailurenotices',$p['documentId']);
             if ($record) {
@@ -252,7 +266,10 @@ class Store {
             if(!$this->get('customermodificationrequests',$p['requestId']))throw new \RuntimeException('Modification request missing');
             $existing=$this->first('customermodificationwhatsappactions',fn($d)=>($d['whatsappMessageId']??null)===$providerId);
             if($existing){if(($existing['request']??null)!==$p['requestId']||($existing['adminPhone']??null)!==$p['to'])throw new \RuntimeException('Provider acknowledgement belongs to another action');}
-            else $this->put('customermodificationwhatsappactions',['request'=>$p['requestId'],'whatsappMessageId'=>$providerId,'adminPhone'=>$p['to'],'action'=>'APPROVE','status'=>'PENDING','usedAt'=>null],true);
+            else {
+                $this->prepareCollections(['customermodificationwhatsappactions']);
+                $this->put('customermodificationwhatsappactions',['request'=>$p['requestId'],'whatsappMessageId'=>$providerId,'adminPhone'=>$p['to'],'actions'=>$p['actions']??['APPROVE'],'expiresAt'=>time()+86400,'status'=>'PENDING','usedAt'=>null],true);
+            }
         }
         if(($p['kind']??null)==='login-id'&&$status==='accepted'){
             $providerId=$notification['messageId']??null;if(!is_string($providerId)||$providerId==='')throw new \LogicException('Missing provider acknowledgement');

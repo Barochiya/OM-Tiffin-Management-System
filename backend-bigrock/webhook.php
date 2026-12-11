@@ -33,15 +33,23 @@ final class Webhook {
         if(in_array($type,['button','interactive'],true))$text=(string)$button;
         $related=$type==='image';foreach(['payment','paid','pay','screenshot','upi','પેમેન્ટ','ભર્યું']as $word)if(str_contains(strtolower($text.' '.$caption),$word))$related=true;
         $this->store->put('whatsappmessages',['customer'=>$customer['_id']??null,'phoneNumber'=>$normalized,'whatsappMessageId'=>$provider,'type'=>$known?$type:'unknown','message'=>$text,'mediaId'=>$media['id']??null,'mediaMimeType'=>$media['mime_type']??null,'mediaFilename'=>$media['filename']??null,'mediaCaption'=>$caption,'whatsappTimestamp'=>$this->date($incoming['timestamp']??null),'direction'=>'incoming','inboxStatus'=>'unread','paymentStatus'=>$related?'pending_review':'not_payment_related'],true);
-        if(strtoupper(trim((string)$button))==='APPROVE'&&!empty($incoming['context']['id'])){
-            $adminPhone=strlen($digits)===10?'91'.$digits:$digits;
-            $action=$this->store->first('customermodificationwhatsappactions',fn($d)=>($d['whatsappMessageId']??null)===$incoming['context']['id']&&($d['adminPhone']??null)===$adminPhone&&($d['action']??null)==='APPROVE'&&($d['status']??null)==='PENDING');
-            if($action){(new Modifications($this->store))->status($action['request'],['status'=>'APPROVED'],null);$action['status']='USED';$action['usedAt']=gmdate('Y-m-d\TH:i:s.000\Z');$this->store->put('customermodificationwhatsappactions',$action);}
+        if(in_array($type,['button','interactive'],true)&&is_string($button)&&is_string($incoming['context']['id']??null)){
+            (new Modifications($this->store,$this->settings))->respondToButton($digits,$incoming['context']['id'],$button);
         }
     }
     private function delivery(array $event):void {
         $id=$event['id']??null;$status=$event['status']??null;$ranks=['pending'=>0,'accepted'=>0,'sent'=>1,'delivered'=>2,'read'=>3,'failed'=>0];
         if(!is_string($id)||!in_array($status,['sent','delivered','read','failed'],true))return;$date=$this->date($event['timestamp']??null);$reason=(string)($event['errors'][0]['title']??$event['errors'][0]['message']??'Message failed');
+        $modification=$this->store->first(Modifications::DELIVERIES,fn($row)=>($row['whatsappMessageId']??null)===$id);
+        if($modification){
+            $current=$modification['status'];
+            if(($status==='failed'&&!in_array($current,['delivered','read'],true))||($status!=='failed'&&$ranks[$status]>($ranks[$current]??0))){
+                $modification['status']=$status;
+                $modification[$status.'At']=$date;
+                if($status==='failed')$modification['providerCode']=$event['errors'][0]['code']??null;
+                $this->store->put(Modifications::DELIVERIES,$modification);
+            }
+        }
         foreach(['bills','payments',RazorpayPilotBill::RECEIPTS,'announcementdeliveries','customerotps','employeeotps','customerloginiddeliveries','employeenotifications','pgnotifications','reviewinvitationdeliveries','reviewthankyoudeliveries','wallettopups','walkincustomers','walletfailurenotices']as $collection){
             $documentDelivery=in_array($collection,['bills','payments',RazorpayPilotBill::RECEIPTS],true);
             $record=$this->store->first($collection,fn($d)=>($documentDelivery?($d['whatsappDelivery']['messageId']??null):($d['whatsappMessageId']??null))===$id);if(!$record)continue;

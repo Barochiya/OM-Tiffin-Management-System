@@ -75,6 +75,10 @@ final class OutboxWorker {
             // Claim commits BEFORE HTTP. A crash or ambiguous provider response must never auto-resend.
             try{
                 $eligible=true;
+                if(in_array($payload['kind']??null,['modification-admin','modification-approved','modification-rejected'],true)){
+                    require_once __DIR__.'/modifications.php';
+                    $eligible=(new Modifications($this->store,$this->settings))->eligibleNotification($payload);
+                }
                 if (($payload['templateName'] ?? null) === 'om_tiffin_bill_pay_online') {
                     require_once __DIR__.'/razorpay-bills.php';
                     require_once __DIR__.'/wallet.php';
@@ -164,6 +168,12 @@ final class OutboxWorker {
                 $notification=$eligible?($this->send)($payload):['status'=>'failed','error'=>'Notification target expired, was removed, or changed before delivery.'];
             }
             catch(\Throwable){$notification=['status'=>'unknown','error'=>'Provider acknowledgement could not be confirmed. Check provider logs before any resend.'];}
+            if(in_array($payload['kind']??null,['modification-admin','modification-approved','modification-rejected'],true)
+                && ($notification['status']??null)==='failed' && ($notification['httpStatus']??null)===429
+                && $this->store->transaction(fn()=>$this->store->deferModificationOutbox($event))){
+                $outcomes[$key]='retry_pending';
+                continue;
+            }
             if(!in_array($notification['status']??null,['accepted','failed','unknown'],true))$notification=['status'=>'unknown','error'=>'Provider acknowledgement missing. Check provider logs before resending.'];
             $this->store->transaction(fn()=>$this->store->finishOutbox($event,$notification));
             $outcomes[$key]=$notification['status'];
@@ -249,6 +259,7 @@ final class WhatsAppTransport {
         if($failed||$raw===false)return ['status'=>'unknown','error'=>'WhatsApp response could not be confirmed. Check provider logs.'];
         $response=json_decode($raw,true);$id=$response['messages'][0]['id']??null;
         if($http>=200&&$http<300&&is_string($id)&&$id!=='')return ['status'=>'accepted','messageId'=>$id];
-        return ['status'=>isset($response['error'])?'failed':'unknown','error'=>'WhatsApp notification could not be confirmed. Check provider logs.'];
+        return ['status'=>isset($response['error'])?'failed':'unknown','error'=>'WhatsApp notification could not be confirmed. Check provider logs.',
+            'providerCode'=>is_int($response['error']['code']??null)?$response['error']['code']:null,'httpStatus'=>$http];
     }
 }

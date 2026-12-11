@@ -4,6 +4,7 @@ namespace OMT;
 require_once __DIR__.'/razorpay-pilot-bill.php';
 
 final class RazorpayBills {
+    private const STANDARD_LINK_TTL = 30 * 24 * 60 * 60;
     private const LINKS = 'razorpaybilllinks';
     private const SETTINGS = 'razorpaybillsettings';
     private const SETTING_ID = '000000000000000000000001';
@@ -205,6 +206,10 @@ final class RazorpayBills {
     }
 
     public function link(string $billId, string $customer): array {
+        return $this->openLink($billId, $customer, true);
+    }
+
+    private function openLink(string $billId, string $customer, bool $replaceClosed): array {
         if (!$this->enabled() && $this->livePilot($customer, $billId) === null) throw new HttpError(409, 'Automatic Bill Payment is disabled.');
         $config = $this->gateway->credentials();
         [$record, $create] = $this->store->transaction(function () use ($billId, $customer, $config) {
@@ -235,7 +240,7 @@ final class RazorpayBills {
             $this->store->prepareCollections([self::LINKS]);
             return [$this->store->put(self::LINKS, [
                 'bill' => $billId, 'customer' => $customer, 'invoice' => $bill['invoiceNo'] ?? $billId,
-                'amount' => $amount, 'expiresAt' => $pilot['expiresAt'] ?? time() + 86400, 'status' => 'reserved',
+                'amount' => $amount, 'expiresAt' => $pilot['expiresAt'] ?? time() + self::STANDARD_LINK_TTL, 'status' => 'reserved',
                 'environment' => $config['environment'], 'account' => $config['accountId'],
                 ...($pilot === null ? [] : ['isolatedBill' => true, 'pilotAuthorizationId' => $pilot['authorizationId'],
                     'pilotConfirmationRecipient' => $pilot['confirmationRecipient']]),
@@ -262,6 +267,10 @@ final class RazorpayBills {
         $linkId = RazorpayWallet::identifier($link['id'] ?? null, 'plink');
         $this->validateLink($record, $config, $link, $linkId);
         $this->reconcileLink($record, $config, $link);
+        if ($replaceClosed && !isset($record['pilotAuthorizationId'])
+            && in_array($link['status'], ['expired', 'cancelled'], true)) {
+            return $this->openLink($billId, $customer, false);
+        }
         if (!in_array($link['status'], ['created', 'partially_paid'], true) || $record['expiresAt'] <= time()) {
             throw new HttpError(409, 'This payment link is closed. Refresh the bill to see the remaining amount.');
         }

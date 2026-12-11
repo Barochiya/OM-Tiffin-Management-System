@@ -5,7 +5,10 @@ require_once __DIR__.'/read-models.php';
 require_once __DIR__.'/billing.php';
 final class Modifications {
     private const DEFAULTS=['adminWhatsAppNumber1'=>'','adminWhatsAppNumber2'=>'','lunchCutoffTime'=>'10:30','dinnerCutoffTime'=>'17:00','skipTiffinEnabled'=>true,'extraTiffinEnabled'=>true,'mealModificationEnabled'=>true,'otherRequestEnabled'=>true];
-    public function __construct(private readonly Store $store){}
+    public const REVIEW_TEMPLATE = 'om_tiffin_modification_review_v2';
+    public const DECISION_TEMPLATE = 'om_tiffin_modification_decision_v2';
+    public const DELIVERIES = 'customermodificationdeliveries';
+    public function __construct(private readonly Store $store, private readonly array $runtime = []){}
     public function settings():array{return success($this->store->all('tiffinmodificationsettings')[0]??self::DEFAULTS);}
     private static function truthy(mixed $v):bool{return !($v===null||$v===false||$v===0||$v===0.0||$v==='');}
     public function updateSettings(array $body):array {
@@ -30,13 +33,75 @@ final class Modifications {
         return success(array_map(fn($doc)=>$r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$items));
     }
     private static function phone(string $value):?string{$value=preg_replace('/\D/','',$value);if(strlen($value)===10)return '91'.$value;return strlen($value)>=11?$value:null;}
-    private function notice(array $request,array $customer,array $settings,bool $approved):bool {
+    private function adminNumbers(array $settings): array {
+        return array_values(array_unique(array_filter([self::phone($settings['adminWhatsAppNumber1']??''),self::phone($settings['adminWhatsAppNumber2']??'')])));
+    }
+
+    private function notice(array $request,array $customer,array $settings,?string $decision):bool {
         $types=['SKIP_TIFFIN'=>'Skip Tiffin','EXTRA_TIFFIN'=>'Extra Tiffin','MEAL_MODIFICATION'=>'Meal Modification','OTHER'=>'Other'];$meals=['BREAKFAST'=>'Breakfast','LUNCH'=>'Lunch','DINNER'=>'Dinner','BOTH'=>'Lunch + Dinner','ALL'=>'All Meals'];
         $date=(new \DateTimeImmutable($request['requestDate']))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('d/m/Y');$type=$types[$request['requestType']]??$request['requestType'];$meal=$meals[$request['meal']]??$request['meal'];
-        if($approved){$recipients=array_filter([self::phone($customer['phone']??'')]);$values=[$date,$type,$meal];}
-        else{$recipients=array_unique(array_filter([self::phone($settings['adminWhatsAppNumber1']??''),self::phone($settings['adminWhatsAppNumber2']??'')]));$items=implode(', ',array_map(fn($item)=>($item['name']??'Item').' x '.($item['quantity']??1),$request['items']));$values=[$customer['customerName']??'Customer',$customer['phone']??'N/A',$customer['address']??'N/A',$date,$type,$meal,'Products: '.($items?:'N/A').' | Description: '.($request['description']?:'No description')];}
-        foreach($recipients as $recipient){$this->store->queue('modification:'.$request['_id'].':'.($approved?'approved':'admin').':'.$recipient,['kind'=>$approved?'modification-approved':'modification-admin','requestId'=>$request['_id'],'to'=>$recipient,'templateName'=>$approved?'om_tiffin_modification_approved':'om_tiffin_modification_approval','languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>(string)$v],$values)]]]);}
+        $items=implode(', ',array_map(fn($item)=>($item['name']??'Item').' x '.($item['quantity']??1),$request['items']??[])) ?: 'None';
+        $amount=number_format(array_sum(array_map(fn($item)=>($item['price']??0)*($item['quantity']??0),$request['items']??[])),2,'.','');
+        $reference='TIF-'.strtoupper(substr($request['_id'],-8));
+        $flags=$this->runtime['modificationWhatsApp']??[];
+        $buttons=[];
+        if($decision===null){
+            $recipients=$this->adminNumbers($settings);
+            $template=($flags['reviewTemplateApproved']??false)===true ? self::REVIEW_TEMPLATE : 'om_tiffin_modification_approval';
+            $values=$template===self::REVIEW_TEMPLATE
+                ? [$reference,$customer['customerName']??'Customer',$customer['barcode']??'N/A',$date,$meal,$type,$items,$amount,$request['description']?:'None']
+                : [$customer['customerName']??'Customer',$customer['phone']??'N/A',$customer['address']??'N/A',$date,$type,$meal,$reference.' | '.$items.' | INR '.$amount.' | '.($request['description']?:'No description')];
+            $buttons=['APPROVE'];
+            if($template===self::REVIEW_TEMPLATE)$buttons[]='REJECT';
+        } else {
+            $recipients=array_filter([self::phone($customer['phone']??'')]);
+            $template=($flags['decisionTemplateApproved']??false)===true ? self::DECISION_TEMPLATE : 'om_tiffin_modification_approved';
+            if($template!==self::DECISION_TEMPLATE&&$decision==='REJECTED')return false;
+            $note=$request['adminRemark']?:'No additional note';
+            $values=$template===self::DECISION_TEMPLATE
+                ? [$reference,ucfirst(strtolower($decision)),$date,$meal,$type,$items,$decision==='APPROVED'?$amount:'0.00',$note]
+                : [$date,$type.' | '.$items.' | INR '.$amount.' | '.$reference,$meal];
+        }
+        $components=[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>self::templateValue((string)$v)],$values)]];
+        foreach($buttons as $index=>$button)$components[]=['type'=>'button','sub_type'=>'quick_reply','index'=>(string)$index,'parameters'=>[['type'=>'payload','payload'=>$button.':'.$request['_id']]]];
+        foreach($recipients as $recipient){
+            $kind=$decision===null?'admin':strtolower($decision);
+            $this->store->queue('modification:'.$request['_id'].':'.$kind.':'.$recipient,['kind'=>'modification-'.$kind,'requestId'=>$request['_id'],'to'=>$recipient,'templateName'=>$template,'languageCode'=>'en_GB','components'=>$components,'actions'=>$buttons]);
+        }
         return count($recipients)>0;
+    }
+
+    private static function templateValue(string $value): string {
+        $value=trim(preg_replace('/\s+/u',' ',$value)??'');
+        return $value===''?'N/A':mb_substr($value,0,160);
+    }
+
+    public function eligibleNotification(array $payload): bool {
+        $request=$this->store->get('customermodificationrequests',$payload['requestId']??'');
+        if(!$request)return false;
+        $kind=$payload['kind']??'';
+        if($kind==='modification-admin')return $request['status']==='PENDING'&&in_array($payload['to'],$this->adminNumbers($this->settings()[1]['data']),true);
+        $expected=$kind==='modification-approved'?'APPROVED':'REJECTED';
+        $customer=$this->store->get('tiffins',$request['customer']);
+        return ($request['status']===$expected||($expected==='APPROVED'&&$request['status']==='COMPLETED'))
+            && self::phone($customer['phone']??'')===$payload['to'];
+    }
+
+    public function respondToButton(string $phone,string $context,string $button): bool {
+        if(!preg_match('/^(APPROVE|REJECT)(?::([a-f0-9]{24}))?$/D',$button,$parts))return false;
+        $phone=self::phone($phone);
+        if(!in_array($phone,$this->adminNumbers($this->settings()[1]['data']),true))return false;
+        $action=$this->store->first('customermodificationwhatsappactions',fn($row)=>($row['whatsappMessageId']??null)===$context&&($row['adminPhone']??null)===$phone);
+        if(!$action||$action['status']!=='PENDING'||!in_array($parts[1],$action['actions']??[$action['action']??null],true))return false;
+        $id=$action['request'];
+        if(isset($parts[2])&&$parts[2]!==$id)return false;
+        if(isset($action['actions'])&&!isset($parts[2]))return false;
+        $expires=$action['expiresAt']??((int)strtotime($action['createdAt']??'')+86400);
+        $request=$this->store->get('customermodificationrequests',$id);
+        if($expires<=time()||($request['status']??null)!=='PENDING')return false;
+        $this->status($id,['status'=>$parts[1]==='APPROVE'?'APPROVED':'REJECTED'],null);
+        $this->store->put('customermodificationwhatsappactions',[...$action,'status'=>'USED','usedAt'=>gmdate(DATE_ATOM)]);
+        return true;
     }
     public function create(string $customerId,array $body,?\DateTimeImmutable $now=null):array {
         $type=$body['requestType']??null;$meal=$body['meal']??'ALL';$description=(string)($body['description']??'');
@@ -69,7 +134,7 @@ final class Modifications {
             $date=(new \DateTimeImmutable($day.'T00:00:00+05:30'))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.000\Z');
             if($this->store->first('customermodificationrequests',fn($d)=>($d['customer']??null)===$customerId&&($d['requestDate']??null)===$date&&($d['status']??null)==='PENDING'))throw new HttpError(409,'A pending modification request already exists for this date.');
             $request=$this->store->put('customermodificationrequests',['customer'=>$customerId,'requestType'=>$type,'requestDate'=>$date,'meal'=>$meal,'description'=>trim($description),'items'=>$items,'status'=>'PENDING','adminRemark'=>'','completedAt'=>null,'reviewedAt'=>null,'reviewedBy'=>null],true);
-            $this->notice($request,$customer,$settings,false);
+            $this->notice($request,$customer,$settings,null);
             return success($request,'Modification request submitted successfully.',201);
         });
     }
@@ -84,10 +149,10 @@ final class Modifications {
                 if($request['status']!=='PENDING'&&$status!=='COMPLETED')throw new HttpError(400,'Only pending requests can be approved or rejected.');
                 $request['status']=$status;$now=(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.v\Z');
                 if($status==='COMPLETED')$request['completedAt']=$now;else{$request['reviewedAt']=$now;$request['reviewedBy']=$admin;}
-                if($status!=='APPROVED')$request['adminRemark']=trim((string)($body['adminRemark']??''));
+            if($status!=='COMPLETED')$request['adminRemark']=trim((string)($body['adminRemark']??''));
                 $request=$this->store->put('customermodificationrequests',$request);
             }
-            $queued=false;if($status==='APPROVED'&&!$already){$customer=$this->store->get('tiffins',$request['customer']);if($customer)$queued=$this->notice($request,$customer,$this->settings()[1]['data'],true);}
+            $queued=false;if(in_array($status,['APPROVED','REJECTED'],true)&&!$already){$customer=$this->store->get('tiffins',$request['customer']);if($customer)$queued=$this->notice($request,$customer,$this->settings()[1]['data'],$status);}
             $r=new ReadModels($this->store);$result=success($r->populate($request,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$status==='APPROVED'?($already?'Modification request was already approved.':'Modification request approved successfully.'):'Modification request marked as '.strtolower($status).'.');
             if($status==='APPROVED')$result[1]['whatsapp']=['sent'=>false,'reason'=>$already?'ALREADY_APPROVED':($queued?'QUEUED':'CUSTOMER_PHONE_NOT_AVAILABLE')];return $result;
         });

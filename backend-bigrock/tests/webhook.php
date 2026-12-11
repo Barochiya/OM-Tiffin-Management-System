@@ -28,3 +28,33 @@ check($s->get('payments',$receipt['_id'])['whatsappDelivery']['messageId']==='sy
 echo "PASS receipt delivery/read timestamps, monotonic status and duplicate callbacks; no customer sends.\n";
 
 $staff=$s->put('employeenotifications',['whatsappMessageId'=>'synthetic-staff','whatsappStatus'=>'sent'],true);$staffBody=$receiptBody;foreach($staffBody['entry'][0]['changes'][0]['value']['statuses'] as &$status)$status['id']='synthetic-staff';unset($status);$w->receive($staffBody);$n=$s->get('employeenotifications',$staff['_id']);check($n['whatsappStatus']==='read'&&isset($n['deliveredAt'],$n['readAt']));echo "PASS employee message delivery/read callbacks remain monotonic; no employee sends.\n";
+
+$settings['modificationWhatsApp']=['reviewTemplateApproved'=>true,'decisionTemplateApproved'=>true];
+$m=new OMT\Modifications($s,$settings);
+$m->updateSettings(['adminWhatsAppNumber1'=>'9888888888']);
+$date=new DateTimeImmutable('+2 days',new DateTimeZone('Asia/Kolkata'));
+$request=$m->create($customer['_id'],['requestType'=>'SKIP_TIFFIN','meal'=>'LUNCH','requestDate'=>$date->format('Y-m-d')])[1]['data'];
+$rid=$request['_id'];
+$key='modification:'.$rid.':admin:919888888888';
+$event=$s->events[$key];
+check($event['templateName']===OMT\Modifications::REVIEW_TEMPLATE&&count($event['components'])===3);
+$action=$s->put('customermodificationwhatsappactions',['request'=>$rid,'whatsappMessageId'=>'test-action','adminPhone'=>'919888888888','actions'=>['APPROVE','REJECT'],'status'=>'PENDING','expiresAt'=>time()+60],true);
+$webhook=new OMT\Webhook($s,$settings);
+$click=function(string $id,string $from,string $payload) use($webhook,$settings){
+    $body=['object'=>'whatsapp_business_account','entry'=>[['changes'=>[['value'=>['metadata'=>['phone_number_id'=>'123'],'messages'=>[
+        ['id'=>$id,'from'=>$from,'type'=>'button','button'=>['payload'=>$payload],'context'=>['id'=>'test-action']]
+    ]]]]]]];
+    $raw=json_encode($body,JSON_THROW_ON_ERROR);
+    $webhook->authenticate($raw,'sha256='.hash_hmac('sha256',$raw,$settings['META_APP_SECRET']));
+    return $webhook->receive($body);
+};
+$click('test-wrong-sender','919777777777','REJECT:'.$rid);
+$click('test-wrong-request','919888888888','APPROVE:'.str_repeat('f',24));
+check($s->get('customermodificationrequests',$rid)['status']==='PENDING');
+$click('test-valid','919888888888','REJECT:'.$rid);
+$click('test-valid','919888888888','REJECT:'.$rid);
+$click('test-replay','919888888888','APPROVE:'.$rid);
+check($s->get('customermodificationrequests',$rid)['status']==='REJECTED');
+check($s->get('customermodificationwhatsappactions',$action['_id'])['status']==='USED');
+check($s->events['modification:'.$rid.':rejected:919999999999']['templateName']===OMT\Modifications::DECISION_TEMPLATE&&count($s->events)===2);
+echo "PASS signed modification quick replies, owner binding, one decision notification and replay protection.\n";

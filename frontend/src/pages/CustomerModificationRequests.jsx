@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import useVisibleRefresh from "../hooks/useVisibleRefresh";
 import {
   FaCheck,
   FaClock,
@@ -61,8 +62,13 @@ export default function CustomerModificationRequests() {
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [remark, setRemark] = useState("");
   const [updating, setUpdating] = useState(false);
-  const loadRequests = useCallback(async (showRefresh = false) => {
+  const loadRequests = useCallback(async (showRefresh = false, background = false) => {
     try {
+      if (background) {
+        const response = await getModificationRequests();
+        setRequests(Array.isArray(response?.data) ? response.data : []);
+        return;
+      }
       if (showRefresh) {
         setRefreshing(true);
       } else {
@@ -72,19 +78,23 @@ export default function CustomerModificationRequests() {
       const response = await getModificationRequests();
       setRequests(Array.isArray(response?.data) ? response.data : []);
     } catch (err) {
+      if (background) return;
       console.error("Failed to load modification requests:", err);
       setError(
         err?.response?.data?.message ||
           "Unable to load tiffin modification requests."
       );
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!background) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
   useEffect(() => {
     loadRequests();
   }, [loadRequests]);
+  useVisibleRefresh(() => loadRequests(false, true), 30000, { immediate: false, enabled: !loading && !refreshing && !updating });
   const handleStatusUpdate = async (status) => {
     if (!selectedRequest?._id) return;
     try {

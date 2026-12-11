@@ -42,6 +42,7 @@ denied(fn() => $links->link($invoiceId, str_repeat('c', 24)), 404);
 check($links->link($invoiceId, $customer)[1]['data']['amountPaise'] === 220000, 'Payable amount accounts for existing adjustment');
 $links->link($invoiceId, $customer);
 check($created === 1, 'Existing link is reused');
+check(abs($remote['expire_by']-time()-30*86400)<=5, 'Regular links remain valid for 30 days');
 
 $event = function (string $paymentId, string $type) use ($links, $secret, &$remote): void {
     $body = ['account_id' => 'acc_Fixture', 'event' => $type, 'payload' => [
@@ -110,6 +111,26 @@ $unusedRemote = [...$unusedRemote, 'status' => 'created', 'amount_paid' => 0, 'p
 $reconciliation->closeLinksBeforeBalanceChange($invoiceId, null);
 check($unusedRemote['status'] === 'cancelled' && $store->get('razorpaybilllinks', $unusedId)['status'] === 'cancelled',
     'An unused hosted link is cancelled before a manual balance change');
+
+$renewStore = new WalletStore();
+$renewStore->put('bills', ['_id'=>$invoiceId,'customer'=>$customer,'invoiceNo'=>'RENEW-001','pendingAmount'=>3.50]);
+$renewed=[];
+$renewTransport=function(string $path,?array $body)use(&$renewed):array{
+    if($path==='/payment_links'&&$body!==null){
+        $id='plink_Renew'.(count($renewed)+1);
+        return $renewed[$id]=[...$body,'id'=>$id,'status'=>'created','amount_paid'=>0,'payments'=>[],'short_url'=>'https://rzp.io/rzp/'.basename($id)];
+    }
+    return $renewed[basename($path)];
+};
+$renewWallet=new OMT\Wallet($renewStore);
+$renewGateway=new OMT\RazorpayWallet($renewStore,$renewWallet,new OMT\WalletTopUps($renewStore,$renewWallet,$settings),$settings,$renewTransport);
+$renewService=new OMT\RazorpayBills($renewStore,new OMT\Billing($renewStore),$renewGateway,$settings);
+$renewService->update(['enabled'=>true],['_id'=>'Admin']);
+$originalId=$renewService->link($invoiceId,$customer)[1]['data']['linkId'];
+$renewed[$originalId]['status']='expired';
+$replacement=$renewService->link($invoiceId,$customer)[1]['data'];
+check($replacement['linkId']!==$originalId&&$replacement['amountPaise']===350,'An expired link is replaced for the current outstanding amount');
+check($renewService->link($invoiceId,$customer)[1]['data']['linkId']===$replacement['linkId']&&count($renewed)===2,'A valid replacement is reused');
 
 $pilotStore = new WalletStore();
 $pilotCustomer = str_repeat('f', 24);

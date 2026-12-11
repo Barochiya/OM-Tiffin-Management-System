@@ -1,5 +1,6 @@
 import "./CustomerModificationRequest.css";
 import { useEffect, useMemo, useState } from "react";
+import useVisibleRefresh from "../../hooks/useVisibleRefresh";
 import {
   FaCalendarAlt,
   FaCheckCircle,
@@ -90,8 +91,13 @@ export default function CustomerModificationRequest() {
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const loadRequests = async (showRefresh = false) => {
+  const loadRequests = async (showRefresh = false, background = false) => {
     try {
+      if (background) {
+        const response = await getCustomerModificationRequests();
+        setRequests(Array.isArray(response?.data) ? response.data : []);
+        return;
+      }
       if (showRefresh) {
         setRefreshing(true);
       } else {
@@ -103,6 +109,7 @@ export default function CustomerModificationRequest() {
         Array.isArray(response?.data) ? response.data : []
       );
     } catch (err) {
+      if (background) return;
       console.error(
         "Customer modification requests error:",
         err
@@ -112,8 +119,10 @@ export default function CustomerModificationRequest() {
           "Unable to load your modification requests."
       );
     } finally {
-      setLoadingRequests(false);
-      setRefreshing(false);
+      if (!background) {
+        setLoadingRequests(false);
+        setRefreshing(false);
+      }
     }
   };
   const loadMenuItems = async () => {
@@ -169,6 +178,10 @@ export default function CustomerModificationRequest() {
   useEffect(() => {
     loadRequests();
   }, []);
+  useVisibleRefresh(() => loadRequests(false, true), 15000, {
+    immediate: false,
+    enabled: !loadingRequests && !refreshing && !submitting && requests.some((request) => request.status === "PENDING"),
+  });
   useEffect(() => {
     if (requestType === "EXTRA_TIFFIN") {
       setMeal((currentMeal) =>

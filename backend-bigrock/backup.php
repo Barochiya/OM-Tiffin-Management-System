@@ -35,5 +35,15 @@ function probeRestore(\PDO $pdo,string $directory,array $manifest):array {
     }
     return ['tables'=>count($manifest['tables']),'rows'=>$restored,'allValuesMatched'=>true,'originalTablesModified'=>false];
 }
-try{[$directory,$manifest]=createBackup(db());$report=['success'=>true,'database'=>'maapn1f6_omtiffin','tables'=>count($manifest['tables']),'rows'=>array_sum(array_column($manifest['tables'],'rows')),'uploads'=>count($manifest['uploads']),'backupPath'=>$directory,'realProviderCalls'=>0];if(in_array('--probe',$argv,true))$report['restoreProbe']=probeRestore(db(),$directory,$manifest);file_put_contents($directory.'/verification.json',json_encode($report,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));echo json_encode($report,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;}
+try{[$directory,$manifest]=createBackup(db());$report=['success'=>true,'database'=>'maapn1f6_omtiffin','tables'=>count($manifest['tables']),'rows'=>array_sum(array_column($manifest['tables'],'rows')),'uploads'=>count($manifest['uploads']),'backupPath'=>$directory,'realProviderCalls'=>0];
+    if(in_array('--probe',$argv,true)){
+        $report['restoreProbe']=probeRestore(db(),$directory,$manifest);
+        $digest=hash('sha256',json_encode($manifest,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));
+        if(!hash_equals($digest,(string)hash_file('sha256',$directory.'/manifest.json')))throw new \RuntimeException('Backup manifest changed');
+        $report['manifestSha256']=$digest;
+    }
+    $bytes=json_encode($report,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
+    if(file_put_contents($directory.'/verification.json',$bytes)!==strlen($bytes))throw new \RuntimeException('Backup verification write incomplete');
+    echo $bytes.PHP_EOL;
+}
 catch(\Throwable){fwrite(STDERR,"OM Tiffin backup/restore verification failed; private details withheld.\n");exit(1);}

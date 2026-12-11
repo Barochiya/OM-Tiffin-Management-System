@@ -28,8 +28,11 @@ final class WalletTopUps {
             $rows=array_values(array_filter($rows,fn($row)=>
                 ($row['status']!=='gateway_pending'||!empty($row['gatewayEvents'])||!empty($row['gatewayOutcome']))&&($row['status']!=='pending'||!empty($row['screenshots']))));
         }
-        foreach ($rows as &$row) unset($row['gatewayRequestIds'], $row['gatewayAccountId'], $row['pilotAuthorizationId'],
-            $row['pilotConfirmationRecipient'], $row['gatewayCheckedAt'], $row['gatewayCheckLeaseUntil']);
+        foreach ($rows as &$row) {
+            if ($customer !== null && RazorpayWallet::canResumeCheckout($this->settings, $customer, $row)) $row['canResumeCheckout'] = true;
+            unset($row['gatewayRequestIds'], $row['gatewayAccountId'], $row['pilotAuthorizationId'],
+                $row['pilotConfirmationRecipient'], $row['gatewayCheckedAt'], $row['gatewayCheckLeaseUntil']);
+        }
         unset($row);
         return success(sorted($rows,['createdAt'=>-1]));
     }

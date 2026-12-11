@@ -26,6 +26,39 @@ final class RazorpayWallet {
         return 'manual';
     }
 
+    public static function canResumeCheckout(array $settings, string $customer, array $row): bool {
+        $config = $settings['razorpayWallet'] ?? [];
+        return self::mode($settings, $customer) === 'gateway'
+            && ($row['customer'] ?? null) === $customer
+            && ($row['gateway'] ?? null) === 'razorpay'
+            && ($row['gatewayEnvironment'] ?? null) === $config['environment']
+            && ($row['gatewayAccountId'] ?? null) === ($config['accountId'] ?? '')
+            && ($row['status'] ?? null) === 'gateway_pending'
+            && ($row['gatewayOutcome'] ?? 'awaiting') === 'awaiting'
+            && !isset($row['pilotAuthorizationId']) && !isset($row['gatewayLatestAttemptId'])
+            && !empty($row['gatewayOrderId']);
+    }
+
+    public function resumeCheckout(string $customer, string $id): array {
+        $row = $this->store->get('wallettopups', $id);
+        if (!$row || ($row['customer'] ?? null) !== $customer) throw new HttpError(404, 'Recharge order not found.');
+        if (!self::canResumeCheckout($this->settings, $customer, $row) || !$this->wallet->account($customer)) {
+            throw new HttpError(409, 'Check Payment Status for this recharge.');
+        }
+        $config = $this->credentials();
+        $orderId = self::identifier($row['gatewayOrderId'], 'order');
+        $order = $this->api($config, '/orders/'.$orderId);
+        $this->verifyOrder($row, $config, $orderId, $order);
+        if (($order['status'] ?? null) !== 'created' || ($order['attempts'] ?? null) !== 0
+            || ($order['amount_paid'] ?? null) !== 0 || ($order['amount_due'] ?? null) !== $row['amountPaise']) {
+            throw new HttpError(409, 'Check Payment Status for this recharge.');
+        }
+        return success([
+            'requestId' => $id, 'status' => 'pending', 'orderId' => $orderId,
+            'keyId' => $config['keyId'], 'amount' => $row['amountPaise'], 'currency' => 'INR',
+        ]);
+    }
+
     private static function livePilot(array $config, string $customer): ?array {
         $pilot = $config['livePilot'] ?? null;
         if (($config['environment'] ?? null) !== 'live' || ($config['pilotCustomers'] ?? null) !== [$customer]

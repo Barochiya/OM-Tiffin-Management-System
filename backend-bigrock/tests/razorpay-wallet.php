@@ -105,9 +105,14 @@ $older = $store->put('wallettopups', ['customer'=>$customer,'status'=>'gateway_p
     'gatewayEnvironment'=>'live','gatewayAccountId'=>'acc_Fixture','gatewayOrderId'=>'order_Older',
     'gatewayOutcome'=>'failed','pilotAuthorizationId'=>str_repeat('e',24),'amountPaise'=>100,
     'gatewayRequestIds'=>['33333333-3333-4333-8333-333333333333']], true);
-$regularTransport = function (string $path, ?array $body): array {
+$regularOrder = [];
+$regularCreates = 0;
+$regularTransport = function (string $path, ?array $body) use (&$regularOrder, &$regularCreates): array {
+    if ($path === '/orders/order_Regular' && $body === null) return $regularOrder;
     if ($path !== '/orders' || $body === null) throw new RuntimeException('Unexpected regular wallet fixture request');
-    return [...$body, 'id'=>'order_Regular', 'status'=>'created', 'amount_paid'=>0];
+    $regularCreates++;
+    return $regularOrder = [...$body, 'id'=>'order_Regular', 'status'=>'created',
+        'amount_paid'=>0, 'amount_due'=>$body['amount'], 'attempts'=>0];
 };
 $alwaysOn = new OMT\RazorpayWallet($store, $wallet, $cutover, $regular, $regularTransport);
 denied(fn() => $alwaysOn->create($customer, ['amount'=>'1','requestId'=>$older['gatewayRequestIds'][0]]), 409);
@@ -115,7 +120,22 @@ $fresh = $alwaysOn->create($customer, ['amount'=>'100','requestId'=>'44444444-44
 check($fresh['requestId'] !== $older['_id'] && isset($fresh['keyId']), 'Closed pilot does not prevent a new regular recharge');
 check($store->get('wallettopups',$older['_id']) === $older, 'Closed pilot remains available for historical reconciliation');
 $freshRow = $store->get('wallettopups',$fresh['requestId']);
+$regularList = array_column((new OMT\WalletTopUps($store, $wallet, $regular))->listing($customer)[1]['data'], null, '_id');
+check($regularList[$fresh['requestId']]['canResumeCheckout'] === true,
+    'The regular wallet exposes a resume action for its unused order');
+denied(fn() => $alwaysOn->resumeCheckout(str_repeat('b',24), $fresh['requestId']), 404);
+denied(fn() => $alwaysOn->resumeCheckout($customer, $older['_id']), 409);
+denied(fn() => $gateway->resumeCheckout($customer, $fresh['requestId']), 409);
+$resumed = $alwaysOn->resumeCheckout($customer, $fresh['requestId'])[1]['data'];
+check($resumed === $fresh && $regularCreates === 1 && $store->get('wallettopups', $fresh['requestId']) === $freshRow,
+    'Resume returns the same checkout and leaves the order and payment records untouched');
+$regularOrder['attempts'] = 1;
+denied(fn() => $alwaysOn->resumeCheckout($customer, $fresh['requestId']), 409);
+$regularOrder['attempts'] = 0;
+$regularOrder['amount_paid'] = 10000;
+denied(fn() => $alwaysOn->resumeCheckout($customer, $fresh['requestId']), 409);
 $store->put('wallettopups',[...$freshRow,'gatewayOutcome'=>'refund_pending']);
+denied(fn() => $alwaysOn->resumeCheckout($customer, $fresh['requestId']), 409);
 denied(fn() => $alwaysOn->create($customer,['amount'=>'500','requestId'=>'55555555-5555-4555-8555-555555555555']),409);
 
 $pilotStore = new WalletStore();

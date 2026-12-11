@@ -1,195 +1,136 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
-import {
-  FaHome,
-  FaUserCircle,
-  FaKey,
-  FaChartPie,
-  FaFileInvoiceDollar,
-  FaCreditCard,
-  FaDownload,
-  FaBullhorn,
-  FaSignOutAlt,
-  FaBars,
-  FaTimes,
-  FaWallet,
-} from "react-icons/fa";
+import { Bell, ChevronRight, ClipboardList, CreditCard, House, KeyRound, LogOut, Menu, UserRound, Utensils, Wallet, X } from "lucide-react";
+import logo from "../../assets/logo-screen.webp";
 import { logoutCustomer } from "../../services/customerAuthService";
-const menuItems = [
-  {
-    label: "Dashboard",
-    path: "/customer/dashboard",
-    icon: FaHome,
-    color: "text-blue-600",
-    active: "bg-blue-50 text-blue-700",
-  },
-  {
-    label: "My Profile",
-    path: "/customer/profile",
-    icon: FaUserCircle,
-    color: "text-indigo-600",
-    active: "bg-indigo-50 text-indigo-700",
-  },
-  {
-    label: "Change Password",
-    path: "/customer/change-password",
-    icon: FaKey,
-    color: "text-orange-500",
-    active: "bg-orange-50 text-orange-700",
-  },
-  {
-    label: "Tiffin Plan",
-    path: "/customer/tiffin-plan",
-    icon: FaChartPie,
-    color: "text-emerald-600",
-    active: "bg-emerald-50 text-emerald-700",
-  },
-  {
-    label: "Bill History",
-    path: "/customer/bills",
-    icon: FaFileInvoiceDollar,
-    color: "text-blue-600",
-    active: "bg-blue-50 text-blue-700",
-  },
-  {
-    label: "Payment History",
-    path: "/customer/payments",
-    icon: FaCreditCard,
-    color: "text-green-600",
-    active: "bg-green-50 text-green-700",
-  },
-  {
-    label: "Announcements",
-    path: "/customer/announcements",
-    icon: FaBullhorn,
-    color: "text-amber-500",
-    active: "bg-amber-50 text-amber-700",
-  },
+
+const groups = [
+  { title: "Service", links: [
+    ["Dashboard", "/customer/dashboard", House],
+    ["Tiffin plan", "/customer/tiffin-plan", Utensils],
+    ["Announcements", "/customer/announcements", Bell],
+  ] },
+  { title: "Payments", links: [
+    ["Bills", "/customer/bills", ClipboardList],
+    ["Payment history", "/customer/payments", CreditCard],
+  ] },
+  { title: "Account", links: [
+    ["Profile", "/customer/profile", UserRound],
+    ["Change password", "/customer/change-password", KeyRound],
+  ] },
 ];
-const CUSTOMER_HEADER_PATHS = [
-  "/customer/dashboard",
-  "/customer/change-password",
-  "/customer/bills",
-];
-const CustomerSidebar = () => {
-  const [mobileOpen, setMobileOpen] = useState(false);
+const pagesWithMenu = ["/customer/dashboard", "/customer/change-password", "/customer/bills"];
+
+export default function CustomerSidebar() {
+  const [open, setOpen] = useState(false);
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches);
+  const drawer = useRef(null);
+  const opener = useRef(null);
+  const closeButton = useRef(null);
   const navigate = useNavigate();
-  const location = useLocation();
-  const hasPageHeader =
-    CUSTOMER_HEADER_PATHS.includes(location.pathname) ||
-    location.pathname.startsWith("/customer/bills/");
+  const { pathname } = useLocation();
+  const hasMenu = pagesWithMenu.includes(pathname) || pathname.startsWith("/customer/bills/");
+
+  const closeMenu = () => {
+    setOpen(false);
+    opener.current?.focus();
+  };
   useEffect(() => {
-    const openSidebar = () => setMobileOpen(true);
-    window.addEventListener("customer-sidebar-open", openSidebar);
+    const media = window.matchMedia("(min-width: 1024px)");
+    const updateWidth = () => {
+      setWide(media.matches);
+      if (media.matches) setOpen(false);
+    };
+    const openMenu = () => {
+      opener.current = document.activeElement;
+      setOpen(true);
+    };
+    media.addEventListener("change", updateWidth);
+    window.addEventListener("customer-sidebar-open", openMenu);
     return () => {
-      window.removeEventListener("customer-sidebar-open", openSidebar);
+      media.removeEventListener("change", updateWidth);
+      window.removeEventListener("customer-sidebar-open", openMenu);
     };
   }, []);
-  const handleLogout = () => {
-    logoutCustomer();
-    setMobileOpen(false);
-    navigate("/customer-login", { replace: true });
-  };
-  const handleNavigation = () => {
-    if (window.innerWidth < 1024) {
-      setMobileOpen(false);
+  useEffect(() => {
+    if (open && !wide) closeButton.current?.focus();
+  }, [open, wide]);
+
+  const handleDrawerKey = (event) => {
+    if (!open || wide) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeMenu();
+    }
+    if (event.key !== "Tab") return;
+    const controls = drawer.current.querySelectorAll("a[href], button:not([disabled])");
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    if ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
     }
   };
+  const openWallet = () => {
+    setOpen(false);
+    navigate("/customer/dashboard?wallet=open");
+  };
+  const handleLogout = () => {
+    logoutCustomer();
+    setOpen(false);
+    navigate("/customer-login", { replace: true });
+  };
+
   return (
     <>
-      {!hasPageHeader && (
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          aria-label="Open customer menu"
-          className="fixed left-3 top-3 z-[60] flex h-11 w-11 items-center justify-center rounded-xl bg-white text-blue-700 shadow-lg ring-1 ring-slate-200 lg:hidden"
-        >
-          <FaBars />
-        </button>
+      {!hasMenu && (
+        <div className="cp-mobile-bar">
+          <button type="button" aria-label="Open customer menu" aria-expanded={open} aria-controls="customer-navigation" onClick={() => window.dispatchEvent(new Event("customer-sidebar-open"))}>
+            <Menu size={22} aria-hidden="true" />
+          </button>
+          <span>OM Tiffin Service</span>
+        </div>
       )}
-      {mobileOpen && (
-        <button
-          type="button"
-          aria-label="Close customer menu"
-          onClick={() => setMobileOpen(false)}
-          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
-        />
-      )}
+      {open && !wide && <button type="button" aria-label="Close customer menu" tabIndex={-1} onClick={closeMenu} className="cp-scrim" />}
       <aside
-        className={`fixed left-0 top-0 z-50 flex h-screen w-[270px] max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-2xl transition-transform duration-300 lg:translate-x-0 lg:shadow-sm ${
-          mobileOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
+        id="customer-navigation"
+        ref={drawer}
+        role={open && !wide ? "dialog" : undefined}
+        aria-modal={open && !wide ? true : undefined}
+        aria-label="Customer menu"
+        inert={!wide && !open}
+        className={open ? "cp-sidebar is-open" : "cp-sidebar"}
+        onKeyDown={handleDrawerKey}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-5">
-          <div>
-            <p className="text-lg font-extrabold tracking-wide text-blue-700">
-              OM TIFFIN
-            </p>
-            <p className="text-xs font-medium text-slate-500">
-              Customer Portal
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMobileOpen(false)}
-            aria-label="Close sidebar"
-            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"
-          >
-            <FaTimes />
+        <div className="cp-brand">
+          <img src={logo} alt="" width="44" height="44" />
+          <div><strong>OM Tiffin Service</strong><span>Customer portal</span></div>
+          <button ref={closeButton} type="button" onClick={closeMenu} aria-label="Close customer menu" className="cp-drawer-close">
+            <X size={20} aria-hidden="true" />
           </button>
         </div>
-        <nav className="flex-1 overflow-y-auto px-3 py-5">
-          <p className="mb-3 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Customer Menu
-          </p>
-          <div className="space-y-1.5">
-            {menuItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={`${item.label}-${item.path}`}
-                  to={item.path}
-                  onClick={handleNavigation}
-                  className={({ isActive }) =>
-                    `group flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition ${
-                      isActive
-                        ? `${item.active} shadow-sm`
-                        : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                    }`
-                  }
-                >
-                  <Icon
-                    className={`text-base ${
-                      item.color
-                    } transition-transform group-hover:scale-110`}
-                  />
-                  <span>{item.label}</span>
+        <nav className="cp-menu" aria-label="Customer pages">
+          {groups.map(({ title, links }) => (
+            <div key={title} className="cp-menu-group">
+              <p>{title}</p>
+              {links.map(([label, path, Icon]) => (
+                <NavLink key={path} to={path} onClick={() => setOpen(false)}>
+                  <Icon size={19} aria-hidden="true" /><span>{label}</span><ChevronRight size={15} aria-hidden="true" />
                 </NavLink>
-              );
-            })}
-          </div>
+              ))}
+              {title === "Payments" && <button type="button" onClick={openWallet}><Wallet size={19} aria-hidden="true" /><span>Wallet</span><ChevronRight size={15} aria-hidden="true" /></button>}
+            </div>
+          ))}
         </nav>
-        <div className="border-t border-slate-200 p-3">
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50"
-          >
-            <FaSignOutAlt className="text-base" />
-            <span>Logout</span>
-          </button>
-        </div>
+        <button type="button" onClick={handleLogout} className="cp-logout"><LogOut size={19} aria-hidden="true" />Log out</button>
       </aside>
       <nav className="customer-bottom-nav" aria-label="Customer quick navigation">
-        <NavLink to="/customer/dashboard"><FaHome /><span>Home</span></NavLink>
-        <NavLink to="/customer/tiffin-plan"><FaChartPie /><span>Tiffin</span></NavLink>
-        <NavLink to="/customer/bills"><FaFileInvoiceDollar /><span>Bills</span></NavLink>
-        <button type="button" onClick={() => navigate("/customer/dashboard?wallet=open")}><FaWallet /><span>Wallet</span></button>
-        <NavLink to="/customer/profile"><FaUserCircle /><span>Profile</span></NavLink>
+        <NavLink to="/customer/dashboard"><House size={20} aria-hidden="true" /><span>Home</span></NavLink>
+        <NavLink to="/customer/tiffin-plan"><Utensils size={20} aria-hidden="true" /><span>Tiffin</span></NavLink>
+        <NavLink to="/customer/bills"><ClipboardList size={20} aria-hidden="true" /><span>Bills</span></NavLink>
+        <button type="button" onClick={openWallet}><Wallet size={20} aria-hidden="true" /><span>Wallet</span></button>
+        <NavLink to="/customer/profile"><UserRound size={20} aria-hidden="true" /><span>Profile</span></NavLink>
       </nav>
     </>
   );
-};
-export default CustomerSidebar;
-
-
+}

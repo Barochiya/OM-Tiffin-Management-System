@@ -88,8 +88,8 @@ const CustomerAnnouncements = () => {
         return {
           label: "Delivered",
           icon: "✓",
-          bg: "#eff6ff",
-          color: "#1d4ed8",
+          bg: "var(--cp-soft)",
+          color: "var(--cp-forest)",
           border: "#bfdbfe",
         };
       case "sent":
@@ -112,9 +112,9 @@ const CustomerAnnouncements = () => {
         return {
           label: "Pending",
           icon: "•",
-          bg: "#f8fafc",
+          bg: "var(--cp-canvas)",
           color: "#475569",
-          border: "#e2e8f0",
+          border: "var(--cp-line)",
         };
     }
   };
@@ -134,14 +134,14 @@ const CustomerAnnouncements = () => {
     return "This announcement does not contain a message.";
   };
   return (
-    <div
+    <div className="cp-announcements"
       style={{
         minHeight: "100vh",
         background:
-          "linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)",
+          "linear-gradient(180deg, var(--cp-canvas) 0%, var(--cp-canvas) 100%)",
         padding: "24px 16px 40px",
         boxSizing: "border-box",
-        color: "#0f172a",
+        color: "var(--cp-ink)",
       }}
     >
       <div
@@ -154,8 +154,8 @@ const CustomerAnnouncements = () => {
         {/* Header */}
         <section
           style={{
-            background: "#ffffff",
-            border: "1px solid #e2e8f0",
+            background: "var(--cp-paper)",
+            border: "1px solid var(--cp-line)",
             borderRadius: "20px",
             padding: "22px",
             boxShadow: "0 8px 30px rgba(15, 23, 42, 0.06)",
@@ -186,7 +186,7 @@ const CustomerAnnouncements = () => {
                   flex: "0 0 48px",
                   borderRadius: "14px",
                   background:
-                    "linear-gradient(135deg, #2563eb, #1d4ed8)",
+                    "linear-gradient(135deg, var(--cp-action), var(--cp-forest))",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -205,7 +205,7 @@ const CustomerAnnouncements = () => {
                     lineHeight: 1.2,
                     fontWeight: 700,
                     letterSpacing: "-0.3px",
-                    color: "#0f172a",
+                    color: "var(--cp-ink)",
                   }}
                 >
                   Announcements
@@ -215,7 +215,7 @@ const CustomerAnnouncements = () => {
                     margin: "6px 0 0",
                     fontSize: "14px",
                     lineHeight: 1.5,
-                    color: "#64748b",
+                    color: "var(--cp-muted)",
                   }}
                 >
                   Important updates from OM Tiffin Service
@@ -229,11 +229,11 @@ const CustomerAnnouncements = () => {
               }
               disabled={refreshing}
               style={{
-                border: "1px solid #dbe3ef",
+                border: "1px solid var(--cp-line)",
                 borderRadius: "11px",
                 padding: "10px 15px",
-                background: "#0f172a",
-                color: "#ffffff",
+                background: "var(--cp-ink)",
+                color: "var(--cp-paper)",
                 fontSize: "14px",
                 fontWeight: 600,
                 cursor: refreshing ? "not-allowed" : "pointer",
@@ -249,8 +249,8 @@ const CustomerAnnouncements = () => {
         {loading ? (
           <section
             style={{
-              background: "#ffffff",
-              border: "1px solid #e2e8f0",
+              background: "var(--cp-paper)",
+              border: "1px solid var(--cp-line)",
               borderRadius: "20px",
               padding: "55px 20px",
               textAlign: "center",
@@ -279,7 +279,7 @@ const CustomerAnnouncements = () => {
         ) : error ? (
           <section
             style={{
-              background: "#ffffff",
+              background: "var(--cp-paper)",
               border: "1px solid #fecaca",
               borderRadius: "20px",
               padding: "30px 20px",
@@ -315,7 +315,7 @@ const CustomerAnnouncements = () => {
             <p
               style={{
                 margin: 0,
-                color: "#64748b",
+                color: "var(--cp-muted)",
                 fontSize: "14px",
               }}
             >
@@ -325,8 +325,8 @@ const CustomerAnnouncements = () => {
         ) : announcements.length === 0 ? (
           <section
             style={{
-              background: "#ffffff",
-              border: "1px solid #e2e8f0",
+              background: "var(--cp-paper)",
+              border: "1px solid var(--cp-line)",
               borderRadius: "20px",
               padding: "58px 20px",
               textAlign: "center",
@@ -340,7 +340,7 @@ const CustomerAnnouncements = () => {
                 height: "58px",
                 margin: "0 auto 14px",
                 borderRadius: "18px",
-                background: "#eff6ff",
+                background: "var(--cp-soft)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -353,7 +353,7 @@ const CustomerAnnouncements = () => {
               style={{
                 margin: "0 0 7px",
                 fontSize: "18px",
-                color: "#0f172a",
+                color: "var(--cp-ink)",
               }}
             >
               No Announcements
@@ -361,7 +361,7 @@ const CustomerAnnouncements = () => {
             <p
               style={{
                 margin: 0,
-                color: "#64748b",
+                color: "var(--cp-muted)",
                 fontSize: "14px",
               }}
             >
@@ -390,8 +390,8 @@ const CustomerAnnouncements = () => {
                     `${dateValue}-${index}`
                   }
                   style={{
-                    background: "#ffffff",
-                    border: "1px solid #e2e8f0",
+                    background: "var(--cp-paper)",
+                    border: "1px solid var(--cp-line)",
                     borderRadius: "18px",
                     padding: "20px",
                     boxShadow:
@@ -423,7 +423,7 @@ const CustomerAnnouncements = () => {
                           height: "38px",
                           flex: "0 0 38px",
                           borderRadius: "11px",
-                          background: "#eff6ff",
+                          background: "var(--cp-soft)",
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
@@ -453,7 +453,7 @@ const CustomerAnnouncements = () => {
                             flexWrap: "wrap",
                             gap: "6px",
                             marginTop: "6px",
-                            color: "#64748b",
+                            color: "var(--cp-muted)",
                             fontSize: "12.5px",
                           }}
                         >
@@ -524,8 +524,8 @@ const CustomerAnnouncements = () => {
                         gap: "5px",
                         padding: "6px 9px",
                         borderRadius: "8px",
-                        background: "#f8fafc",
-                        color: "#64748b",
+                        background: "var(--cp-canvas)",
+                        color: "var(--cp-muted)",
                         fontSize: "11.5px",
                         fontWeight: 600,
                       }}
@@ -555,8 +555,8 @@ const CustomerAnnouncements = () => {
         <section
           style={{
             marginTop: "18px",
-            background: "#ffffff",
-            border: "1px solid #e2e8f0",
+            background: "var(--cp-paper)",
+            border: "1px solid var(--cp-line)",
             borderRadius: "18px",
             padding: "12px",
             boxShadow:
@@ -580,8 +580,8 @@ const CustomerAnnouncements = () => {
                 border: "none",
                 borderRadius: "11px",
                 padding: "12px 14px",
-                background: "#2563eb",
-                color: "#ffffff",
+                background: "var(--cp-action)",
+                color: "var(--cp-paper)",
                 fontSize: "14px",
                 fontWeight: 600,
                 cursor: "pointer",
@@ -595,10 +595,10 @@ const CustomerAnnouncements = () => {
                 navigate("/customer/payments")
               }
               style={{
-                border: "1px solid #dbe3ef",
+                border: "1px solid var(--cp-line)",
                 borderRadius: "11px",
                 padding: "12px 14px",
-                background: "#ffffff",
+                background: "var(--cp-paper)",
                 color: "#1e293b",
                 fontSize: "14px",
                 fontWeight: 600,

@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from "react";
+import "../styles/customer-premium.css";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   sendCustomerPasswordResetOtp,
@@ -206,7 +207,7 @@ const CustomerForgotPassword = () => {
     });
   };
   return (
-    <main className="om-auth-shell min-h-screen bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-700 flex items-center justify-center px-4 py-8">
+    <main className="om-auth-shell cp-auth min-h-screen bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-700 flex items-center justify-center px-4 py-8">
       <div className="om-auth-intro hidden lg:block"><span>OM TIFFIN SERVICE</span><h2>Good food.
 Simple everyday service.</h2><p>Manage your tiffin plan, view your bills and stay connected with OM Tiffin Service.</p><div className="om-auth-intro-rule" /><small>CUSTOMER PORTAL</small></div>
       <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8">
@@ -458,4 +459,3 @@ Simple everyday service.</h2><p>Manage your tiffin plan, view your bills and sta
   );
 };
 export default CustomerForgotPassword;
-

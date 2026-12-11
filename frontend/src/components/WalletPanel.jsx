@@ -4,7 +4,7 @@ import customerApi from '../services/customerAuthService';
 import { currentBillingPeriod } from '../services/billingCycle';
 
 export const walletMoney = value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format((value || 0) / 100);
-export default function WalletPanel({ customerId, refreshKey }) {
+export default function WalletPanel({ customerId, refreshKey, recharge }) {
   const admin = Boolean(customerId), client = admin ? api : customerApi;
   const path = admin ? `/wallets/${customerId}` : '/customer-portal/wallet';
   const [loadedWallet, setWallet] = useState(null), [proposal, setProposal] = useState(null);
@@ -49,16 +49,26 @@ export default function WalletPanel({ customerId, refreshKey }) {
     try { const before = wallet.nextBefore; const { data } = await client.get(path, { params: { ...params, before } }); if (selection.current !== key || activeLoad.current !== loadAtStart) return; if (data.data.sequence !== wallet.sequence) { await load(); return; } setOlder(rows => [...new Map([...rows, ...data.data.history].map(row => [row._id, row])).values()]); setWallet(w => ({ ...w, nextBefore: data.data.nextBefore })); }
     catch { if (selection.current === key) setError('Older entries could not be loaded'); } finally { setBusy(false); }
   };
-  return <section className="my-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6" aria-label="Wallet">
-    <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold text-slate-900">Wallet</h2><button type="button" onClick={() => load()} disabled={refreshing} className="rounded-lg border px-3 py-2 text-blue-700">{refreshing ? 'Refreshing…' : 'Refresh wallet'}</button></div>
-    <p role="status" className="mt-2 text-xs text-slate-500">{refreshing ? 'Checking latest wallet…' : refreshedAt ? `Last refreshed at ${refreshedAt.toLocaleTimeString('en-IN')}. Auto-refresh every 15 seconds.` : 'Auto-refresh every 15 seconds.'}</p>
+  return <section className={admin ? "my-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6" : "cp-wallet-panel"} aria-label={admin ? "Wallet" : "Wallet statement"}>
+    {admin && <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold text-slate-900">Wallet</h2><button type="button" onClick={() => load()} disabled={refreshing} className="rounded-lg border px-3 py-2 text-blue-700">{refreshing ? 'Refreshing…' : 'Refresh wallet'}</button></div>}
+    {admin && <p role="status" className="mt-2 text-xs text-slate-500">{refreshing ? 'Checking latest wallet…' : refreshedAt ? `Last refreshed at ${refreshedAt.toLocaleTimeString('en-IN')}. Auto-refresh every 15 seconds.` : 'Auto-refresh every 15 seconds.'}</p>}
     {error && <p role="alert" className="mt-3 text-red-700">{error}</p>}
     {!wallet && <p className="mt-3">Loading wallet…</p>}
     {wallet && !wallet.active && <><p className="mt-3 text-slate-600">Wallet opening balance is awaiting reconciliation.</p>{admin && <button disabled={busy} onClick={review} className="mt-3 rounded-lg bg-blue-700 px-4 py-2 text-white">Review opening balance</button>}</>}
     {proposal && <div className="mt-4 rounded-lg bg-slate-50 p-4"><p>Unused advance: {walletMoney(proposal.advancePaise)}</p><p>Invoice outstanding: {walletMoney(proposal.outstandingPaise)}</p><p>Unbilled meals: {walletMoney(proposal.unbilledPaise)}</p><p className="font-bold">Opening balance: {walletMoney(proposal.balancePaise)}</p>{proposal.issues.length ? <><p className="mt-2 font-semibold text-red-700">Review required before activation:</p><ul className="list-disc pl-5">{proposal.issues.map(item => <li key={item}>{item}</li>)}</ul></> : <button disabled={busy} onClick={activate} className="mt-3 rounded-lg bg-blue-700 px-4 py-2 text-white">Confirm opening balance and activate</button>}</div>}
-    {wallet?.active && <>
+    {wallet?.active && (admin ? <>
       <p className={`mt-4 text-3xl font-bold ${wallet.balancePaise < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{walletMoney(wallet.balancePaise)}</p>
       <p className="mt-1 text-slate-600">{wallet.balancePaise < 0 ? 'Amount outstanding' : 'Available credit'}</p>
+    </> : <div className="cp-wallet-balance">
+      <p>{wallet.balancePaise < 0 ? 'Amount outstanding' : 'Available wallet balance'}</p>
+      <p className="font-bold tabular-nums">{walletMoney(wallet.balancePaise)}</p>
+    </div>)}
+    {recharge}
+    {wallet?.active && <>
+      {!admin && <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-lg font-bold">Wallet transactions</h3>
+        <button type="button" onClick={() => load()} disabled={refreshing} className="min-h-11 rounded-lg border px-3 text-sm text-blue-700">{refreshing ? 'Refreshing…' : 'Refresh wallet'}</button>
+      </div>}
       <div className="mt-5 flex flex-wrap items-end gap-3">
         <label className="text-sm font-semibold">Show<select aria-label="Wallet history filter" value={mode} onChange={e => setMode(e.target.value)} className="mt-1 block rounded-lg border bg-white p-2 font-normal"><option value="unbilled">Current / unbilled entries</option><option value="cycle">Billing cycle</option><option value="all">All history</option>{admin && <option value="audit">Detailed audit</option>}</select></label>
         {mode === 'cycle' && <>

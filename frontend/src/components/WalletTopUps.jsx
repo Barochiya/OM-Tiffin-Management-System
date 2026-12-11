@@ -262,7 +262,7 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     { label: 'Rejected', value: rows.filter(row => row.status === 'rejected').length, color: 'border-rose-100 bg-rose-50 text-rose-900' },
     { label: 'Approved amount', value: money(rows.reduce((total, row) => total + (row.status === 'approved' ? row.amountPaise : 0), 0)), color: 'border-emerald-100 bg-emerald-50 text-emerald-900' },
   ];
-  return <section className="my-4 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+  return <section className={`${admin ? "" : "cp-recharge "}my-4 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6`}>
     {admin ? <header className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -283,15 +283,15 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {!admin &&
       <form onSubmit={mode === 'gateway' ? recharge : create} className="space-y-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Quick recharge amounts">
+          {presets.map(value => <button key={value} type="button" aria-pressed={Number(amount) === value} className="min-h-11 rounded-xl border border-slate-200 px-2 text-sm font-semibold text-slate-700 hover:border-blue-500 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800" onClick={() => setAmount(String(value))}>₹{formatAmount(value)}</button>)}
+        </div>
         <label className="block text-sm font-semibold text-slate-800">Recharge amount
           <span className="mt-1.5 flex items-center gap-3 rounded-xl border border-slate-300 px-4 focus-within:border-blue-700">
             <span aria-hidden="true" className="text-lg text-slate-500">₹</span>
             <input className="min-w-0 flex-1 bg-transparent py-3 text-lg font-semibold outline-none" type="number" inputMode="decimal" min="1" max="50000" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} />
           </span>
         </label>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Quick recharge amounts">
-          {presets.map(value => <button key={value} type="button" aria-pressed={Number(amount) === value} className="min-h-11 rounded-xl border border-slate-200 px-2 text-sm font-semibold text-slate-700 hover:border-blue-500 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800" onClick={() => setAmount(String(value))}>₹{formatAmount(value)}</button>)}
-        </div>
         {['pilot', 'gateway'].includes(mode) && <>
           <button type={mode === 'gateway' ? 'submit' : 'button'} onClick={mode === 'pilot' ? recharge : undefined}
             disabled={busy || Boolean(unresolved) || Number(amount) < 1 || Number(amount) > 50000 || (pilotAmount !== null && Number(amount) !== pilotAmount)}

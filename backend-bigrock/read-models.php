@@ -125,7 +125,8 @@ final class ReadModels {
         return ['month'=>$month,'year'=>$year,'cycle'=>$cycle,'startDate'=>$start->format('Y-m-d\TH:i:s.000\Z'),'endDate'=>$end->format('Y-m-d\TH:i:s.000\Z')];
     }
     public function meals(string $customer,array $query,bool $portal):array {
-        $period=$this->period($query);$items=sorted($this->store->find('dailyentries',fn($d)=>$d['customer']===$customer&&$d['date']>=$period['startDate']&&$d['date']<$period['endDate']),['date'=>1]);
+        $period=$this->period($query);
+        $items=sorted($this->store->customerDailyEntries($customer,$period['startDate'],$period['endDate']),['date'=>1]);
         if($portal)$items=array_map(fn($d)=>only($d,explode(' ','date breakfastQty lunchQty dinnerQty extraItems remark createdAt updatedAt')),$items);
         $result=success($items);if($portal)$result[1]['period']=$period;return $result;
     }

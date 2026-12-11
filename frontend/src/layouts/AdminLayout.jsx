@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import Sidebar from "../components/Sidebar";
 import Navbar from "../components/Navbar";
+import "../styles/admin-responsive.css";
 
 export default function AdminLayout() {
   useEffect(() => {

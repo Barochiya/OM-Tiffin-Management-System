@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {Link,useLocation,useNavigate} from 'react-router-dom';
 import axios from 'axios';
 import {API_BASE_URL} from '../services/apiBaseUrl';
@@ -6,7 +6,8 @@ import {ArrowRight,ArrowLeft,Wallet,CalendarDays,FileText,LogOut,ShieldCheck,Ref
 import logo from '../assets/logo-screen.webp';
 import './EmployeePortal.css';
 const client=axios.create({baseURL:API_BASE_URL,timeout:60000});
-const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format((n||0)/100);
+const currency=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
+const money=n=>currency.format((n||0)/100);
 const auth=()=>({headers:{Authorization:`Bearer ${sessionStorage.getItem('employeeToken')||''}`}});
 const labels={setup:'Set up your account','forgot-password':'Reset your password','forgot-id':'Find your Login ID','change-password':'Change password',login:'Welcome to your workspace'};
 export default function EmployeePortal(){
@@ -15,12 +16,30 @@ export default function EmployeePortal(){
  const href=to=>embedded&&to.startsWith('/employee/')?'/login?portal=employee&view='+to.split('/')[2]:to;
  const [fields,setFields]=useState({userId:'',phone:'',password:'',otp:'',newPassword:'',confirmPassword:'',currentPassword:''}),[stage,setStage]=useState(0),[proof,setProof]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[cooldown,setCooldown]=useState(0);
  const [detail,setDetail]=useState(null),[cycle,setCycle]=useState('current'),[tab,setTab]=useState('attendance');
+ const activeLoad=useRef(null);
  const update=(key,value)=>setFields(f=>({...f,[key]:value}));
  const logout=useCallback(()=>{sessionStorage.removeItem('employeeToken');setDetail(null);navigate('/employee/login',{replace:true});},[navigate]);
  useEffect(()=>{setStage(0);setProof('');setError('');setNotice('');setFields(f=>({...f,password:'',otp:'',newPassword:'',confirmPassword:'',currentPassword:''}));document.title=view==='dashboard'?'My workspace · OM Tiffin':'Employee login · OM Tiffin';},[view]);
  useEffect(()=>{if(!cooldown)return;const timer=setTimeout(()=>setCooldown(x=>Math.max(0,x-1)),1000);return()=>clearTimeout(timer);},[cooldown]);
- const load=useCallback(async()=>{const {data}=await client.get('/employee-portal/dashboard',{...auth(),params:{month:cycle}});setDetail(data.data);},[cycle]);
- useEffect(()=>{if(!['dashboard','change-password'].includes(view))return;if(!sessionStorage.getItem('employeeToken')){navigate('/employee/login',{replace:true});return;}if(view==='dashboard'){let active=true;client.get('/employee-portal/dashboard',{...auth(),params:{month:cycle}}).then(({data})=>{if(active)setDetail(data.data);}).catch(e=>{if(!active)return;if(e.response?.status===401)logout();else setError(e.response?.data?.message||'Could not load your workspace. Please refresh.');});return()=>{active=false;};}},[view,cycle,navigate,logout]);
+ const load=useCallback(async()=>{
+  if(activeLoad.current)return;
+  const controller=new AbortController();
+  activeLoad.current=controller;
+  try{
+   const {data}=await client.get('/employee-portal/dashboard',{...auth(),params:{month:cycle},signal:controller.signal});
+   if(!controller.signal.aborted){setDetail(data.data);setError('');}
+  }catch(e){
+   if(controller.signal.aborted)return;
+   if(e.response?.status===401)logout();else setError(e.response?.data?.message||'Could not load your workspace. Please refresh.');
+  }finally{if(activeLoad.current===controller)activeLoad.current=null;}
+ },[cycle,logout]);
+ useEffect(()=>{
+  if(!['dashboard','change-password'].includes(view))return;
+  if(!sessionStorage.getItem('employeeToken')){navigate('/employee/login',{replace:true});return;}
+  if(view!=='dashboard')return;
+  void load();
+  return()=>{activeLoad.current?.abort();activeLoad.current=null;};
+ },[view,load,navigate]);
  const run=async(fn)=>{if(busy)return;setBusy(true);setError('');setNotice('');try{await fn();}catch(e){if(e.response?.status===401&&view==='dashboard')logout();else setError(e.response?.data?.message||'Unable to complete this request. Please try again.');}finally{setBusy(false);}};
  const submit=e=>{e.preventDefault();run(async()=>{
   if(view==='login'){const {data}=await client.post('/employee-auth/login',{userId:fields.userId.trim().toUpperCase(),password:fields.password});if(data.employee.isFirstLogin){navigate('/employee/setup');return;}sessionStorage.setItem('employeeToken',data.token);navigate('/employee/dashboard',{replace:true});return;}

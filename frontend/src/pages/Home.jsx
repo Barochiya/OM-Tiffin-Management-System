@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
@@ -8,14 +8,13 @@ import {
   MapPin,
   ShieldCheck,
   Star,
-  ShoppingCart,
   UtensilsCrossed,
 } from "lucide-react";
 import logo from "../assets/logo-public.webp";
 import { getPublicMenuItems } from "../services/websiteMenuService";
-import { getPublicReviews, createPublicReview } from "../services/websiteReviewService";
-import { createWebsiteOrder } from "../services/websiteOrderService";
+import { getPublicReviews } from "../services/websiteReviewService";
 import { useCart } from "../context/CartContext";
+import useVisibleRefresh from "../hooks/useVisibleRefresh";
 
 const ReviewLanding = lazy(() => import("./ReviewLanding"));
 const plans = [
@@ -63,23 +62,6 @@ const steps = [
     text: "Get fresh, homestyle meals with dependable daily service.",
   },
 ];
-const testimonials = [
-  {
-    name: "Happy Customer",
-    role: "OM Tiffin Customer",
-    text: "Fresh, homestyle meals and dependable daily service make my routine much easier.",
-  },
-  {
-    name: "Regular Customer",
-    role: "OM Tiffin Customer",
-    text: "The service is convenient, the meals are satisfying, and the support team is helpful.",
-  },
-  {
-    name: "Satisfied Customer",
-    role: "OM Tiffin Customer",
-    text: "A simple and reliable tiffin service for everyday meal requirements.",
-  },
-];
 
 const faqs = [
   {
@@ -110,34 +92,23 @@ const faqs = [
 
 function HomeContent() {
   const [openFaq, setOpenFaq] = useState(null);
-  const {
-  cartItems,
-  addToCart,
-  updateCartQuantity,
-  removeFromCart,
-  clearCart,
-  cartItemCount,
-  cartTotal,
-} = useCart();
+  const { addToCart } = useCart();
   const settings = useOutletContext();
   const [menuItems, setMenuItems] = useState([]);
   const [menuLoading, setMenuLoading] = useState(true);
   const [reviews, setReviews] = useState([]);
   const [showAllReviews, setShowAllReviews] = useState(false);
   const [reviewsLoading, setReviewsLoading] = useState(true);
-  const [reviewSubmitting, setReviewSubmitting] = useState(false);
-  const [reviewError, setReviewError] = useState("");
-  const [reviewSuccess, setReviewSuccess] = useState("");
-  const [reviewForm, setReviewForm] = useState({
-    customerName: "",
-    rating: 0,
-    reviewText: "",
-  });
+  const reviewsSection = useRef(null);
+  const [reviewsInRange, setReviewsInRange] = useState(false);
   useEffect(() => {
+    if (!settings.menuEnabled) return;
+    let active = true;
     const loadPublicMenu = async () => {
       try {
         setMenuLoading(true);
         const response = await getPublicMenuItems();
+        if (!active) return;
         if (response?.success) {
           setMenuItems(response.data || []);
         } else {
@@ -145,68 +116,32 @@ function HomeContent() {
         }
       } catch (error) {
         console.error("Public Website Menu Load Error:", error);
-        setMenuItems([]);
+        if (active) setMenuItems([]);
       } finally {
-        setMenuLoading(false);
+        if (active) setMenuLoading(false);
       }
     };
     loadPublicMenu();
-  }, []);
+    return () => { active = false; };
+  }, [settings.menuEnabled]);
   useEffect(() => {
-    let isMounted = true;
-
-    const loadPublicReviews = async () => {
-      try {
-        setReviewsLoading(true);
-        const response = await getPublicReviews();
-
-        if (isMounted && response?.success) {
-          setReviews(response.data || []);
-        } else if (isMounted) {
-          setReviews([]);
-        }
-      } catch (error) {
-        console.error("Public Website Reviews Load Error:", error);
-        if (isMounted) {
-          setReviews([]);
-        }
-      } finally {
-        if (isMounted) {
-          setReviewsLoading(false);
-        }
-      }
-    };
-
-    loadPublicReviews();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // PUBLIC_REVIEW_AUTO_REFRESH_30S
-  useEffect(() => {
-    let isMounted = true;
-
-    const refreshPublicReviews = async () => {
-      try {
-        const response = await getPublicReviews();
-
-        if (isMounted && response?.success) {
-          setReviews(response.data || []);
-        }
-      } catch (error) {
-        console.error("Public Website Reviews Auto Refresh Error:", error);
-      }
-    };
-
-    const intervalId = setInterval(refreshPublicReviews, 30000);
-
-    return () => {
-      isMounted = false;
-      clearInterval(intervalId);
-    };
-  }, []);
+    const section = reviewsSection.current;
+    if (!section) return;
+    if (typeof IntersectionObserver !== 'function') { setReviewsInRange(true); return; }
+    const observer = new IntersectionObserver(([entry]) => setReviewsInRange(entry.isIntersecting), { rootMargin: '600px' });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [settings.testimonialsEnabled]);
+  useVisibleRefresh(async () => {
+    try {
+      const response = await getPublicReviews();
+      if (response?.success) setReviews(response.data || []);
+    } catch (error) {
+      console.error("Public Website Reviews Load Error:", error);
+    } finally {
+      setReviewsLoading(false);
+    }
+  }, 30000, { enabled: settings.testimonialsEnabled && reviewsInRange });
   return (
     <div className="min-h-screen bg-white text-slate-800">
       {/* Hero */}
@@ -616,7 +551,7 @@ function HomeContent() {
         </section>
         {/* Testimonials */}
         {settings.testimonialsEnabled && (
-          <section id="testimonials" className="bg-slate-50 py-20">
+          <section id="testimonials" ref={reviewsSection} className="bg-slate-50 py-20">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <div className="text-center">
                 <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-blue-600">

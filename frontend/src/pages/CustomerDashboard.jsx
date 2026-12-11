@@ -1,5 +1,5 @@
-import { House, CreditCard, LogOut, Megaphone, Inbox, MessageCircle, FileText, Download, ChartColumn, UtensilsCrossed } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { UtensilsCrossed, Wallet } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import logo from "../assets/logo-screen.webp";
 import {
@@ -9,10 +9,8 @@ import {
 } from "../services/customerAuthService";
 import useCustomerAutoRefresh from "../customer/hooks/useCustomerAutoRefresh";
 import CustomerModificationRequest from "../customer/components/CustomerModificationRequest";
-import CustomerSidebar from "../customer/components/CustomerSidebar";
-import WalletDialog from "../components/WalletDialog";
-import { Wallet } from "lucide-react";
 import CustomerRankingCard from "../components/CustomerRankingCard";
+const WalletDialog = lazy(() => import("../components/WalletDialog"));
 const CustomerDashboard = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -28,6 +26,7 @@ const CustomerDashboard = () => {
   const [mealLoading, setMealLoading] = useState(true);
   const [mealError, setMealError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
+  const activeLoad = useRef(null);
   const monthName = useMemo(
     () =>
       new Date(year, month - 1, 1).toLocaleString("en-IN", {
@@ -37,19 +36,24 @@ const CustomerDashboard = () => {
   );
   const loadDashboard = useCallback(
     async ({ showLoader = false } = {}) => {
+      if (activeLoad.current) return;
+      const controller = new AbortController();
+      activeLoad.current = controller;
       try {
         if (showLoader) {
           setRefreshing(true);
         }
         const [profileResult, mealResult] = await Promise.all([
-          getCustomerProfile(),
-          getCustomerMealHistory(month, year, cycle),
+          getCustomerProfile(controller.signal),
+          getCustomerMealHistory(month, year, cycle, controller.signal),
         ]);
+        if (controller.signal.aborted) return;
         setCustomer(profileResult.customer || profileResult);
         setMealHistory(mealResult.data || []);
         setMealError("");
         setLastUpdated(new Date());
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error("Customer dashboard error:", error);
         const status = error?.response?.status;
         if (status === 401 || status === 403) {
@@ -62,20 +66,25 @@ const CustomerDashboard = () => {
             "Unable to refresh customer dashboard."
         );
       } finally {
-        setLoading(false);
-        setMealLoading(false);
-        setRefreshing(false);
+        if (activeLoad.current === controller) {
+          activeLoad.current = null;
+          setLoading(false);
+          setMealLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [month, year, cycle, navigate]
   );
   useEffect(() => {
-    loadDashboard({ showLoader: true });
+    void loadDashboard({ showLoader: true });
+    return () => {
+      activeLoad.current?.abort();
+      activeLoad.current = null;
+    };
   }, [loadDashboard]);
   useEffect(() => { if (new URLSearchParams(location.search).get("wallet") === "open") setWalletOpen(true); }, [location.search]);
-  useCustomerAutoRefresh(() => {
-    loadDashboard();
-  });
+  useCustomerAutoRefresh(loadDashboard);
   const handleManualRefresh = async () => {
     await loadDashboard({ showLoader: true });
   };
@@ -255,7 +264,7 @@ const CustomerDashboard = () => {
         </section>
         <CustomerRankingCard />
         {/* Meal Summary */}
-        {walletOpen && <WalletDialog onClose={() => setWalletOpen(false)} />}
+        {walletOpen && <Suspense fallback={<p role="status" className="p-4">Loading wallet…</p>}><WalletDialog onClose={() => setWalletOpen(false)} /></Suspense>}
         <section>
           <div className="flex items-end justify-between gap-4 mb-4">
             <div>

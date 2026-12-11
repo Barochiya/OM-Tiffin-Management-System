@@ -5,6 +5,7 @@ import { Link, Outlet, useLocation } from "react-router-dom";
 import { ArrowRight, ShoppingCart } from "lucide-react";
 import logo from "../assets/logo-public.webp";
 import { getWebsiteSettings } from "../services/websiteSettingsService";
+import useVisibleRefresh from "../hooks/useVisibleRefresh";
 import { useCart } from "../context/CartContext";
 import seo from "../services/publicSeo.json";
 const policyPages = Object.entries(seo.pages).filter(([, page]) => page.sections);
@@ -31,31 +32,17 @@ export default function PublicWebsiteLayout() {
     (total, item) => total + Number(item.quantity || 0),
     0
   );
-  useEffect(() => {
-    let isMounted = true;
-    const loadSettings = async () => {
-      if (document.hidden) return;
-      try {
-        const response = await getWebsiteSettings();
-        if (isMounted && response?.success && response.data) {
-          setSettings((previous) => ({
-            ...previous,
-            ...response.data,
-          }));
-        }
-      } catch (error) {
-        console.error("Public Website Settings Load Error:", error);
-      }
-    };
-    loadSettings();
-    const interval = setInterval(loadSettings, 5000);
-    document.addEventListener("visibilitychange", loadSettings);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", loadSettings);
-    };
-  }, []);
+  useVisibleRefresh(async () => {
+    try {
+      const response = await getWebsiteSettings();
+      if (response?.success && response.data) setSettings(previous => {
+        const changed = Object.keys(response.data).some(key => key !== 'updatedAt' && !Object.is(previous[key], response.data[key]));
+        return changed ? { ...previous, ...response.data } : previous;
+      });
+    } catch (error) {
+      console.error("Public Website Settings Load Error:", error);
+    }
+  }, 15000);
   useEffect(() => {
     setMobileMenuOpen(false);
   }, []);

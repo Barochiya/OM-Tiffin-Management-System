@@ -147,12 +147,13 @@ function runStorageAudit(array $argv): array {
     return $summary;
 }
 
-function verifyStorageRestore(string $backup, array $manifest): void {
+function verifyStorageRestore(string $backup, array $manifest, ?string $digest = null): void {
     $verification = $backup.'/verification.json';
     if (is_link($verification) || !is_file($verification) || filesize($verification) > 8192) throw new \RuntimeException();
     $restore = json_decode((string)file_get_contents($verification), true, 16, JSON_THROW_ON_ERROR);
     if (($manifest['database'] ?? null) !== 'maapn1f6_omtiffin' || ($manifest['consistentSnapshot'] ?? null) !== true
         || ($restore['success'] ?? null) !== true || ($restore['backupPath'] ?? null) !== $backup
+        || ($digest !== null && ($restore['manifestSha256'] ?? null) !== $digest)
         || ($restore['realProviderCalls'] ?? null) !== 0 || ($restore['restoreProbe'] ?? null) !== [
             'tables' => count($manifest['tables']), 'rows' => array_sum(array_column($manifest['tables'], 'rows')),
             'allValuesMatched' => true, 'originalTablesModified' => false,
@@ -176,8 +177,9 @@ function latestVerifiedStorageSnapshot(string $backups, string $after): ?array {
         try {
             $bytes = file_get_contents($file);
             if ($bytes === false) continue;
-            verifyStorageRestore($backup, json_decode($bytes, true, 512, JSON_THROW_ON_ERROR));
-            return [$snapshot, hash('sha256', $bytes)];
+            $digest = hash('sha256', $bytes);
+            verifyStorageRestore($backup, json_decode($bytes, true, 512, JSON_THROW_ON_ERROR), $digest);
+            return [$snapshot, $digest];
         } catch (\Exception | \TypeError) {
             // Newer unverified backups are ineligible. The pinned snapshot remains the fallback.
         }

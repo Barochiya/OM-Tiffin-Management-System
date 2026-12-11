@@ -157,7 +157,7 @@ final class Router {
         $this->route('POST','/customer-auth/forgot-password/send-otp','public',fn($p,$q,$b)=>$recovery->send($b,'PASSWORD_RESET'));
         $this->route('POST','/customer-auth/forgot-user-id/send-otp','public',fn($p,$q,$b)=>$recovery->send($b,'USER_ID_RECOVERY'));
         $this->route('POST','/customer-auth/account-setup/send-otp','public',fn($p,$q,$b)=>$recovery->send($b,'ACCOUNT_SETUP'));
-        $modifications=new Modifications($store);
+        $modifications=new Modifications($store,$settings);
         $customers=new Customers($store);
         $accounts=new Accounts($store);
         $documents=new Documents($store);

@@ -4,10 +4,10 @@ import api from "./api";
 // Dashboard Analytics
 // ======================================
 
-export const getDashboardAnalytics = async (filters = {}) => {
+export const getDashboardAnalytics = async (filters = {}, signal) => {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      return (await api.get('/dashboard', { params: filters, timeout: 20000 })).data;
+      return (await api.get('/dashboard', { params: filters, signal, timeout: 20000 })).data;
     } catch (error) {
       const transient = ['ERR_NETWORK','ECONNABORTED','ETIMEDOUT'].includes(error.code) || [502,503,504].includes(error.response?.status);
       if (attempt === 0 && transient) continue;

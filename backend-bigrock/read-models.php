@@ -10,9 +10,9 @@ final class ReadModels {
             if(!array_key_exists($last,$target))$target[$last]=$value;unset($target);
         }return $doc;
     }
-    public function populate(array $doc,string $field,string $collection,?array $fields=null):array {
+    public function populate(array $doc,string $field,string $collection,?array $fields=null,?array $references=null):array {
         $value=$doc[$field]??null;
-        if($value!==null){$linked=$this->store->get($collection,(string)$value);if($linked)$linked=$this->hydrate($collection,$linked);$doc[$field]=$linked&&$fields?only($linked,$fields):$linked;}
+        if($value!==null){$linked=$references===null?$this->store->get($collection,(string)$value):($references[(string)$value]??null);if($linked)$linked=$this->hydrate($collection,$linked);$doc[$field]=$linked&&$fields?only($linked,$fields):$linked;}
         return $doc;
     }
     public function latestBill(string $customer):?array{$bill=sorted($this->store->find('bills',fn($b)=>$b['customer']===$customer),['createdAt'=>-1])[0]??null;return $bill?$this->hydrate('bills',$bill):null;}
@@ -31,7 +31,15 @@ final class ReadModels {
         });
         $total=count($items);$sort=(string)($query['sort']??'createdAt');$direction=str_starts_with($sort,'-')?-1:1;$sort=ltrim($sort,'-');
         $items=array_slice(sorted($items,[$sort=>$direction]),($page-1)*$limit,$limit);
-        $items=array_map(function($d){$d=$this->hydrate('tiffins',$d);$bill=$this->latestBill($d['_id']);return [...$d,'latestBill'=>$bill,'price'=>$bill['totalAmount']??0,'paymentStatus'=>$this->customerPaymentStatus($bill),'pendingAmount'=>$bill['pendingAmount']??0];},$items);
+        $latest=[];
+        if($items){
+            $pageCustomers=array_fill_keys(array_column($items,'_id'),true);
+            foreach($this->store->all('bills') as $bill){
+                $id=$bill['customer']??'';
+                if(isset($pageCustomers[$id])&&(!isset($latest[$id])||($bill['createdAt']??null)>($latest[$id]['createdAt']??null)))$latest[$id]=$bill;
+            }
+        }
+        $items=array_map(function($d)use($latest){$d=$this->hydrate('tiffins',$d);$bill=$latest[$d['_id']]??null;if($bill)$bill=$this->hydrate('bills',$bill);return [...$d,'latestBill'=>$bill,'price'=>$bill['totalAmount']??0,'paymentStatus'=>$this->customerPaymentStatus($bill),'pendingAmount'=>$bill['pendingAmount']??0];},$items);
         return [200,['success'=>true,'page'=>$page,'totalPages'=>(int)ceil($total/$limit),'totalCustomers'=>$total,'count'=>count($items),'data'=>$items]];
     }
     public function customer(string $id):array {
@@ -49,7 +57,10 @@ final class ReadModels {
     }
     public function bills(?string $customer=null):array {
         $items=sorted($this->store->find('bills',fn($d)=>$customer===null||$d['customer']===$customer),$customer===null?['createdAt'=>-1]:['year'=>-1,'month'=>-1,'cycle'=>-1,'createdAt'=>-1]);
-        if($customer===null)$items=array_map(fn($d)=>$this->populate($this->hydrate('bills',$d),'customer','tiffins',['customerName','phone']),$items);
+        if($customer===null&&$items){
+            $customers=array_column($this->store->all('tiffins'),null,'_id');
+            $items=array_map(fn($d)=>$this->populate($this->hydrate('bills',$d),'customer','tiffins',['customerName','phone'],$customers),$items);
+        }
         else $items=array_map(fn($d)=>only($d,explode(' ','invoiceNo month year cycle breakfastQty lunchQty dinnerQty breakfastAmount lunchAmount dinnerAmount extraAmount totalAmount paidAmount pendingAmount previousPendingAmount walletAppliedPaise directPaymentsAppliedPaise generatedAt status createdAt updatedAt')),$items);
         return success($items);
     }

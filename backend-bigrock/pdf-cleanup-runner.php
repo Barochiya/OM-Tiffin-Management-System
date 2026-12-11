@@ -20,9 +20,39 @@ try {
     if ($lock === false) throw new RuntimeException();
     if (!flock($lock, LOCK_EX | LOCK_NB)) exit;
     putenv('OMTIFFIN_CONFIG='.$private.'/config.local.json');
-    $argv = [__FILE__, '--apply-cleanup', $gate['snapshot'] ?? '', $gate['manifestSha256'] ?? ''];
-    require __DIR__.'/storage-audit.php';
+    require_once __DIR__.'/storage-audit.php';
+    $summary = OMT\runStorageAudit([__FILE__, '--apply-cleanup', $gate['snapshot'] ?? '', $gate['manifestSha256'] ?? '']);
+    echo json_encode($summary, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
 } catch (Throwable) {
     fwrite(STDERR, "OM TIFFIN PDF cleanup stopped before applying an unverified approval.\n");
+    exit(1);
+}
+
+$requestPath = $private.'/pdf-lifecycle-stage-request.json';
+if (!is_file($requestPath) && !is_link($requestPath)) exit;
+try {
+    if (is_link($requestPath) || !is_file($requestPath) || (fileperms($requestPath) & 0077) !== 0
+        || filesize($requestPath) > 8192) throw new RuntimeException();
+    $request = json_decode((string)file_get_contents($requestPath), true, 8, JSON_THROW_ON_ERROR);
+    $rollback = trim((string)file_get_contents($base.'/previous-release.txt'));
+    if (($request['release'] ?? null) !== $revision || ($request['rollback'] ?? null) !== $rollback
+        || trim((string)file_get_contents($base.'/current-release.txt')) !== $revision) throw new RuntimeException();
+    $review = OMT\runStorageAudit([__FILE__, '--stage-cleanup', $request['snapshot'] ?? '', $request['manifestSha256'] ?? '']);
+    $report = [
+        'release' => $revision, 'rollback' => $rollback,
+        'snapshot' => $request['snapshot'], 'manifestSha256' => $request['manifestSha256'],
+        'generatedAt' => gmdate(DATE_ATOM), 'status' => 'pending-review', 'review' => $review,
+    ];
+    $temporary = tempnam($private, '.pdf-lifecycle-review-');
+    if ($temporary === false) throw new RuntimeException();
+    try {
+        $bytes = json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
+        if (!chmod($temporary, 0600) || file_put_contents($temporary, $bytes) !== strlen($bytes)
+            || !rename($temporary, $private.'/pdf-lifecycle-review.json')) throw new RuntimeException();
+    } finally {
+        if (is_file($temporary)) unlink($temporary);
+    }
+} catch (Throwable) {
+    fwrite(STDERR, "OM TIFFIN PDF staging held. Verify the private stage request and restore evidence.\n");
     exit(1);
 }

@@ -34,7 +34,8 @@ export default function Dashboard() {
   const [month, setMonth] = useState('all');
   const [cycle, setCycle] = useState('all');
   const requestVersion = useRef(0);
-  const foregroundLoading = useRef(false);
+  const lastRequestAt = useRef(-Infinity);
+  const activeRequest = useRef(null);
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -45,13 +46,18 @@ export default function Dashboard() {
 
   const loadDashboard = useCallback(async (options = {}) => {
     const quiet = options?.quiet === true;
-    if (quiet && foregroundLoading.current) return;
+    const now = performance.now();
+    if (quiet && (activeRequest.current || now - lastRequestAt.current < 14000)) return;
+    lastRequestAt.current = now;
     const version = ++requestVersion.current;
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
     try {
-      if (!quiet) { foregroundLoading.current = true; setLoading(true); }
+      if (!quiet) setLoading(true);
 
       const response =
-        await getDashboardAnalytics({ year, month, cycle });
+        await getDashboardAnalytics({ year, month, cycle }, controller.signal);
       if(version !== requestVersion.current) return;
 
       setDashboard(response);
@@ -68,7 +74,8 @@ export default function Dashboard() {
         err.code === "ECONNABORTED" ? "Unable to load dashboard. The server is taking longer than usual. Your tools are still available; tap Retry." : "Unable to load dashboard."
       );
     } finally {
-      if(version === requestVersion.current && !quiet) { foregroundLoading.current = false; setLoading(false); }
+      if (activeRequest.current === controller) activeRequest.current = null;
+      if(version === requestVersion.current && !quiet) setLoading(false);
     }
   }, [year, month, cycle]);
 
@@ -85,7 +92,12 @@ export default function Dashboard() {
     finally { setExporting(false); }
   };
   useEffect(() => {
-    loadDashboard();
+    void loadDashboard();
+    return () => {
+      requestVersion.current++;
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    };
   }, [loadDashboard]);
   useEffect(() => {
     let running = false;
@@ -99,7 +111,6 @@ export default function Dashboard() {
     return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [loadDashboard]);
 
-  useEffect(() => { const version = requestVersion; return () => { version.current++; }; }, []);
     // ======================================
   // LOADING
   // ======================================

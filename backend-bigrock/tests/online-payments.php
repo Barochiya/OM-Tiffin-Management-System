@@ -14,6 +14,7 @@ $settings = ['razorpayWallet' => $live, 'JWT_SECRET' => 'fixture-admin-secret', 
 $fixturePayments = [
     'pay_Wallet' => ['id' => 'pay_Wallet', 'amount' => 100000, 'order_id' => 'order_Wallet', 'fee' => 2360, 'tax' => 360],
     'pay_Bill' => ['id' => 'pay_Bill', 'amount' => 100000, 'order_id' => 'order_Bill', 'fee' => 1180, 'tax' => 180, 'amount_refunded' => 1000],
+    'pay_Unmatched' => ['id' => 'pay_Unmatched', 'amount' => 500, 'order_id' => null, 'status' => 'refunded', 'captured' => false],
 ];
 foreach ($fixturePayments as &$payment) {
     $payment += ['currency' => 'INR', 'status' => 'captured', 'captured' => true, 'created_at' => time() - 3600, 'method' => 'upi'];
@@ -38,9 +39,15 @@ foreach ($fixtures as &$entry) {
     $entry += ['currency' => 'INR', 'settled' => true, 'settled_at' => time(), 'settlement_id' => 'setl_Shared', 'settlement_utr' => 'SyntheticUTR'];
 }
 unset($entry);
-$transport = function ($path, $body) use ($fixturePayments, $fixtures) {
+$refund = ['id' => 'rfnd_Partial', 'payment_id' => 'pay_Bill', 'currency' => 'INR', 'amount' => 1000, 'status' => 'processed', 'acquirer_data' => ['rrn' => '123456789012']];
+$unmatched = ['id' => 'rfnd_Unmatched', 'payment_id' => 'pay_Unmatched', 'currency' => 'INR', 'amount' => 500, 'status' => 'pending'];
+$transport = function ($path, $body) use ($fixturePayments, $fixtures, $refund, $unmatched) {
     check($body === null, 'Synchronization never writes to Razorpay');
     if (str_starts_with($path, '/settlements/recon/combined?')) return ['items' => $fixtures];
+    if (str_starts_with($path, '/payments/pay_Bill/refunds?')) return ['items' => [$refund]];
+    if (str_starts_with($path, '/payments/pay_Wallet/refunds?')) return ['items' => []];
+    if ($path === '/payments/pay_Unmatched/refunds/rfnd_Unmatched') return $unmatched;
+    if ($path === '/payments/pay_Unmatched/refunds/rfnd_Wrong') return $unmatched;
     $key = basename($path);
     if (isset($fixturePayments[$key])) return $fixturePayments[$key];
     throw new OMT\HttpError(502, 'Simulated provider failure');
@@ -64,11 +71,20 @@ check(count($report['settlements']) === 1 && $report['settlements'][0]['transact
     && $totals['providerSettlementPaise'] === 195460 && $totals['bankVerifiedPaise'] === null, 'One batch, verified contribution and no unsupported bank verification');
 check($online->report(['range' => 'all', 'search' => 'B-001'])['total'] === 1, 'Filtered lookup resolves the original bill');
 check($online->report(['range' => 'all', 'status' => 'partially_refunded'])['total'] === 1, 'Refund status filter matches the right payment');
+check($online->report(['range' => 'all', 'refundStatus' => 'processed', 'status' => 'captured'])['total'] === 1, 'Payment and refund filters are independent');
+$refunded = $online->report(['range'=>'all','search'=>'rfnd_Partial'], true)['transactions'][0];
+check($refunded['paymentStatus'] === 'captured' && $refunded['refundStatus'] === 'processed' && $refunded['processedRefundPaise'] === 1000
+    && $refunded['refunds'][0]['bankReferenceMasked'] !== '123456789012', 'Export includes verified refund details with masked bank reference');
+$unbound = $online->reconcileRefund($gateway, ['paymentId'=>'pay_Unmatched','refundId'=>'rfnd_Unmatched'])[1]['data'];
+check($unbound['scope'] === 'unmatched_merchant' && $unbound['status'] === 'pending' && !$unbound['captured']
+    && !isset($unbound['customer']) && $online->report(['range'=>'all','search'=>'rfnd_Unmatched'])['total'] === 0,
+    'Unbound refunds stay separate and their provider status is not bank credit');
+denied(fn() => $online->reconcileRefund($gateway, ['paymentId'=>'pay_Unmatched','refundId'=>'rfnd_Wrong']), 502);
 check($store->all('bills') === $before && !$store->all('payments') && !$store->events, 'Synchronization does not touch invoices, receipts, or notifications');
 $router = new OMT\Router($store, $settings);
 $customerToken = OMT\signToken(['id' => $customer, 'type' => 'customer'], $settings['CUSTOMER_JWT_SECRET'], 300);
 $employeeToken = OMT\signToken(['id' => $customer, 'type' => 'employee'], OMT\employeeSecret($settings), 300);
-foreach (['/online-payments', '/online-payments/export', '/online-payments/pdf',
+foreach (['/online-payments', '/online-payments/export', '/online-payments/pdf', '/online-payments/refund-reconciliation',
     '/online-payments/transactions/fixture', '/online-payments/settlements/setl_Shared'] as $route) {
     denied(fn() => $router->dispatch('GET', $route), 401);
     denied(fn() => $router->dispatch('GET', $route, token: $customerToken), 401);

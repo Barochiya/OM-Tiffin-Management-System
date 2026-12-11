@@ -5,10 +5,11 @@ import api from "../services/api";
 import { financeCsv, financeXlsx } from "../services/financeExport";
 import "./online-payments.css";
 
-const initial = { range: "month", basis: "payment", purpose: "", method: "", status: "", search: "", from: "", to: "" };
+const initial = { range: "month", basis: "payment", purpose: "", method: "", status: "", refundStatus: "", search: "", from: "", to: "" };
 const ranges = { today: "Today", yesterday: "Yesterday", week: "This week", month: "Current month", previous_month: "Previous month", year: "Current year", all: "All time", custom: "Custom range" };
 const methods = { upi: "UPI", card: "Card", netbanking: "Net banking", wallet: "Wallet", emi: "EMI", paylater: "Pay later" };
-const statuses = { captured: "Captured", authorized: "Authorized", pending: "Pending", failed: "Failed", refunded: "Refunded", partially_refunded: "Partially refunded", disputed: "Disputed", settled: "Provider settled", pending_settlement: "Pending settlement", review_required: "Requires review" };
+const statuses = { captured: "Captured", authorized: "Authorized", pending: "Pending", failed: "Failed", disputed: "Disputed", settled: "Provider settled", pending_settlement: "Pending settlement", review_required: "Requires review" };
+const refundStatuses = { none: "No refunds recorded", pending: "Pending", processed: "Processed", failed: "Failed", mixed: "Mixed", verification_pending: "Verification pending" };
 const purposes = { wallet: "Wallet recharge", bill: "Bill payment" };
 const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const date = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
@@ -22,7 +23,7 @@ const metrics = [
   ["Total online collection", "grossPaise"], ["Wallet recharge", "walletPaise"], ["Bill payments", "billPaise"],
   ["Successful payments", "successful"], ["Pending payments", "pending"], ["Failed payments", "failed"],
   ["Gateway fees before GST", "feeExcludingTaxPaise", "taxUnknown"], ["GST on fees", "taxPaise", "taxUnknown"],
-  ["Gateway fees including GST", "feePaise", "feeUnknown"], ["Refunds", "refundedPaise"],
+  ["Gateway fees including GST", "feePaise", "feeUnknown"], ["Payment-reported refunds", "refundedPaise"],
   ["Expected net proceeds", "expectedNetPaise", "feeUnknown"], ["Razorpay settlement contribution", "providerSettlementPaise"],
   ["Bank receipts verified", "bankVerifiedPaise"], ["Expected pending settlement", "pendingSettlementPaise", "pendingSettlementUnknown"],
   ["Requires reconciliation", "reviewRequired"], ["Dispute history", "disputed"],
@@ -39,7 +40,7 @@ function Select({ name, value, options, onChange, placeholder }) {
 
 function PaymentDetails({ type, data }) {
   return <section className="grid gap-3 text-sm sm:grid-cols-2">
-    {Object.entries(data).filter(([key]) => key !== "failureNotification").map(([key, value]) => <div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3">
+    {Object.entries(data).filter(([key]) => !["failureNotification", "refunds", "refundStates", ...(type === "transaction" ? ["status"] : [])].includes(key)).map(([key, value]) => <div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3">
       <p className="text-xs font-medium text-slate-600">{label(key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/Paise$/, "").trim())}</p>
       <p className="mt-1 break-words font-semibold text-slate-900">{
         key.endsWith("Paise") ? amount(value) : Array.isArray(value) ? value.length
@@ -47,6 +48,12 @@ function PaymentDetails({ type, data }) {
           : value == null ? "Unavailable" : /Date$|At$/.test(key) && typeof value === "number" ? when(value) : String(value)
       }</p>
     </div>)}
+    {data.refunds?.length > 0 && <div className="sm:col-span-2">
+      <h3 className="font-semibold text-slate-900">Verified refunds</h3>
+      <ul className="mt-2 space-y-2">{data.refunds.map(refund => <li key={refund.id} className="break-words rounded-lg bg-slate-50 p-3">
+        {refund.id} · {label(refund.status)} · {amount(refund.amountPaise)} · {when(refund.createdAt)} · Refund bank reference {refund.bankReferenceMasked || "unavailable"}
+      </li>)}</ul>
+    </div>}
     {data.failureNotification && <section className="sm:col-span-2 rounded-xl border border-slate-200 p-4">
       <h3 className="font-semibold text-slate-900">Wallet failure WhatsApp notification</h3>
       <dl className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -95,11 +102,14 @@ function sheets(report, filters, excel = false) {
       ...metrics.map(([title, key, unknown]) => [key.endsWith("Paise") ? title + " (INR)" : title, key.endsWith("Paise") ? rupees(report.summary[key]) : report.summary[key],
         unknown ? report.summary[unknown] + " unavailable" : ""])],
     Transactions: [["Date (IST)", "Customer", "Customer ID", "Purpose", "Reference", "Bill", "Attempted (INR)", "Captured (INR)", "Fees excl GST (INR)", "GST (INR)", "Fee incl GST (INR)",
-      "Refunds (INR)", "Expected net (INR)", "Method", "Status", "Allocation", "Provider settlement", "Payment ID", "Order ID", "Link ID", "Masked reference", "Failure reason"],
+      "Payment-reported refunds (INR)", "Processed refunds (INR)", "Expected net (INR)", "Method", "Payment status", "Refund status", "Allocation", "Provider settlement", "Payment ID", "Order ID", "Link ID", "Masked reference", "Failure reason"],
     ...report.transactions.map(row => [reportTime(row.paymentDate), row.customerName, row.customer, purposes[row.purpose], row.reference,
       row.billNumber, rupees(row.amountPaise), rupees(row.capturedPaise ?? (row.captured ? row.amountPaise : 0)), rupees(row.feeExcludingTaxPaise), rupees(row.taxPaise), rupees(row.feePaise),
-      rupees(row.refundedPaise), rupees(row.expectedNetPaise), row.method, row.status, row.allocation, row.settlementStatus,
+      rupees(row.refundedPaise), rupees(row.processedRefundPaise), rupees(row.expectedNetPaise), row.method, row.paymentStatus ?? row.status, row.refundStatus, row.allocation, row.settlementStatus,
       row.paymentId, row.orderId, row.linkId, row.referenceMasked, row.providerErrorReason])],
+    Refunds: [["Refund ID", "Payment ID", "Refund status", "Amount (INR)", "Created (IST)", "Refund reference", "Checked (IST)"],
+      ...report.transactions.flatMap(row => (row.refunds ?? []).map(refund => [refund.id, row.paymentId, refund.status,
+        rupees(refund.amountPaise), reportTime(refund.createdAt), refund.bankReferenceMasked, reportTime(row.refundsCheckedAt)]))],
     Settlements: [["Date (IST)", "Settlement ID", "UTR", "Payments", "Gross (INR)", "Known fees incl GST (INR)", "Known GST (INR)",
       "Payments without fee data", "Payments without GST data", "Refunds (INR)", "Adjustments (INR)", "OM Tiffin contribution (INR)", "Bank verification", "Settlement status"],
     ...report.settlements.map(row => [reportTime(row.settledAt), row.id, row.utr, row.transactionCount, rupees(row.grossPaise),
@@ -111,7 +121,7 @@ function sheets(report, filters, excel = false) {
 
 function PaymentTable({ rows, settlement, open, page, pageSize }) {
   const columns = settlement ? ["Date", "Settlement", "Payments", "Gross", "Refunds", "Contribution", "Bank verification", "Details"]
-    : ["No.", "Payment date", "Customer", "Purpose / reference", "Attempted / captured", "Fee incl. GST", "GST", "Expected net", "Method / status", "Settlement", "Payment ID", "Details"];
+    : ["No.", "Payment date", "Customer", "Purpose / reference", "Attempted / captured", "Fee incl. GST", "GST", "Expected net", "Payment / refund status", "Settlement", "Payment ID", "Details"];
   if (!rows.length) return <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">No matching {settlement ? "settlements" : "transactions"}.</p>;
   return <div className="rounded-xl border border-slate-200 bg-white">
     <table className="block w-full text-left text-sm 2xl:table 2xl:table-fixed">
@@ -128,7 +138,8 @@ function PaymentTable({ rows, settlement, open, page, pageSize }) {
               purposes[row.purpose] + " · " + (row.billNumber || row.reference),
               <Fragment key="amount"><strong>{amount(row.amountPaise)}</strong><small className="block text-slate-600">{amount(row.capturedPaise ?? (row.captured ? row.amountPaise : 0))} captured</small></Fragment>,
               amount(row.feePaise), amount(row.taxPaise), amount(row.expectedNetPaise),
-              <Fragment key="method"><StatusBadge value={row.status} /><small className="mt-1 block">{label(row.method)}</small></Fragment>,
+              <Fragment key="method"><StatusBadge value={row.paymentStatus ?? row.status} /><small className="mt-1 block">{label(row.method)}</small>
+                {row.refundStatus && row.refundStatus !== "none" && <small className="mt-1 block">Refund: {label(row.refundStatus)}</small>}</Fragment>,
               <StatusBadge key="settlement" value={row.settlementStatus} />, row.paymentId, details];
           return <tr key={row.id} className="grid grid-cols-2 gap-2 p-3 odd:bg-slate-50/50 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 2xl:table-row 2xl:p-0">
             {values.map((value, column) => <td key={columns[column]} className="min-w-0 break-words px-2 py-1 align-top 2xl:py-3">
@@ -139,6 +150,41 @@ function PaymentTable({ rows, settlement, open, page, pageSize }) {
       </tbody>
     </table>
   </div>;
+}
+
+function RefundReconciliation() {
+  const [paymentId, setPaymentId] = useState("");
+  const [refundId, setRefundId] = useState("");
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function lookup(event) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setResult(null); setError("");
+    try {
+      const { data } = await api.get("/online-payments/refund-reconciliation", { params: { paymentId: paymentId.trim(), refundId: refundId.trim() }, timeout: 25000 });
+      setResult(data.data);
+    } catch (exception) {
+      setError(exception.response?.data?.message || "Unable to verify this refund.");
+    } finally { setBusy(false); }
+  }
+  return <details className="rounded-xl border border-slate-200 bg-white p-4">
+    <summary className="cursor-pointer font-semibold text-blue-950">Merchant refund reconciliation</summary>
+    <p className="mt-2 text-sm text-slate-600">Check an exact Live payment and refund pair. The result is separate from transaction reports.</p>
+    <form onSubmit={lookup} className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
+      <label className="min-w-0 text-xs font-semibold">Payment ID<input className={field} required maxLength={90} value={paymentId} onChange={e => setPaymentId(e.target.value)} /></label>
+      <label className="min-w-0 text-xs font-semibold">Refund ID<input className={field} required maxLength={90} value={refundId} onChange={e => setRefundId(e.target.value)} /></label>
+      <button className={button + " self-end"} disabled={busy}>{busy ? "Checking…" : "Verify refund"}</button>
+    </form>
+    {error && <p className="mt-2 text-sm text-red-700" role="alert">{error}</p>}
+    {result && <div role="status" className="mt-3 break-words rounded-lg bg-slate-50 p-3 text-sm">
+      <p className="font-semibold">{result.scope === "verified_order" ? "Verified OM Tiffin order" : "Unmatched merchant refund"}</p>
+      <p>{result.paymentId} · Payment {label(result.paymentStatus)} · Capture {result.captured ? "verified" : "unconfirmed"}</p>
+      <p>{result.id} · Refund {label(result.status)} · {amount(result.amountPaise)}</p>
+      <p>Refund bank reference {result.bankReferenceMasked || "unavailable"} · Bank credit unverified</p>
+    </div>}
+  </details>;
 }
 
 export default function OnlinePayments() {
@@ -205,8 +251,8 @@ export default function OnlinePayments() {
     try {
       const { data } = await api.post("/online-payments/sync");
       const result = data.data;
-      setNotice(result.paymentsChecked + " payments checked. " + result.matchedEntries + " settlement entries matched."
-        + (result.providerErrors ? " Some Razorpay reads could not be verified." : ""));
+      setNotice(result.paymentsChecked + " payments checked. " + (result.refundsChecked ?? 0) + " refunds verified. " + result.matchedEntries + " settlement entries matched."
+        + (result.providerErrors || result.refundErrors ? " Some Razorpay reads could not be verified." : ""));
       setError("");
       setRefresh(value => value + 1);
     } catch (exception) {
@@ -228,6 +274,7 @@ export default function OnlinePayments() {
       const allTables = sheets(data.data, params, type === "Excel");
       const tables = { Summary: allTables.Summary, [label(tab)]: allTables[label(tab)] };
       if (settlement) tables["Settlement payments"] = allTables["Settlement payments"];
+      else tables.Refunds = allTables.Refunds;
       if (type === "Excel") saveDownload(financeXlsx(tables, { formatReport: true }), filename + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       else saveDownload(financeCsv(tables), filename + ".csv", "text/csv;charset=utf-8");
     } catch (exception) {
@@ -254,12 +301,14 @@ export default function OnlinePayments() {
       {["transactions", "settlements"].map(value => <button key={value} type="button" onClick={() => switchTab(value)}
         aria-pressed={value === tab} className={value === tab ? "rounded-lg bg-blue-800 px-4 py-2 text-sm font-semibold text-white" : button}>{label(value)}</button>)}
     </nav>
+    <RefundReconciliation />
     <form onSubmit={apply} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
       <Select name="Date range" value={draft.range} options={ranges} onChange={value => update("range", value)} />
       {!settlement && <Select name="Date basis" value={draft.basis} options={{ payment: "Payment date", settlement: "Settlement date" }} onChange={value => update("basis", value)} />}
       <Select name="Purpose" value={draft.purpose} options={purposes} onChange={value => update("purpose", value)} placeholder="All purposes" />
       <Select name="Payment method" value={draft.method} options={methods} onChange={value => update("method", value)} placeholder="All methods" />
       <Select name="Payment or settlement status" value={draft.status} options={statuses} onChange={value => update("status", value)} placeholder="All statuses" />
+      <Select name="Refund status" value={draft.refundStatus} options={refundStatuses} onChange={value => update("refundStatus", value)} placeholder="All refund statuses" />
       {draft.range === "custom" && ["from", "to"].map(name => <label key={name} className="text-xs font-semibold text-slate-700">{label(name)}
         <input className={field} type="date" value={draft[name]} required onChange={event => update(name, event.target.value)} />
       </label>)}

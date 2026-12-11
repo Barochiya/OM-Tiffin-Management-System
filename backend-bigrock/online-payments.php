@@ -11,7 +11,7 @@ final class OnlinePayments {
     public function __construct(private readonly Store $store, private readonly array $settings) {}
 
     public static function observe(Store $store, array $config, array $identity, array $payment,
-        ?string $allocation = null, ?array $exception = null): void {
+        ?string $allocation = null, ?array $exception = null, ?array $verifiedRefunds = null): void {
         $paymentId = $payment['id'] ?? '';
         $status = $payment['status'] ?? '';
         if (!self::providerId($paymentId, 'pay') || ($payment['currency'] ?? null) !== 'INR'
@@ -24,7 +24,8 @@ final class OnlinePayments {
         $current = $store->get(self::PAYMENTS, $id);
         if ($current && ($current['purpose'] !== $identity['purpose'] || $current['reference'] !== $identity['reference']
             || $current['customer'] !== $identity['customer'] || $current['paymentId'] !== $paymentId
-            || $current['amountPaise'] !== $payment['amount'])) {
+            || $current['amountPaise'] !== $payment['amount']
+            || (isset($current['orderId'], $payment['order_id']) && $current['orderId'] !== $payment['order_id']))) {
             throw new HttpError(409, 'Online payment identity requires reconciliation.');
         }
         $captured = ($current['captured'] ?? false) || (($payment['captured'] ?? false) === true
@@ -47,6 +48,10 @@ final class OnlinePayments {
             }
         }
         $method = $payment['method'] ?? null;
+        $refunds = $verifiedRefunds ?? ($current['verifiedRefunds'] ?? []);
+        $refundsCheckedAt = $verifiedRefunds !== null ? time() : ($current['refundsCheckedAt'] ?? null);
+        $refundsNeedVerification = $verifiedRefunds === null && (($current['refundsNeedVerification'] ?? false)
+            || $refunded > ($current['refundedPaise'] ?? 0) || ($exception['type'] ?? null) === 'refund');
         $record = [
             '_id' => $id, 'account' => $account, 'environment' => $environment,
             'purpose' => $identity['purpose'], 'reference' => $identity['reference'], 'customer' => $identity['customer'],
@@ -62,7 +67,8 @@ final class OnlinePayments {
             'referenceMasked' => self::maskReference($payment['acquirer_data'] ?? []) ?? ($current['referenceMasked'] ?? null),
             'allocation' => $allocation ?? $current['allocation'] ?? 'unallocated',
             'refundedPaise' => $refunded, 'feePaise' => $fee, 'taxPaise' => $tax,
-            'exceptions' => $exceptions, 'lastVerifiedAt' => time(),
+            'exceptions' => $exceptions, 'lastVerifiedAt' => time(), 'verifiedRefunds' => $refunds,
+            'refundsCheckedAt' => $refundsCheckedAt, 'refundsNeedVerification' => $refundsNeedVerification,
         ];
         foreach (['error_code','error_source','error_step','error_reason'] as $field) {
             $value = $payment[$field] ?? null;
@@ -115,10 +121,13 @@ final class OnlinePayments {
             }
             $row = $this->present($record, $entries, $profiles, $bills);
             if (!self::matchesStatus($row, (string)($query['status'] ?? ''))) continue;
+            $refundFilter = $query['refundStatus'] ?? '';
+            if ($refundFilter !== '' && $row['refundStatus'] !== $refundFilter
+                && !in_array($refundFilter, $row['refundStates'], true)) continue;
             if ($search !== '') {
                 $profile = $profiles[$record['customer']];
                 $fields = [$row['customerName'], $row['customer'], (string)($profile['phone'] ?? ''), $row['billNumber'],
-                    $row['paymentId'], $row['orderId'], ...array_column($entries, 'settlementId'), ...array_column($entries, 'utr')];
+                    $row['paymentId'], $row['orderId'], ...array_column($row['refunds'], 'id'), ...array_column($entries, 'settlementId'), ...array_column($entries, 'utr')];
                 if (!str_contains(strtolower(implode(' ', $fields)), strtolower($search))) continue;
             }
             $rows[] = $row;
@@ -137,10 +146,12 @@ final class OnlinePayments {
         usort($groups, fn($a, $b) => [$b['settledAt'], $b['id']] <=> [$a['settledAt'], $a['id']]);
         $page = max(1, min(100000, (int)($query['page'] ?? 1)));
         $limit = 25;
-        if ($all && count($rows) > 5000) throw new HttpError(422, 'Select a shorter date range to export up to 5,000 transactions at a time.');
+        if ($all && (count($rows) > 5000 || array_sum(array_map(fn($row) => count($row['refunds']), $rows)) > 5000)) {
+            throw new HttpError(422, 'Select a shorter date range to export up to 5,000 transactions and 5,000 refund records.');
+        }
         $sync = $this->store->get(self::SYNC, $this->syncIdentity()) ?? [];
         $transactions = $all ? $rows : array_map(static function(array $row):array {
-            unset($row['events'],$row['settlements']);
+            unset($row['events'],$row['settlements'],$row['refunds']);
             return $row;
         },array_slice($rows, ($page - 1) * $limit, $limit));
         return ['basis' => $basis, 'range' => $range, 'from' => $from, 'to' => $to, 'summary' => $summary,
@@ -175,9 +186,10 @@ final class OnlinePayments {
         $view = $query['view'] ?? 'transactions';
         if (!in_array($view, ['transactions', 'settlements'], true)) throw new HttpError(400, 'Invalid report view.');
         $rows = $report[$view];
-        if (count($rows) > 1000) throw new HttpError(422, 'Select a shorter date range for a PDF report of up to 1,000 rows.');
+        $refundCount = $view === 'transactions' ? array_sum(array_map(fn($row) => count($row['refunds']), $rows)) : 0;
+        if (count($rows) + $refundCount > 1000) throw new HttpError(422, 'Select a shorter date range for a PDF report of up to 1,000 rows.');
         $data = ['view' => $view, 'basis' => $report['basis'], 'from' => $report['from'], 'to' => $report['to'],
-            'filters' => array_intersect_key($query, array_flip(['purpose', 'method', 'status', 'search'])),
+            'filters' => array_intersect_key($query, array_flip(['purpose', 'method', 'status', 'refundStatus', 'search'])),
             'summary' => $report['summary'], 'generatedAt' => time(), 'lastSync' => $report['lastSync'], 'rows' => $rows];
         return [200, new PdfResponse((new PdfRenderer())->run(['type' => 'online-payments', 'data' => $data]),
             'OM-Tiffin-Razorpay-'.ucfirst($view).'.pdf')];
@@ -199,7 +211,7 @@ final class OnlinePayments {
             return $this->store->put(self::SYNC, [...($current ?? []), '_id' => $id, 'lease' => $token,
                 'busyUntil' => time() + 600, 'nextAllowedAt' => time() + 60, 'actor' => $actor], !$current);
         });
-        $result = ['paymentsChecked' => 0, 'matchedEntries' => 0, 'providerErrors' => 0, 'settlementsAvailable' => null];
+        $result = ['paymentsChecked' => 0, 'refundsChecked' => 0, 'refundErrors' => 0, 'matchedEntries' => 0, 'providerErrors' => 0, 'settlementsAvailable' => null];
         $cursor = $state['cursor'] ?? null;
         try {
             $rows = $this->liveRows(self::PAYMENTS);
@@ -216,7 +228,16 @@ final class OnlinePayments {
                         $result['providerErrors']++;
                         continue;
                     }
-                    $this->store->transaction(fn() => self::observe($this->store, $config, $row, $payment, $row['allocation'] ?? null));
+                    $refunds = null;
+                    if (($payment['captured'] ?? false) === true || ($payment['amount_refunded'] ?? 0) > 0
+                        || ($row['refundsNeedVerification'] ?? false) || !empty($row['verifiedRefunds'])) {
+                        try {
+                            $refunds = self::fetchRefunds($gateway, $config, $payment);
+                            $result['refundsChecked'] += count($refunds);
+                        } catch (HttpError) { $result['refundErrors']++; }
+                    }
+                    $this->store->transaction(fn() => self::observe($this->store, $config, $row, $payment,
+                        $row['allocation'] ?? null, verifiedRefunds: $refunds));
                     $result['paymentsChecked']++;
                 } catch (HttpError) { $result['providerErrors']++; }
             }
@@ -238,6 +259,60 @@ final class OnlinePayments {
             });
         }
         return success($result);
+    }
+
+    private static function normalizeRefund(array $refund, array $payment): array {
+        $amount = self::money($refund['amount'] ?? null, $payment['amount']);
+        $status = $refund['status'] ?? null;
+        if (!self::providerId($refund['id'] ?? null, 'rfnd') || ($refund['payment_id'] ?? null) !== $payment['id']
+            || ($refund['currency'] ?? null) !== 'INR' || $amount === null || $amount === 0
+            || !in_array($status, ['pending', 'processed', 'failed'], true)) {
+            throw new HttpError(502, 'Razorpay returned a refund that could not be verified.');
+        }
+        return ['id' => $refund['id'], 'paymentId' => $payment['id'], 'status' => $status,
+            'amountPaise' => $amount, 'createdAt' => self::providerTime($refund['created_at'] ?? null),
+            'bankReferenceMasked' => self::maskReference($refund['acquirer_data'] ?? [])
+                ?? self::mask(self::safeReference($refund['acquirer_data']['arn'] ?? null))];
+    }
+
+    private static function fetchRefunds(RazorpayWallet $gateway, array $config, array $payment): array {
+        $refunds = [];
+        for ($page = 0; $page < 3; $page++) {
+            $items = $gateway->api($config, '/payments/'.$payment['id'].'/refunds?count=100&skip='.($page * 100))['items'] ?? null;
+            if (!is_array($items) || count($items) > 100) break;
+            foreach ($items as $item) {
+                if (!is_array($item)) throw new HttpError(502, 'Invalid refund response.');
+                $refund = self::normalizeRefund($item, $payment);
+                if (isset($refunds[$refund['id']])) throw new HttpError(502, 'Refund list changed during synchronization.');
+                $refunds[$refund['id']] = $refund;
+            }
+            if (count($items) < 100) {
+                $active = array_filter($refunds, fn($r) => $r['status'] !== 'failed');
+                if (array_sum(array_column($active, 'amountPaise')) > $payment['amount']
+                    || (!$refunds && ($payment['amount_refunded'] ?? 0) > 0)) break;
+                return array_values($refunds);
+            }
+        }
+        throw new HttpError(502, 'Razorpay refund history could not be verified completely.');
+    }
+
+    public function reconcileRefund(RazorpayWallet $gateway, array $query): array {
+        $paymentId = RazorpayWallet::identifier($query['paymentId'] ?? null, 'pay');
+        $refundId = RazorpayWallet::identifier($query['refundId'] ?? null, 'rfnd');
+        $config = $gateway->credentials();
+        if ($config['environment'] !== 'live' || $config['accountId'] !== $this->liveAccount()) {
+            throw new HttpError(503, 'Live Razorpay reconciliation is unavailable.');
+        }
+        $payment = $gateway->api($config, '/payments/'.$paymentId);
+        if (($payment['id'] ?? null) !== $paymentId || ($payment['currency'] ?? null) !== 'INR'
+            || !is_int($payment['amount'] ?? null) || $payment['amount'] < 1) throw new HttpError(502, 'Payment identity could not be verified.');
+        $refund = self::normalizeRefund($gateway->api($config, '/payments/'.$paymentId.'/refunds/'.$refundId), $payment);
+        if ($refund['id'] !== $refundId) throw new HttpError(502, 'Refund identity could not be verified.');
+        $row = $this->store->get(self::PAYMENTS, self::identity($config['accountId'], 'live', $paymentId));
+        $matched = $row && $this->inScope($row) && self::providerId($row['orderId'] ?? null, 'order')
+            && ($payment['order_id'] ?? null) === $row['orderId'] && $payment['amount'] === $row['amountPaise'];
+        return success($refund + ['scope' => $matched ? 'verified_order' : 'unmatched_merchant',
+            'paymentStatus' => $payment['status'] ?? null, 'captured' => ($payment['captured'] ?? false) === true]);
     }
 
     private function syncTargets(array $rows, array $config): array {
@@ -338,6 +413,13 @@ final class OnlinePayments {
         $tax = $row['taxPaise'];
         $disputes = array_values(array_filter($row['exceptions'], fn($event) => $event['type'] === 'dispute'));
         $paymentSettlement = array_filter($entries, fn($entry) => $entry['kind'] === 'payment');
+        $refunds = $row['verifiedRefunds'] ?? [];
+        $refundStates = array_values(array_unique(array_column($refunds, 'status')));
+        $needsVerification = ($row['refundsNeedVerification'] ?? false)
+            || (!$refunds && ($row['refundedPaise'] > 0 || array_filter($row['exceptions'], fn($event) => $event['type'] === 'refund')));
+        $refundStatus = $needsVerification ? 'verification_pending' : match (count($refundStates)) {
+            0 => 'none', 1 => $refundStates[0], default => 'mixed',
+        };
         return [
             'id' => $row['_id'], 'paymentId' => $row['paymentId'], 'orderId' => $row['orderId'],
             'linkId' => $row['linkId'], 'purpose' => $row['purpose'], 'reference' => $row['reference'],
@@ -347,6 +429,11 @@ final class OnlinePayments {
             'paymentDate' => $row['createdAtProvider'] ?? (strtotime($row['createdAt'] ?? '') ?: null),
             'captureVerifiedAt' => $row['capturedAtObserved'], 'verifiedAt' => $row['lastVerifiedAt'],
             'method' => $row['method'], 'status' => $row['status'], 'captured' => $row['captured'],
+            'paymentStatus' => $row['captured'] ? 'captured' : $row['status'],
+            'refundStatus' => $refundStatus, 'refundStates' => $refundStates, 'refunds' => $refunds,
+            'refundsCheckedAt' => $row['refundsCheckedAt'] ?? null,
+            'processedRefundPaise' => $refunds ? array_sum(array_column(array_filter($refunds, fn($r) => $r['status'] === 'processed'), 'amountPaise'))
+                : ($needsVerification ? null : 0),
             'allocation' => $row['allocation'], 'currency' => $row['currency'], 'amountPaise' => $row['amountPaise'],
             'capturedPaise' => $row['captured'] ? $row['amountPaise'] : 0,
             'providerErrorCode' => $row['error_code'] ?? null, 'providerErrorSource' => $row['error_source'] ?? null,
@@ -367,6 +454,7 @@ final class OnlinePayments {
             'disputed' => $row['disputes'] > 0, 'settled' => $row['settlementStatus'] === 'provider_settled',
             'pending_settlement' => $row['settlementStatus'] === 'pending',
             'review_required' => $row['captured'] && $row['allocation'] !== 'allocated',
+            'captured' => $row['paymentStatus'] === 'captured',
             default => $row['status'] === $status,
         };
     }

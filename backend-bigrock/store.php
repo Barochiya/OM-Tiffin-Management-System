@@ -201,7 +201,9 @@ class Store {
         }
 
           if(in_array($p['kind']??null,['document-template','receipt-auto'],true)&&in_array($p['documentType']??null,['bill','receipt'],true)){
-              $collection=$p['documentType']==='bill'?'bills':'payments';$bill=$this->get($collection,$p['documentId']);if(!$bill)throw new \RuntimeException('Bill notification target missing');
+              $collection=$p['documentType']==='bill'?'bills':'payments';
+              if(!empty($p['pilotBillReceipt'])){require_once __DIR__.'/razorpay-pilot-bill.php';$collection=RazorpayPilotBill::RECEIPTS;}
+              $bill=$this->get($collection,$p['documentId']);if(!$bill)throw new \RuntimeException('Bill notification target missing');
               if(($bill['whatsappDelivery']['eventKey']??null)===$event['event_key']){$bill['whatsappDelivery']=array_replace($bill['whatsappDelivery'],['messageId'=>$notification['messageId']??null,'status'=>$status==='accepted'?'sent':($status==='failed'?'failed':'pending'),'reason'=>$status==='accepted'?'Message sent to Meta':($notification['error']??'Provider acknowledgement uncertain')]);$bill['whatsappDelivery'][$status==='accepted'?'sentAt':'failedAt']=gmdate('Y-m-d\TH:i:s.000\Z');$this->put($collection,$bill);}
           }
           if(($p['kind']??null)==='inbox-reply'){

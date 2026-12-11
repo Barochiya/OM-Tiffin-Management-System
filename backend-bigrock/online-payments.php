@@ -4,6 +4,7 @@ namespace OMT;
 
 final class OnlinePayments {
     public const PAYMENTS = 'razorpayonlinepayments';
+    public const PILOT_PAYMENTS = 'razorpaypilotproviderpayments';
     public const SETTLEMENTS = 'razorpaysettlemententries';
     private const SYNC = 'razorpayonlinesync';
     private const BILL_LINKS = 'razorpaybilllinks';
@@ -21,7 +22,8 @@ final class OnlinePayments {
         $account = $config['accountId'];
         $environment = $config['environment'];
         $id = self::identity($account, $environment, $paymentId);
-        $current = $store->get(self::PAYMENTS, $id);
+        $collection = empty($identity['isolatedBill']) ? self::PAYMENTS : self::PILOT_PAYMENTS;
+        $current = $store->get($collection, $id);
         if ($current && ($current['purpose'] !== $identity['purpose'] || $current['reference'] !== $identity['reference']
             || $current['customer'] !== $identity['customer'] || $current['paymentId'] !== $paymentId
             || $current['amountPaise'] !== $payment['amount']
@@ -76,8 +78,8 @@ final class OnlinePayments {
             elseif (isset($current[$field])) $record[$field] = $current[$field];
         }
         if (isset($current['createdAt'])) $record['createdAt'] = $current['createdAt'];
-        if (!$current) $store->prepareCollections([self::PAYMENTS]);
-        $store->put(self::PAYMENTS, $record, !$current);
+        if (!$current) $store->prepareCollections([$collection]);
+        $store->put($collection, $record, !$current);
     }
 
     public static function providerException(array $event): ?array {

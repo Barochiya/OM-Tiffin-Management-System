@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/razorpay-pilot-bill.php';
 
 final class RazorpayBills {
     private const LINKS = 'razorpaybilllinks';
@@ -36,7 +37,7 @@ final class RazorpayBills {
         return is_string($secret) && strlen($secret) >= 32 && !hash_equals($gateway['webhookSecret'], $secret);
     }
 
-    private function livePilot(string $customer, ?string $billId = null): ?array {
+    private function livePilot(string $customer, ?string $billId = null, bool $allowPaid = false): ?array {
         $pilot = $this->settings['razorpayBills']['livePilot'] ?? null;
         $secret = $this->settings['razorpayBills']['webhookSecret'] ?? '';
         $wallet = $this->settings['razorpayWallet'] ?? [];
@@ -54,10 +55,11 @@ final class RazorpayBills {
             || !is_int($pilot['expiresAt'] ?? null) || $pilot['expiresAt'] <= $now || $pilot['expiresAt'] > $now + 3600
             || !is_string($pilot['confirmationRecipient'] ?? null) || !preg_match('/^91[6-9]\d{9}$/D', $pilot['confirmationRecipient'])) return null;
         $person = $this->store->get('tiffins', $customer);
-        $bill = $this->store->get('bills', $pilot['bill']);
-        if (($person['barcode'] ?? null) !== 'OMT-000069'
+        $bill = $this->store->get(RazorpayPilotBill::BILLS, $pilot['bill']);
+        if (($person['barcode'] ?? null) !== RazorpayPilotBill::CUSTOMER_CODE
             || WalletTopUps::phone((string)($person['phone'] ?? '')) !== $pilot['confirmationRecipient']
-            || ($bill['customer'] ?? null) !== $customer || $this->outstanding($bill) !== $pilot['amountPaise']) return null;
+            || ($bill['customer'] ?? null) !== $customer || Wallet::paise($bill['totalAmount'] ?? 0) !== RazorpayPilotBill::AMOUNT
+            || ($this->outstanding($bill) !== RazorpayPilotBill::AMOUNT && !($allowPaid && $bill['status'] === 'Paid'))) return null;
         try { $this->gateway->credentials(); } catch (HttpError) { return null; }
         return $pilot;
     }
@@ -65,8 +67,12 @@ final class RazorpayBills {
     public function status(bool $admin = false, ?string $customer = null): array {
         if (!$admin) {
             $enabled = $this->enabled();
-            $pilot = !$enabled && $customer !== null ? $this->livePilot($customer) : null;
-            return success(['enabled' => $enabled, 'pilotBillId' => $pilot['bill'] ?? null]);
+            $pilot = !$enabled && $customer !== null ? $this->livePilot($customer, allowPaid: true) : null;
+            if (!$pilot) return success(['enabled' => $enabled, 'pilotBillId' => null]);
+            $bill = $this->store->get(RazorpayPilotBill::BILLS, $pilot['bill']);
+            return success(['enabled' => $enabled, 'pilotBillId' => $pilot['bill'], 'pilotBill' => array_intersect_key($bill, array_flip([
+                '_id', 'description', 'serviceStart', 'serviceEnd', 'totalAmount', 'pendingAmount', 'status',
+            ]))]);
         }
         $setting = $this->store->get(self::SETTINGS, self::SETTING_ID);
         return success([
@@ -143,7 +149,7 @@ final class RazorpayBills {
         [$record, $create] = $this->store->transaction(function () use ($billId, $customer, $config) {
             $pilot = $this->enabled() ? null : $this->livePilot($customer, $billId);
             if ($pilot === null && !$this->enabled()) throw new HttpError(409, 'Automatic Bill Payment is disabled.');
-            $bill = $this->store->get('bills', $billId);
+            $bill = $this->store->get($pilot === null ? 'bills' : RazorpayPilotBill::BILLS, $billId);
             if (!$bill || $bill['customer'] !== $customer) throw new HttpError(404, 'Bill not found.');
             $amount = $this->outstanding($bill);
             if ($amount < 100) throw new HttpError(409, 'This bill has no payable online balance.');
@@ -153,7 +159,7 @@ final class RazorpayBills {
                 if ($existing !== []) {
                     $row = $existing[0];
                     if ($row['bill'] !== $billId || $row['customer'] !== $customer || $row['account'] !== $config['accountId']
-                        || $row['environment'] !== 'live' || $row['amount'] !== $amount || $row['expiresAt'] !== $pilot['expiresAt']
+                        || $row['environment'] !== 'live' || empty($row['isolatedBill']) || $row['amount'] !== $amount || $row['expiresAt'] !== $pilot['expiresAt']
                         || ($row['pilotConfirmationRecipient'] ?? null) !== $pilot['confirmationRecipient']
                         || !in_array($row['status'], ['reserved', 'created'], true)) throw new HttpError(409, 'Pilot link requires reconciliation.');
                     return [$row, false];
@@ -170,7 +176,7 @@ final class RazorpayBills {
                 'bill' => $billId, 'customer' => $customer, 'invoice' => $bill['invoiceNo'] ?? $billId,
                 'amount' => $amount, 'expiresAt' => $pilot['expiresAt'] ?? time() + 86400, 'status' => 'reserved',
                 'environment' => $config['environment'], 'account' => $config['accountId'],
-                ...($pilot === null ? [] : ['pilotAuthorizationId' => $pilot['authorizationId'],
+                ...($pilot === null ? [] : ['isolatedBill' => true, 'pilotAuthorizationId' => $pilot['authorizationId'],
                     'pilotConfirmationRecipient' => $pilot['confirmationRecipient']]),
             ], true), true];
         });
@@ -198,7 +204,7 @@ final class RazorpayBills {
         if (!in_array($link['status'], ['created', 'partially_paid'], true) || $record['expiresAt'] <= time()) {
             throw new HttpError(409, 'This payment link is closed. Refresh the bill to see the remaining amount.');
         }
-        $current = $this->outstanding($this->store->get('bills', $billId));
+        $current = $this->outstanding($this->store->get($this->billCollection($record), $billId));
         $remaining = $record['amount'] - ($link['amount_paid'] ?? 0);
         $authorized = isset($record['pilotAuthorizationId'])
             ? ($this->livePilot($customer, $billId)['authorizationId'] ?? null) === $record['pilotAuthorizationId']
@@ -236,7 +242,7 @@ final class RazorpayBills {
             && !in_array($paymentId, array_column($link['payments'] ?? [], 'payment_id'), true)) {
             throw new HttpError(503, 'The captured bill payment is awaiting provider readback.');
         }
-        $this->reconcileLink($record, $config, $link);
+        $this->reconcileLink($record, $config, $link, $event['event'] === 'payment_link.paid' ? $eventId : null);
         return [204, []];
     }
 
@@ -247,7 +253,8 @@ final class RazorpayBills {
         $payload = $event['payload'] ?? [];
         $paymentId = RazorpayWallet::identifier($payload['payment']['entity']['id'] ?? $payload['refund']['entity']['payment_id']
             ?? $payload['dispute']['entity']['payment_id'] ?? null, 'pay');
-        $existing = $this->store->first('payments', fn($row) => ($row['gatewayPaymentId'] ?? null) === $paymentId);
+        $matches = fn($row) => ($row['gatewayPaymentId'] ?? null) === $paymentId;
+        $existing = $this->store->first('payments', $matches) ?? $this->store->first(RazorpayPilotBill::RECEIPTS, $matches);
         $orderId = $payload['payment']['entity']['order_id'] ?? null;
         $knownLinkId = $existing['gatewayLinkId'] ?? null;
         if ($knownLinkId === null && !is_string($orderId)) return [204, []];
@@ -283,7 +290,7 @@ final class RazorpayBills {
         }
     }
 
-    private function reconcileLink(array $record, array $config, array $link): void {
+    private function reconcileLink(array $record, array $config, array $link, ?string $captureEvent = null): void {
         foreach ($link['payments'] ?? [] as $summary) {
             $paymentId = RazorpayWallet::identifier($summary['payment_id'] ?? null, 'pay');
             $payment = $this->gateway->api($config, '/payments/'.$paymentId);
@@ -296,9 +303,12 @@ final class RazorpayBills {
             }
             $this->recordPayment($record, $config, $link, $payment, $paymentId, $amount);
         }
-        $this->store->transaction(function () use ($record, $link) {
+        $this->store->transaction(function () use ($record, $link, $captureEvent) {
             $current = $this->store->get(self::LINKS, $record['_id']);
             if (isset($current['linkId']) && $current['linkId'] !== $link['id']) throw new HttpError(409, 'Bill link requires manual reconciliation.');
+            if (!empty($current['isolatedBill']) && $captureEvent !== null && !isset($current['captureWebhookEvent'])) {
+                $current = $this->store->put(self::LINKS, [...$current, 'captureWebhookEvent' => $captureEvent]);
+            }
             if (in_array($current['status'], ['expired', 'cancelled', 'paid'], true)) return;
             if ($current['status'] === 'partially_paid' && $link['status'] === 'created') return;
             $this->store->put(self::LINKS, [...$current, 'linkId' => $link['id'], 'status' => $link['status'], 'orderId' => $link['order_id'] ?? null]);
@@ -308,7 +318,7 @@ final class RazorpayBills {
     private function recordPayment(array $record, array $config, array $link, array $payment, string $paymentId, int $amount): void {
         $key = hash('sha256', 'razorpay-bill-payment:'.$record['account'].':'.$record['environment'].':'.$paymentId);
         $this->store->operation($key, hash('sha256', $record['_id'].'|'.$amount), function () use ($record, $config, $link, $payment, $paymentId, $amount) {
-            $bill = $this->store->get('bills', $record['bill']);
+            $bill = $this->store->get($this->billCollection($record), $record['bill']);
             $identity = $this->onlineIdentity($record, $link['id']);
             if ($this->outstanding($bill) < $amount || ($bill['customer'] ?? null) !== $record['customer']
                 || ($payment['amount_refunded'] ?? 0) > 0
@@ -319,6 +329,11 @@ final class RazorpayBills {
                     'customer' => $record['customer'], 'amountPaise' => $amount, 'status' => 'review_required',
                 ], true);
                 OnlinePayments::observe($this->store, $config, $identity, $payment, 'review_required');
+                return [204, []];
+            }
+            if (!empty($record['isolatedBill'])) {
+                RazorpayPilotBill::capture($this->store, $bill, [...$record, 'linkId' => $link['id']], $payment);
+                OnlinePayments::observe($this->store, $config, $identity, $payment, 'allocated');
                 return [204, []];
             }
             $method = match ($payment['method'] ?? '') { 'upi' => 'UPI', default => 'Bank' };
@@ -336,6 +351,10 @@ final class RazorpayBills {
 
     private function onlineIdentity(array $record, string $linkId): array {
         return ['purpose' => 'bill', 'reference' => $record['_id'], 'customer' => $record['customer'],
-            'bill' => $record['bill'], 'linkId' => $linkId];
+            'bill' => $record['bill'], 'linkId' => $linkId, 'isolatedBill' => !empty($record['isolatedBill'])];
+    }
+
+    private function billCollection(array $record): string {
+        return empty($record['isolatedBill']) ? 'bills' : RazorpayPilotBill::BILLS;
     }
 }

@@ -44,7 +44,7 @@ final class OutboxWorker {
                 if(!$reviews->eligible($payload)||$reviews->status()!=='APPROVED'){$this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Review received, recipient changed, or review template unavailable. No invitation sent.']));$outcomes[$key]='cancelled';continue;}
             }
             if(($payload['kind']??null)==='receipt-auto'){
-                try{require_once __DIR__.'/catalog.php';require_once __DIR__.'/document-notifications.php';$payload=(new DocumentNotifications($this->store,new Documents($this->store)))->prepareAutomaticReceipt($payload['documentId'],$payload['approvedRecipient']??null);}
+                try{require_once __DIR__.'/catalog.php';require_once __DIR__.'/document-notifications.php';$payload=(new DocumentNotifications($this->store,new Documents($this->store)))->prepareAutomaticReceipt($payload['documentId'],$payload['approvedRecipient']??null,!empty($payload['pilotBillReceipt']));}
                 catch(\Throwable){$this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Receipt PDF could not be prepared; no message was sent.']));$outcomes[$key]='failed';continue;}
             }
             if (($payload['kind']??null)==='wallet-failure') {
@@ -89,7 +89,8 @@ final class OutboxWorker {
                     }
                 }
                 if(($payload['documentType']??null)==='receipt'){
-                    $receiptPayment=$this->store->get('payments',(string)($payload['documentId']??''));
+                    $collection=empty($payload['pilotBillReceipt'])?'payments':RazorpayPilotBill::RECEIPTS;
+                    $receiptPayment=$this->store->get($collection,(string)($payload['documentId']??''));
                     if($receiptPayment&&($receiptPayment['status']??'Success')!=='Success')throw new \RuntimeException('Payment is no longer approved');
                 }
                 if(($payload['kind']??null)==='walk-in-receipt'){

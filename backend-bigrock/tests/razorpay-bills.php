@@ -94,15 +94,17 @@ check($store->get('razorpaybilllinks', $unused['_id'])['status'] === 'cancelled'
 check($reconciliation->cancelUnusedLinks() === ['cancelled' => 0, 'needsRetry' => 0], 'Cancelled link is not cancelled again');
 
 $pilotStore = new WalletStore();
-$pilotBill = str_repeat('e', 24);
 $pilotCustomer = str_repeat('f', 24);
 $recipient = '919000000000';
 $pilotStore->put('tiffins', ['_id'=>$pilotCustomer, 'barcode'=>'OMT-000069', 'customerName'=>'Pilot fixture', 'phone'=>$recipient]);
-$invoice = ['customer'=>$pilotCustomer, 'invoiceNo'=>'TEST-PILOT', 'year'=>2026, 'month'=>12, 'cycle'=>'1',
-    'totalAmount'=>1, 'paidAmount'=>0, 'pendingAmount'=>1, 'status'=>'Pending'];
-$pilotStore->put('bills', ['_id'=>$pilotBill, ...$invoice]);
+$invoice = OMT\RazorpayPilotBill::prepare($pilotStore);
+$pilotBill = $invoice['_id'];
+check(OMT\RazorpayPilotBill::prepare($pilotStore) === $invoice && count($pilotStore->all(OMT\RazorpayPilotBill::BILLS)) === 1,
+    'Preparing the exact approved cycle twice preserves one isolated bill');
 $otherBill = str_repeat('1', 24);
-$pilotStore->put('bills', ['_id'=>$otherBill, ...$invoice]);
+$regularBill = [...$invoice, '_id'=>$otherBill, 'invoiceNo'=>'OMTS-202612-0001'];
+$pilotStore->put('bills', $regularBill);
+$accounting = array_map(fn($collection) => $pilotStore->all($collection), ['bills', 'payments', 'walletaccounts', 'wallettransactions', 'tiffins']);
 $pilotSettings = [
     'migration'=>['workersEnabled'=>true, 'externalMessagesEnabled'=>true],
     'razorpayWallet'=>[...$settings['razorpayWallet'], 'environment'=>'live', 'keyId'=>'rzp_live_Fixture'],
@@ -139,14 +141,14 @@ check($pilotLinks->enabled() === false && $pilotLinks->status(customer:$pilotCus
 check($pilotLinks->status(customer:$customer)[1]['data']['pilotBillId'] === null, 'Pilot identity stays private');
 denied(fn() => $pilotLinks->link($otherBill, $pilotCustomer), 409);
 denied(fn() => $pilotLinks->link($pilotBill, $customer), 409);
-$pilotStore->put('bills', ['_id'=>$pilotBill, ...$invoice, 'pendingAmount'=>2]);
+$pilotStore->put(OMT\RazorpayPilotBill::BILLS, [...$invoice, 'pendingAmount'=>2]);
 denied(fn() => $pilotLinks->link($pilotBill, $pilotCustomer), 409);
 $wrongAmountSettings = $pilotSettings;
 $wrongAmountSettings['razorpayBills']['livePilot']['amountPaise'] = 200;
 $wrongAmountLinks = new OMT\RazorpayBills($pilotStore, new OMT\Billing($pilotStore), $pilotGateway, $wrongAmountSettings);
 denied(fn() => $wrongAmountLinks->link($pilotBill, $pilotCustomer), 409);
 check($pilotProviderCalls === 0, 'Rejected scope and changed amounts never reach the provider');
-$pilotStore->put('bills', ['_id'=>$pilotBill, ...$invoice]);
+$pilotStore->put(OMT\RazorpayPilotBill::BILLS, $invoice);
 check($pilotLinks->link($pilotBill, $pilotCustomer)[1]['data']['amountPaise'] === 100, 'Pilot exposes the authorized amount');
 $pilotLinks->link($pilotBill, $pilotCustomer);
 check($pilotProviderCalls === 1 && $pilotLinks->cancelUnusedLinks() === ['cancelled'=>0,'needsRetry'=>0], 'Pilot link is reused and kept while authorized');
@@ -161,9 +163,16 @@ $raw = json_encode($body, JSON_THROW_ON_ERROR);
 $headers = ['x-razorpay-signature'=>hash_hmac('sha256',$raw,$secret), 'x-razorpay-event-id'=>'evt_Pilot'];
 $pilotLinks->webhook($raw, $body, $headers);
 $pilotLinks->webhook($raw, $body, $headers);
-check(count($pilotStore->all('payments')) === 1 && $pilotStore->get('bills',$pilotBill)['status'] === 'Paid',
-    'Signed capture allocates exactly once to the approved bill');
+check(count($pilotStore->all(OMT\RazorpayPilotBill::RECEIPTS)) === 1
+    && $pilotStore->get(OMT\RazorpayPilotBill::BILLS,$pilotBill)['status'] === 'Paid',
+    'Signed capture allocates exactly once to the approved isolated bill');
+check(array_map(fn($collection) => $pilotStore->all($collection), ['bills', 'payments', 'walletaccounts', 'wallettransactions', 'tiffins']) === $accounting,
+    'Capture preserves ordinary accounting and customer records exactly');
+check($pilotStore->all(OMT\OnlinePayments::PAYMENTS) === [] && count($pilotStore->all(OMT\OnlinePayments::PILOT_PAYMENTS)) === 1,
+    'Pilot capture enters the isolated provider history only');
+check($pilotStore->all('razorpaybilllinks')[0]['captureWebhookEvent'] === 'evt_Pilot', 'Signed delivery evidence persists');
 check(count($pilotStore->events) === 1 && array_values($pilotStore->events)[0]['approvedRecipient'] === $recipient,
     'Captured bill queues one receipt, restricted to the approved destination');
+check(array_values($pilotStore->events)[0]['pilotBillReceipt'] === true, 'Receipt queue uses the isolated payment record');
 denied(fn() => $pilotLinks->link($pilotBill, $pilotCustomer), 409);
 echo "PASS isolated bill payments: global activation guard, partial allocation, capture after OFF, safe cancellation and one exact-amount Live pilot with a mocked provider.\n";

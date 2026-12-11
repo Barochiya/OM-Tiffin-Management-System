@@ -18,6 +18,13 @@ $receipt=$s->put('payments',['customer'=>$customer['_id'],'whatsappDelivery'=>['
 $receiptBody=$statusBody;$receiptBody['entry'][0]['changes'][0]['value']['statuses']=[['id'=>'synthetic-receipt','status'=>'delivered','timestamp'=>'1791878400'],['id'=>'synthetic-receipt','status'=>'read','timestamp'=>'1791878401'],['id'=>'synthetic-receipt','status'=>'sent','timestamp'=>'1791878402']];
 $w->receive($receiptBody);$delivery=$s->get('payments',$receipt['_id'])['whatsappDelivery'];check($delivery['status']==='read'&&$delivery['delivered']===true&&isset($delivery['deliveredAt'],$delivery['readAt']));
 $w->receive($receiptBody);check($s->get('payments',$receipt['_id'])['whatsappDelivery']['status']==='read');
+$pilotReceipt=$s->put(OMT\RazorpayPilotBill::RECEIPTS,['customer'=>$customer['_id'],'whatsappDelivery'=>['messageId'=>'synthetic-pilot-receipt','status'=>'sent']],true);
+$pilotBody=$receiptBody;
+foreach($pilotBody['entry'][0]['changes'][0]['value']['statuses'] as &$status)$status['id']='synthetic-pilot-receipt';
+unset($status);
+$w->receive($pilotBody);
+check($s->get(OMT\RazorpayPilotBill::RECEIPTS,$pilotReceipt['_id'])['whatsappDelivery']['status']==='read');
+check($s->get('payments',$receipt['_id'])['whatsappDelivery']['messageId']==='synthetic-receipt');
 echo "PASS receipt delivery/read timestamps, monotonic status and duplicate callbacks; no customer sends.\n";
 
 $staff=$s->put('employeenotifications',['whatsappMessageId'=>'synthetic-staff','whatsappStatus'=>'sent'],true);$staffBody=$receiptBody;foreach($staffBody['entry'][0]['changes'][0]['value']['statuses'] as &$status)$status['id']='synthetic-staff';unset($status);$w->receive($staffBody);$n=$s->get('employeenotifications',$staff['_id']);check($n['whatsappStatus']==='read'&&isset($n['deliveredAt'],$n['readAt']));echo "PASS employee message delivery/read callbacks remain monotonic; no employee sends.\n";

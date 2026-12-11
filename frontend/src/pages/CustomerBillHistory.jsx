@@ -1,7 +1,7 @@
 import { House, CreditCard, LogOut, Megaphone, Inbox, MessageCircle, FileText, Download, ChartColumn, UtensilsCrossed } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import BillPaymentButton, { useBillPaymentMode } from "../components/BillPaymentButton";
+import BillPaymentButton, { useBillPaymentStatus } from "../components/BillPaymentButton";
 import {
   getCustomerBills,
   downloadCustomerBillPdf,
@@ -10,7 +10,9 @@ import {
 
 const CustomerBillHistory = () => {
   const navigate = useNavigate();
-  const onlinePayment = useBillPaymentMode();
+  const paymentStatus = useBillPaymentStatus();
+  const onlinePayment = paymentStatus?.enabled === true;
+  const pilotBill = paymentStatus?.pilotBill;
 
   const [bills, setBills] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -240,6 +242,11 @@ const CustomerBillHistory = () => {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        {pilotBill && <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
+          <h2 className="font-bold">{pilotBill.description}</h2>
+          <p className="mt-1 text-sm text-slate-700">1–15 December 2026 · ₹{Number(pilotBill.totalAmount).toFixed(2)} · {pilotBill.status}</p>
+          <div className="mt-3"><BillPaymentButton bill={pilotBill} enabled={pilotBill._id} /></div>
+        </section>}
         <section className="mb-6">
           <p className="text-xs uppercase tracking-wider font-bold text-blue-600">
             Customer Portal

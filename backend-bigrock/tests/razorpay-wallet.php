@@ -105,7 +105,11 @@ $older = $store->put('wallettopups', ['customer'=>$customer,'status'=>'gateway_p
     'gatewayEnvironment'=>'live','gatewayAccountId'=>'acc_Fixture','gatewayOrderId'=>'order_Older',
     'gatewayOutcome'=>'failed','pilotAuthorizationId'=>str_repeat('e',24),'amountPaise'=>100,
     'gatewayRequestIds'=>['33333333-3333-4333-8333-333333333333']], true);
-$alwaysOn = new OMT\RazorpayWallet($store, $wallet, $cutover, $regular, $transport);
+$regularTransport = function (string $path, ?array $body): array {
+    if ($path !== '/orders' || $body === null) throw new RuntimeException('Unexpected regular wallet fixture request');
+    return [...$body, 'id'=>'order_Regular', 'status'=>'created', 'amount_paid'=>0];
+};
+$alwaysOn = new OMT\RazorpayWallet($store, $wallet, $cutover, $regular, $regularTransport);
 denied(fn() => $alwaysOn->create($customer, ['amount'=>'1','requestId'=>$older['gatewayRequestIds'][0]]), 409);
 $fresh = $alwaysOn->create($customer, ['amount'=>'100','requestId'=>'44444444-4444-4444-8444-444444444444'])[1]['data'];
 check($fresh['requestId'] !== $older['_id'] && isset($fresh['keyId']), 'Closed pilot does not prevent a new regular recharge');

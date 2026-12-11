@@ -2,12 +2,13 @@ import { useState } from "react";
 import api from "../services/api";
 
 const securityChecks = {
-  sessionExpiryRequired: "Session expiry enforced",
+  sessionExpiryRequired: "Expired session rejected by runtime check",
   businessDatabaseNativePrepares: "Business database uses native prepared statements",
   adminSessionSigningConfigured: "Admin session signing configured",
   customerSessionSigningConfigured: "Customer session signing configured",
   walletWebhookSecretConfigured: "Wallet webhook secret configured",
   billWebhookSecretConfigured: "Bill webhook secret configured",
+  razorpayWebhookSecretsDistinct: "Wallet and bill webhook secrets are distinct",
   metaWebhookSecretConfigured: "WhatsApp webhook secret configured",
   requestUsesHttps: "PHP request received over HTTPS",
 };
@@ -82,11 +83,13 @@ export default function OperationalStatus({ area }) {
           <dd className="break-words font-semibold text-slate-900">{value}</dd>
         </div>)}
       </dl> : <p className="text-sm text-slate-600">Hosting quota is unavailable from BigRock.</p>}
-    </> : <dl className="grid gap-2 sm:grid-cols-2">
+    </> : <>
+    {data.checkedAt && <p className="text-sm text-slate-600">Checked {formatDate(data.checkedAt)}</p>}
+    <dl className="grid gap-2 sm:grid-cols-2">
       {Object.entries(securityChecks).map(([key, name]) => <div key={key} className="rounded-lg bg-slate-50 p-3">
         <dt className="text-sm text-slate-600">{name}</dt>
         <dd className="font-semibold text-slate-900">{data[key] ? "Yes" : "Unconfirmed"}</dd>
       </div>)}
-    </dl>)}
+    </dl></>)}
   </section>;
 }

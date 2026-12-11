@@ -24,9 +24,39 @@ final class ReviewInvitations {
         $c=$this->store->get(($i['walkIn']??false)?'walkincustomers':'tiffins',$i['customer']);if(!$c)throw new HttpError(404,'This review link is unavailable.');return [$i,$c];
     }
     public function listing():array {
-        $rows=[];foreach(sorted($this->store->all('tiffins'),['customerName'=>1])as $c){$i=$this->invitation($c['_id']);$history=$this->store->find('reviewinvitationdeliveries',fn($d)=>$d['customer']===$c['_id']);$latest=sorted($history,['createdAt'=>-1])[0]??null;
-            $done=$this->received($c,$i);$rows[]=['customerId'=>$c['_id'],'customerName'=>$c['customerName']??'Customer','phone'=>$c['phone']??'','customerStatus'=>$c['status']??'Active','reviewReceived'=>$done,'manualReceived'=>!empty($i['manualReceivedAt']),'submittedAt'=>$i['submittedAt']??$i['manualReceivedAt']??null,'link'=>$i&&!$done?$this->url($i):null,'deliveryStatus'=>$latest['whatsappStatus']??'not_sent','failureReason'=>$latest['failureReason']??'','lastSentAt'=>$latest['sentAt']??null,'lastQueuedAt'=>$i['lastQueuedAt']??null];
-        }return success(['customers'=>$rows,'templateName'=>self::TEMPLATE,'templateConfigured'=>self::TEMPLATE_ID!=='']);
+        $invitations = $latestDeliveries = $reviewedCustomers = $reviewedNames = [];
+        foreach ($this->store->all('reviewinvitations') as $invitation) {
+            if (!is_string($invitation['customer'] ?? null)) continue;
+            $invitations[$invitation['customer']] ??= $invitation;
+        }
+        foreach ($this->store->all('reviewinvitationdeliveries') as $delivery) {
+            if (!is_string($delivery['customer'] ?? null)) continue;
+            $id = $delivery['customer'];
+            if (!isset($latestDeliveries[$id]) || ($delivery['createdAt'] ?? null) > ($latestDeliveries[$id]['createdAt'] ?? null)) {
+                $latestDeliveries[$id] = $delivery;
+            }
+        }
+        foreach ($this->store->all('websitereviews') as $review) {
+            if (is_string($review['customer'] ?? null)) $reviewedCustomers[$review['customer']] = true;
+            $reviewedNames[$this->nameKey($review['customerName'] ?? '')] = true;
+        }
+        $rows = [];
+        foreach (sorted($this->store->all('tiffins'), ['customerName'=>1]) as $customer) {
+            $id = $customer['_id'];
+            $invitation = $invitations[$id] ?? null;
+            $latest = $latestDeliveries[$id] ?? null;
+            $name = $this->nameKey($customer['customerName'] ?? '');
+            $done = !empty($invitation['submittedAt']) || !empty($invitation['manualReceivedAt'])
+                || isset($reviewedCustomers[$id]) || ($name !== '' && isset($reviewedNames[$name]));
+            $rows[] = ['customerId'=>$id, 'customerName'=>$customer['customerName'] ?? 'Customer',
+                'phone'=>$customer['phone'] ?? '', 'customerStatus'=>$customer['status'] ?? 'Active',
+                'reviewReceived'=>$done, 'manualReceived'=>!empty($invitation['manualReceivedAt']),
+                'submittedAt'=>$invitation['submittedAt'] ?? $invitation['manualReceivedAt'] ?? null,
+                'link'=>$invitation && !$done ? $this->url($invitation) : null,
+                'deliveryStatus'=>$latest['whatsappStatus'] ?? 'not_sent', 'failureReason'=>$latest['failureReason'] ?? '',
+                'lastSentAt'=>$latest['sentAt'] ?? null, 'lastQueuedAt'=>$invitation['lastQueuedAt'] ?? null];
+        }
+        return success(['customers'=>$rows, 'templateName'=>self::TEMPLATE, 'templateConfigured'=>self::TEMPLATE_ID!=='']);
     }
     public function link(string $id):array{return $this->store->transaction(function()use($id){$c=$this->store->get('tiffins',$id)??throw new HttpError(404,'Customer not found');$i=$this->invitation($id);if($this->received($c,$i))throw new HttpError(409,'Review already received. No further invitation is allowed.');return success(['link'=>$this->url($this->ensure($c))]);});}
     public function mark(string $id,array $b):array{return $this->store->transaction(function()use($id,$b){$c=$this->store->get('tiffins',$id)??throw new HttpError(404,'Customer not found');$note=trim((string)($b['note']??''));if(mb_strlen($note)<3||mb_strlen($note)>300)throw new HttpError(400,'Enter a note between 3 and 300 characters.');$i=$this->ensure($c);if(empty($i['manualReceivedAt'])&&empty($i['submittedAt'])){$i['manualReceivedAt']=gmdate('c');$i['manualNote']=$note;$this->store->put('reviewinvitations',$i);}return success(['reviewReceived'=>true]);});}

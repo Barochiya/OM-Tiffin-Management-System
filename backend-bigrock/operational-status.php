@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/document-retention.php';
 require_once __DIR__.'/storage-telemetry.php';
+require_once __DIR__.'/security.php';
 
 final class OperationalStatus {
     public function __construct(private readonly array $settings, private readonly Store $store) {}
@@ -10,16 +11,33 @@ final class OperationalStatus {
     public function security(): array {
         $length = fn(string $name) => strlen((string)($this->settings[$name] ?? ''));
         $metaSecret = $this->settings['META_APP_SECRET'] ?? null;
+        $walletSecret = (string)($this->settings['razorpayWallet']['webhookSecret'] ?? '');
+        $billSecret = (string)($this->settings['razorpayBills']['webhookSecret'] ?? '');
         return success([
-            'sessionExpiryRequired'=>true,
+            'checkedAt'=>gmdate(DATE_ATOM),
+            'sessionExpiryRequired'=>$this->checksSessionExpiry(),
             'businessDatabaseNativePrepares'=>$this->store->usesNativePrepares(),
             'adminSessionSigningConfigured'=>$length('JWT_SECRET') >= 16,
             'customerSessionSigningConfigured'=>$length('CUSTOMER_JWT_SECRET') >= 16,
-            'walletWebhookSecretConfigured'=>strlen((string)($this->settings['razorpayWallet']['webhookSecret'] ?? '')) >= 32,
-            'billWebhookSecretConfigured'=>strlen((string)($this->settings['razorpayBills']['webhookSecret'] ?? '')) >= 32,
+            'walletWebhookSecretConfigured'=>strlen($walletSecret) >= 32,
+            'billWebhookSecretConfigured'=>strlen($billSecret) >= 32,
+            'razorpayWebhookSecretsDistinct'=>strlen($walletSecret) >= 32 && strlen($billSecret) >= 32 && !hash_equals($walletSecret, $billSecret),
             'metaWebhookSecretConfigured'=>is_string($metaSecret) && strlen($metaSecret) >= 16 && !str_starts_with($metaSecret, 'ENTER_'),
             'requestUsesHttps'=>in_array(strtolower((string)($_SERVER['HTTPS'] ?? '')), ['on','1'], true),
         ]);
+    }
+
+    private function checksSessionExpiry(): bool {
+        $id = str_repeat('0', 24);
+        $key = bin2hex(random_bytes(32));
+        $token = signToken(['id'=>$id], $key, 30);
+        $valid = verifyToken($token, $key);
+        try {
+            verifyToken($token, $key, $valid['exp']);
+        } catch (HttpError $error) {
+            return $error->status === 401 && $valid['id'] === $id;
+        }
+        return false;
     }
 
     public function storage(): array {

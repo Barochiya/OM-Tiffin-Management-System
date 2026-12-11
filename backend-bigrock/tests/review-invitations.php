@@ -45,3 +45,38 @@ check($walkThanks['components'][0] === $thanks['components'][0], 'Both review ty
 $walkReview->submit($walkBody);
 check(count($walkStore->events) === 2, 'Walk-in replay creates no duplicate thank-you');
 echo "PASS personal review link privacy/tamper guard, editable name, auto approve, one-use replay/concurrency transaction, no repeat invitations, manual/legacy blocking, public API closed, one approval thank-you/card and public data minimization. Synthetic data; no real messages.\n";
+
+final class ReviewListingStore extends OMT\Store {
+    public array $reads = [];
+
+    public function __construct(private readonly array $fixtures) {}
+
+    public function all(string $collection): array {
+        $this->reads[] = $collection;
+        return $this->fixtures[$collection] ?? [];
+    }
+}
+
+$customer = str_repeat('1', 24);
+$reviewed = str_repeat('2', 24);
+$manual = str_repeat('3', 24);
+$store = new ReviewListingStore([
+    'tiffins'=>[['_id'=>$customer, 'customerName'=>'Ready'], ['_id'=>$reviewed, 'customerName'=>' Legacy Name '],
+        ['_id'=>$manual, 'customerName'=>'Manually reviewed']],
+    'reviewinvitations'=>[['_id'=>str_repeat('4', 24), 'customer'=>$customer],
+        ['_id'=>str_repeat('5', 24), 'customer'=>$customer, 'submittedAt'=>'2026-12-11'],
+        ['_id'=>str_repeat('6', 24), 'customer'=>$manual, 'manualReceivedAt'=>'2026-12-11']],
+    'reviewinvitationdeliveries'=>[['customer'=>$customer, 'whatsappStatus'=>'failed'],
+        ['customer'=>$customer, 'whatsappStatus'=>'pending', 'createdAt'=>'2026-12-11T04:00:00Z'],
+        ['customer'=>$customer, 'whatsappStatus'=>'sent', 'createdAt'=>'2026-12-11T04:00:00Z']],
+    'websitereviews'=>[['customerName'=>'legacy  name']],
+]);
+$listing = (new OMT\ReviewInvitations($store, ['JWT_SECRET'=>'synthetic-for-review-listing']))->listing()[1]['data']['customers'];
+$byCustomer = array_column($listing, null, 'customerId');
+if (count($store->reads) !== 4 || count(array_unique($store->reads)) !== 4 || count($byCustomer) !== 3
+    || !$byCustomer[$reviewed]['reviewReceived'] || !$byCustomer[$manual]['manualReceived']
+    || $byCustomer[$customer]['reviewReceived'] || $byCustomer[$customer]['deliveryStatus'] !== 'pending'
+    || !str_contains($byCustomer[$customer]['link'] ?? '', str_repeat('4', 24).'.')) {
+    throw new RuntimeException('Review listing changed legacy matches, tie handling or the bounded query count.');
+}
+echo "PASS review invitation listing: four reads, legacy matches, first invitation and latest delivery ties.\n";

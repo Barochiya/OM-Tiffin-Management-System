@@ -92,4 +92,78 @@ $reconciliation = new OMT\RazorpayBills($store, $billing, $cancellationGateway, 
 check($reconciliation->cancelUnusedLinks() === ['cancelled' => 1, 'needsRetry' => 0], 'OFF retires a confirmed unused link');
 check($store->get('razorpaybilllinks', $unused['_id'])['status'] === 'cancelled', 'Provider cancellation saved locally');
 check($reconciliation->cancelUnusedLinks() === ['cancelled' => 0, 'needsRetry' => 0], 'Cancelled link is not cancelled again');
-echo "PASS isolated bill payments: default OFF, activation guard, ownership, link reuse, partial allocation, receipt deduplication, capture after OFF and safe unused-link cancellation.\n";
+
+$pilotStore = new WalletStore();
+$pilotBill = str_repeat('e', 24);
+$pilotCustomer = str_repeat('f', 24);
+$recipient = '919000000000';
+$pilotStore->put('tiffins', ['_id'=>$pilotCustomer, 'barcode'=>'OMT-000069', 'customerName'=>'Pilot fixture', 'phone'=>$recipient]);
+$invoice = ['customer'=>$pilotCustomer, 'invoiceNo'=>'TEST-PILOT', 'year'=>2026, 'month'=>12, 'cycle'=>'1',
+    'totalAmount'=>1, 'paidAmount'=>0, 'pendingAmount'=>1, 'status'=>'Pending'];
+$pilotStore->put('bills', ['_id'=>$pilotBill, ...$invoice]);
+$otherBill = str_repeat('1', 24);
+$pilotStore->put('bills', ['_id'=>$otherBill, ...$invoice]);
+$pilotSettings = [
+    'migration'=>['workersEnabled'=>true, 'externalMessagesEnabled'=>true],
+    'razorpayWallet'=>[...$settings['razorpayWallet'], 'environment'=>'live', 'keyId'=>'rzp_live_Fixture'],
+    'razorpayBills'=>['webhookSecret'=>$secret, 'livePilot'=>[
+        'accountId'=>'acc_Fixture', 'customer'=>$pilotCustomer, 'bill'=>$pilotBill, 'amountPaise'=>100, 'clearanceVerified'=>true,
+        'authorizationId'=>str_repeat('8', 24), 'expiresAt'=>time()+1800, 'confirmationRecipient'=>$recipient,
+    ]],
+];
+$pilotWallet = new OMT\Wallet($pilotStore);
+$pilotManual = new OMT\WalletTopUps($pilotStore, $pilotWallet, $pilotSettings);
+$pilotProviderCalls = 0;
+$pilotRemote = [];
+$pilotPayment = ['id'=>'pay_Pilot', 'amount'=>100, 'currency'=>'INR', 'status'=>'captured', 'captured'=>true, 'method'=>'upi'];
+$pilotTransport = function (string $path, ?array $body) use (&$pilotProviderCalls, &$pilotRemote, $pilotPayment): array {
+    if ($path === '/payment_links' && $body !== null) {
+        $pilotProviderCalls++;
+        check($body['amount'] === 100 && $body['accept_partial'] === false && $body['reminder_enable'] === false,
+            'Pilot issues an exact INR amount with no provider reminders');
+        return $pilotRemote = [...$body, 'id'=>'plink_Pilot', 'status'=>'created', 'amount_paid'=>0,
+            'short_url'=>'https://rzp.io/rzp/Pilot', 'payments'=>[]];
+    }
+    if ($path === '/payment_links/plink_Pilot') return $pilotRemote;
+    if ($path === '/payments/pay_Pilot' && $body === null) return $pilotPayment;
+    throw new RuntimeException('Unexpected pilot fixture request');
+};
+$pilotGateway = new OMT\RazorpayWallet($pilotStore, $pilotWallet, $pilotManual, $pilotSettings, $pilotTransport);
+$pilotLinks = new OMT\RazorpayBills($pilotStore, new OMT\Billing($pilotStore), $pilotGateway, $pilotSettings);
+$unclearedSettings = $pilotSettings;
+unset($unclearedSettings['razorpayBills']['livePilot']['clearanceVerified']);
+$unclearedLinks = new OMT\RazorpayBills($pilotStore, new OMT\Billing($pilotStore), $pilotGateway, $unclearedSettings);
+denied(fn() => $unclearedLinks->link($pilotBill, $pilotCustomer), 409);
+check($pilotLinks->enabled() === false && $pilotLinks->status(customer:$pilotCustomer)[1]['data']['pilotBillId'] === $pilotBill,
+    'Pilot presents only the approved bill and keeps global payments OFF');
+check($pilotLinks->status(customer:$customer)[1]['data']['pilotBillId'] === null, 'Pilot identity stays private');
+denied(fn() => $pilotLinks->link($otherBill, $pilotCustomer), 409);
+denied(fn() => $pilotLinks->link($pilotBill, $customer), 409);
+$pilotStore->put('bills', ['_id'=>$pilotBill, ...$invoice, 'pendingAmount'=>2]);
+denied(fn() => $pilotLinks->link($pilotBill, $pilotCustomer), 409);
+$wrongAmountSettings = $pilotSettings;
+$wrongAmountSettings['razorpayBills']['livePilot']['amountPaise'] = 200;
+$wrongAmountLinks = new OMT\RazorpayBills($pilotStore, new OMT\Billing($pilotStore), $pilotGateway, $wrongAmountSettings);
+denied(fn() => $wrongAmountLinks->link($pilotBill, $pilotCustomer), 409);
+check($pilotProviderCalls === 0, 'Rejected scope and changed amounts never reach the provider');
+$pilotStore->put('bills', ['_id'=>$pilotBill, ...$invoice]);
+check($pilotLinks->link($pilotBill, $pilotCustomer)[1]['data']['amountPaise'] === 100, 'Pilot exposes the authorized amount');
+$pilotLinks->link($pilotBill, $pilotCustomer);
+check($pilotProviderCalls === 1 && $pilotLinks->cancelUnusedLinks() === ['cancelled'=>0,'needsRetry'=>0], 'Pilot link is reused and kept while authorized');
+$pilotRemote['payments'][] = ['payment_id'=>'pay_Pilot', 'status'=>'captured', 'amount'=>100];
+$pilotRemote['status'] = 'paid';
+$pilotRemote['amount_paid'] = 100;
+$body = ['account_id'=>'acc_Fixture', 'event'=>'payment_link.paid', 'payload'=>[
+    'payment_link'=>['entity'=>['id'=>'plink_Pilot', 'reference_id'=>$pilotRemote['reference_id']]],
+    'payment'=>['entity'=>['id'=>'pay_Pilot']],
+]];
+$raw = json_encode($body, JSON_THROW_ON_ERROR);
+$headers = ['x-razorpay-signature'=>hash_hmac('sha256',$raw,$secret), 'x-razorpay-event-id'=>'evt_Pilot'];
+$pilotLinks->webhook($raw, $body, $headers);
+$pilotLinks->webhook($raw, $body, $headers);
+check(count($pilotStore->all('payments')) === 1 && $pilotStore->get('bills',$pilotBill)['status'] === 'Paid',
+    'Signed capture allocates exactly once to the approved bill');
+check(count($pilotStore->events) === 1 && array_values($pilotStore->events)[0]['approvedRecipient'] === $recipient,
+    'Captured bill queues one receipt, restricted to the approved destination');
+denied(fn() => $pilotLinks->link($pilotBill, $pilotCustomer), 409);
+echo "PASS isolated bill payments: global activation guard, partial allocation, capture after OFF, safe cancellation and one exact-amount Live pilot with a mocked provider.\n";

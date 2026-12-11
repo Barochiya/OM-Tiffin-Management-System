@@ -86,9 +86,10 @@ final class DocumentNotifications {
         $bytes=($body['renderPdf']??false)===true?$this->documents->receipt($id)[1]->bytes:(string)($body['_pdfBytes']??'');
         return $this->send('receipt',$id,$bytes);
     }
-    public function prepareAutomaticReceipt(string $id):array {
+    public function prepareAutomaticReceipt(string $id,?string $approvedRecipient=null):array {
         $payment=$this->store->get('payments',$id);if(!$payment)throw new HttpError(404,'Payment not found.');
         $customer=$this->store->get('tiffins',$payment['customer']);if(empty($customer['phone']))throw new HttpError(400,'Customer phone number not found.');
+        if($approvedRecipient!==null&&WalletTopUps::phone((string)$customer['phone'])!==$approvedRecipient)throw new HttpError(409,'The receipt destination changed.');
         $number=$payment['receiptNo']??strtoupper(substr($id,-6));$date=(new \DateTimeImmutable($payment['paymentDate']))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('d/m/Y');
         $variables=[$customer['customerName']??'Customer',$number,(string)($payment['amount']??0),$payment['paymentMethod']??'Cash',$date];
         return ['kind'=>'document-template','documentType'=>'receipt','documentId'=>$id,'to'=>$customer['phone'],'attachment'=>$this->storePdf($this->documents->receipt($id)[1]->bytes),'filename'=>'OM-Tiffin-Payment-Receipt-'.preg_replace('/[^A-Za-z0-9_-]/','_',$number).'.pdf','templateName'=>'om_tiffin_payment_receipt','languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>$v],$variables)]]];

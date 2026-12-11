@@ -146,10 +146,13 @@ final class Billing {
             (new Wallet($this->store))->payment($payment);
             (new Wallet($this->store))->settleBills($customer,$actor);
             $key='receipt-auto:'.$payment['_id'];
-            if(!empty($person['phone'])){
-                $this->store->queue($key,['kind'=>'receipt-auto','documentType'=>'receipt','documentId'=>$payment['_id']]);
+            $receiptRecipient=$verifiedGateway['receiptRecipient']??null;
+            if(!empty($person['phone'])&&($receiptRecipient===null||WalletTopUps::phone($person['phone'])===$receiptRecipient)){
+                $this->store->queue($key,['kind'=>'receipt-auto','documentType'=>'receipt','documentId'=>$payment['_id'],
+                    ...($receiptRecipient===null?[]:['approvedRecipient'=>$receiptRecipient])]);
                 $payment['whatsappDelivery']=['messageId'=>null,'status'=>'pending','eventKey'=>$key,'reason'=>'Receipt queued automatically after payment approval'];
-            }else $payment['whatsappDelivery']=['status'=>'failed','reason'=>'Customer phone number not found.'];
+            }else $payment['whatsappDelivery']=['status'=>'failed','reason'=>empty($person['phone'])
+                ?'Customer phone number not found.':'The receipt destination changed.'];
             $payment=$this->store->put('payments',$payment);
             return [201,$payment];
         });

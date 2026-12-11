@@ -39,7 +39,7 @@ final class DocumentNotifications {
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('d/m/Y');
         $number=$type==='bill'?($record['invoiceNo']??$id):($record['receiptNo']??strtoupper(substr($id,-6)));$filename='OM-Tiffin-'.($type==='bill'?'Bill-':'Payment-Receipt-').preg_replace('/[^A-Za-z0-9_-]/','_',$number).'.pdf';
         if ($type === 'bill' && $this->razorpayBills?->enabled() && Wallet::paise($record['pendingAmount'] ?? 0) >= 100
-            && ($record['status'] ?? '') !== 'Cancelled' && empty($record['carriedForward'])) {
+            && !in_array($record['status'] ?? '', ['Cancelled', 'Paid'], true) && empty($record['carriedForward'])) {
             $link = $this->razorpayBills->link($id, $record['customer'])[1]['data'];
             return $this->sendPayableBill($id, $record, $customer, $number, $filename, $bytes, $link);
         }
@@ -59,7 +59,8 @@ final class DocumentNotifications {
         return $this->store->transaction(function () use ($id, $customer, $filename, $bytes, $link, $key, $values) {
             $current = $this->store->get('bills', $id);
             if (($current['whatsappDelivery']['eventKey'] ?? null) === $key) return success(['queued' => true, 'eventKey' => $key]);
-            if (!$this->razorpayBills->enabled() || !empty($current['carriedForward']) || Wallet::paise($current['pendingAmount'] ?? 0) !== $link['amountPaise']) {
+            if (!$this->razorpayBills->enabled() || in_array($current['status'] ?? '', ['Cancelled', 'Paid'], true)
+                || !empty($current['carriedForward']) || Wallet::paise($current['pendingAmount'] ?? 0) !== $link['amountPaise']) {
                 throw new HttpError(409, 'Bill payment details changed before sending.');
             }
             $this->store->queue($key, [

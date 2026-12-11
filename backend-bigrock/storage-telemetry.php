@@ -125,7 +125,12 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     if (!preg_match('/^[a-f0-9]{40}$/D', $revision) || __DIR__ !== $base.'/releases/'.$revision.'/php'
         || realpath($private) !== $private) exit(1);
     $zone = trim((string)shell_exec('/bin/date +%z'));
-    $cron = $zone === '+0530' && is_executable('/usr/bin/crontab') ? shell_exec('/usr/bin/crontab -l 2>/dev/null') : null;
+    $cron = null;
+    // BigRock's cPanel wrapper can read the account crontab from its jailed shell.
+    if ($zone === '+0530' && is_executable('/usr/local/bin/crontab')) {
+        exec('/usr/bin/timeout 10 /usr/local/bin/crontab -l 2>/dev/null', $entries, $exitCode);
+        if ($exitCode === 0) $cron = implode("\n", $entries);
+    }
     $quota = is_executable('/usr/local/cpanel/bin/uapi') ? shell_exec(
         '/usr/bin/timeout 10 /usr/local/cpanel/bin/uapi --output=json Quota get_quota_info 2>/dev/null') : null;
     $quota = is_string($quota) ? json_decode($quota, true) : null;

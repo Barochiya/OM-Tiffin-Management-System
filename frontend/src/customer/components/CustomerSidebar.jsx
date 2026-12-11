@@ -124,7 +124,7 @@ export default function CustomerSidebar() {
         </nav>
         <button type="button" onClick={handleLogout} className="cp-logout"><LogOut size={19} aria-hidden="true" />Log out</button>
       </aside>
-      <nav className="customer-bottom-nav" aria-label="Customer quick navigation">
+      <nav className="customer-bottom-nav" aria-label="Customer quick navigation" inert={open && !wide}>
         <NavLink to="/customer/dashboard"><House size={20} aria-hidden="true" /><span>Home</span></NavLink>
         <NavLink to="/customer/tiffin-plan"><Utensils size={20} aria-hidden="true" /><span>Tiffin</span></NavLink>
         <NavLink to="/customer/bills"><ClipboardList size={20} aria-hidden="true" /><span>Bills</span></NavLink>

@@ -90,13 +90,26 @@
   transition: transform .18s ease, visibility .18s;
 }
 .cp-sidebar.is-open { transform: translateX(0); visibility: visible; }
-.cp-scrim { position: fixed; inset: 0; z-index: 195; background: #14292199; }
-.cp-brand { display: flex; align-items: center; gap: 10px; padding: 4px 3px 18px; }
-.cp-brand img { border-radius: 50%; background: #f4e1b9; object-fit: cover; }
+.cp-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 195;
+  width: 100%;
+  height: 100%;
+  background: #142921aa;
+}
+.cp-brand {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 3px 16px;
+}
+.cp-brand img { width: 38px; height: 38px; border-radius: 50%; background: #f4e1b9; object-fit: cover; }
 .cp-brand strong, .cp-brand span { display: block; }
-.cp-brand strong { font-size: .92rem; }
+.cp-brand strong { font-size: .86rem; white-space: nowrap; }
 .cp-brand span { margin-top: 2px; font-size: .75rem; color: #c8dbce; }
-.cp-drawer-close { display: grid; place-items: center; margin-left: auto; min-width: 36px; min-height: 44px; }
+.cp-drawer-close { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; }
 .cp-menu { flex: 1; overflow-y: auto; padding: 6px 3px; }
 .cp-menu-group + .cp-menu-group { margin-top: 16px; }
 .cp-menu-group > p { margin: 0 10px 5px; color: #bed5c6; font-size: .74rem; }
@@ -153,6 +166,10 @@
 }
 .customer-bottom-nav [aria-current=page] { background: var(--cp-soft); color: var(--cp-forest); }
 .cp-content { padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
+@media (max-width: 1023px) {
+  html:has(.cp-sidebar.is-open), body:has(.cp-sidebar.is-open) { overflow: hidden; }
+  .cp-sidebar.is-open ~ .customer-bottom-nav { visibility: hidden; }
+}
 
 .cp-welcome {
   display: grid;
@@ -244,6 +261,8 @@
   opacity: 1;
 }
 .cp-wallet-dialog .cp-recharge form input { padding-block: 7px; }
+.cp-wallet-dialog .cp-recharge form label > span:focus-within { border-color: var(--cp-action); }
+.cp-wallet-dialog .cp-recharge form input:focus-visible { outline: none; box-shadow: none; }
 .cp-wallet-dialog :where(td,th) { padding: 8px; }
 .cp-wallet-dialog td:first-child { white-space: normal; }
 
@@ -271,6 +290,7 @@
 
 @media (min-width: 1024px) {
   .cp-sidebar { transform: none; visibility: visible; }
+  .cp-brand { grid-template-columns: 38px minmax(0, 1fr); }
   .cp-content { margin-left: 252px; padding-bottom: 0; }
   .cp-mobile-bar, .customer-bottom-nav, .cp-drawer-close, .cp-scrim { display: none; }
 }

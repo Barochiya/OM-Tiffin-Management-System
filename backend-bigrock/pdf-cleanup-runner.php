@@ -37,10 +37,17 @@ try {
     $rollback = trim((string)file_get_contents($base.'/previous-release.txt'));
     if (($request['release'] ?? null) !== $revision || ($request['rollback'] ?? null) !== $rollback
         || trim((string)file_get_contents($base.'/current-release.txt')) !== $revision) throw new RuntimeException();
-    $review = OMT\runStorageAudit([__FILE__, '--stage-cleanup', $request['snapshot'] ?? '', $request['manifestSha256'] ?? '']);
+    $snapshot = $request['snapshot'] ?? '';
+    $digest = $request['manifestSha256'] ?? '';
+    if (!is_string($snapshot) || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z-[a-f0-9]{8}$/D', $snapshot)
+        || !is_string($digest) || !preg_match('/^[a-f0-9]{64}$/D', $digest)) throw new RuntimeException();
+    if (($request['followVerifiedBackups'] ?? false) === true) {
+        [$snapshot, $digest] = OMT\latestVerifiedStorageSnapshot($base.'/backups', $snapshot) ?? [$snapshot, $digest];
+    }
+    $review = OMT\runStorageAudit([__FILE__, '--stage-cleanup', $snapshot, $digest]);
     $report = [
         'release' => $revision, 'rollback' => $rollback,
-        'snapshot' => $request['snapshot'], 'manifestSha256' => $request['manifestSha256'],
+        'snapshot' => $snapshot, 'manifestSha256' => $digest,
         'generatedAt' => gmdate(DATE_ATOM), 'status' => 'pending-review', 'review' => $review,
     ];
     $temporary = tempnam($private, '.pdf-lifecycle-review-');

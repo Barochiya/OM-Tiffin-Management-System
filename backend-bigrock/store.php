@@ -20,6 +20,18 @@ class Store {
         $row=$q->fetchColumn();return $row===false?null:json_decode($row,true,512,JSON_THROW_ON_ERROR);
     }
     public function find(string $collection, callable $predicate): array { return array_values(array_filter($this->all($collection),$predicate)); }
+    public function customerDailyEntries(string $customer, string $start, string $end): array {
+        if (!isset($this->pdo) || $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'mysql') {
+            return $this->find('dailyentries', fn($d) => ($d['customer'] ?? null) === $customer
+                && ($d['date'] ?? '') >= $start && ($d['date'] ?? '') < $end);
+        }
+        $query = $this->pdo->prepare("SELECT document FROM omt_documents WHERE collection_name='dailyentries'
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(document, '$.customer')) = BINARY ?
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(document, '$.date')) >= BINARY ?
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(document, '$.date')) < BINARY ? ORDER BY id");
+        $query->execute([$customer, $start, $end]);
+        return array_map(fn($row) => json_decode($row, true, 512, JSON_THROW_ON_ERROR), $query->fetchAll(\PDO::FETCH_COLUMN));
+    }
     public function first(string $collection, callable $predicate): ?array { foreach($this->all($collection) as $doc)if($predicate($doc))return $doc;return null; }
     public function readSnapshot(callable $callback): mixed {
         if(!isset($this->pdo)||$this->pdo->inTransaction())return $callback();

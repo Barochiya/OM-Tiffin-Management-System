@@ -1,4 +1,4 @@
-﻿import axios from "axios";
+import axios from "axios";
 import { API_BASE_URL } from "./apiBaseUrl";
 const customerApi = axios.create({
   baseURL: API_BASE_URL,
@@ -59,9 +59,9 @@ export const updateCustomerProfile = async ({
     }
   );
   return response.data;
-};export const getCustomerProfile = async () => {
+};export const getCustomerProfile = async (signal) => {
   const response = await customerApi.get(
-    "/customer-portal/profile"
+    "/customer-portal/profile", { signal }
   );
   return response.data;
 };
@@ -174,10 +174,11 @@ export const getCustomerBillById = async (billId) => {
     `/customer-portal/bills/${billId}`
   );
   return response.data;
-};export const getCustomerMealHistory = async (month, year, cycle) => {
+};export const getCustomerMealHistory = async (month, year, cycle, signal) => {
   const response = await customerApi.get(
     "/customer-portal/meal-history",
     {
+      signal,
       params: {
         month,
         year,

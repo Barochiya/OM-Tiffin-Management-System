@@ -34,18 +34,7 @@ function runStorageAudit(array $argv): array {
         $verifiedManifest = json_decode($manifestBytes, true, 512, JSON_THROW_ON_ERROR);
         if (($verifiedManifest['database'] ?? null) !== 'maapn1f6_omtiffin'
             || ($verifiedManifest['consistentSnapshot'] ?? null) !== true) throw new \RuntimeException();
-        if ($apply || $stage || $mode === '--verify-cleanup') {
-            $verification = $backup.'/verification.json';
-            if (is_link($verification) || !is_file($verification) || filesize($verification) > 8192) throw new \RuntimeException();
-            $restore = json_decode((string)file_get_contents($verification), true, 16, JSON_THROW_ON_ERROR);
-            if (($restore['success'] ?? null) !== true || ($restore['backupPath'] ?? null) !== $backup
-                || ($restore['realProviderCalls'] ?? null) !== 0 || ($restore['restoreProbe'] ?? null) !== [
-                    'tables' => count($verifiedManifest['tables']),
-                    'rows' => array_sum(array_column($verifiedManifest['tables'], 'rows')),
-                    'allValuesMatched' => true,
-                    'originalTablesModified' => false,
-                ]) throw new \RuntimeException();
-        }
+        if ($apply || $stage || $mode === '--verify-cleanup') verifyStorageRestore($backup, $verifiedManifest);
         foreach ($verifiedManifest['uploads'] as $entry) {
             $name = $entry['file'];
             if (isset($backupFiles[$name])) throw new \RuntimeException();
@@ -156,6 +145,44 @@ function runStorageAudit(array $argv): array {
     $summary = $apply ? $store->transaction($scan) : $store->readSnapshot($scan);
     if ($apply) $summary['completedAt'] = gmdate(DATE_ATOM);
     return $summary;
+}
+
+function verifyStorageRestore(string $backup, array $manifest): void {
+    $verification = $backup.'/verification.json';
+    if (is_link($verification) || !is_file($verification) || filesize($verification) > 8192) throw new \RuntimeException();
+    $restore = json_decode((string)file_get_contents($verification), true, 16, JSON_THROW_ON_ERROR);
+    if (($manifest['database'] ?? null) !== 'maapn1f6_omtiffin' || ($manifest['consistentSnapshot'] ?? null) !== true
+        || ($restore['success'] ?? null) !== true || ($restore['backupPath'] ?? null) !== $backup
+        || ($restore['realProviderCalls'] ?? null) !== 0 || ($restore['restoreProbe'] ?? null) !== [
+            'tables' => count($manifest['tables']), 'rows' => array_sum(array_column($manifest['tables'], 'rows')),
+            'allValuesMatched' => true, 'originalTablesModified' => false,
+        ]) throw new \RuntimeException();
+}
+
+function latestVerifiedStorageSnapshot(string $backups, string $after): ?array {
+    if (realpath($backups) !== $backups) throw new \RuntimeException();
+    $newer = [];
+    foreach (new \FilesystemIterator($backups, \FilesystemIterator::SKIP_DOTS) as $entry) {
+        $name = $entry->getFilename();
+        if ($entry->isDir() && !$entry->isLink() && $name > $after
+            && preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z-[a-f0-9]{8}$/D', $name)) $newer[] = $name;
+    }
+    rsort($newer, SORT_STRING);
+    foreach ($newer as $snapshot) {
+        $backup = $backups.'/'.$snapshot;
+        $file = $backup.'/manifest.json';
+        if (realpath($backup.'/uploads') !== $backup.'/uploads' || is_link($file) || !is_file($file)
+            || filesize($file) > 5 * 1024 * 1024 || !is_file($backup.'/verification.json')) continue;
+        try {
+            $bytes = file_get_contents($file);
+            if ($bytes === false) continue;
+            verifyStorageRestore($backup, json_decode($bytes, true, 512, JSON_THROW_ON_ERROR));
+            return [$snapshot, hash('sha256', $bytes)];
+        } catch (\Exception | \TypeError) {
+            // Newer unverified backups are ineligible. The pinned snapshot remains the fallback.
+        }
+    }
+    return null;
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

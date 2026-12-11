@@ -9,18 +9,19 @@ require_once __DIR__.'/store.php';
 require_once __DIR__.'/document-originals.php';
 require_once __DIR__.'/document-retention.php';
 
-try {
+function runStorageAudit(array $argv): array {
     $private = '/home1/maapn1f6/omtiffin-private/private';
     $uploads = $private.'/uploads';
     $archive = $private.'/document-originals';
     if (realpath($private) !== $private || realpath($uploads) !== $uploads) throw new \RuntimeException();
     $mode = $argv[1] ?? '';
     $apply = $mode === '--apply-cleanup';
+    $stage = $mode === '--stage-cleanup';
     $backupUploads = null;
     $backupFiles = [];
     if ($mode !== '') {
         [$command, $snapshot, $manifestHash] = array_pad(array_slice($argv, 1), 3, '');
-        if (count($argv) !== 4 || !in_array($command, ['--plan-archive', '--preserve-archive', '--verify-cleanup', '--apply-cleanup'], true)
+        if (count($argv) !== 4 || !in_array($command, ['--plan-archive', '--preserve-archive', '--verify-cleanup', '--apply-cleanup', '--stage-cleanup'], true)
             || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z-[a-f0-9]{8}$/D', $snapshot)
             || !preg_match('/^[a-f0-9]{64}$/D', $manifestHash)) throw new \RuntimeException();
         $backup = dirname($private).'/backups/'.$snapshot;
@@ -33,7 +34,7 @@ try {
         $verifiedManifest = json_decode($manifestBytes, true, 512, JSON_THROW_ON_ERROR);
         if (($verifiedManifest['database'] ?? null) !== 'maapn1f6_omtiffin'
             || ($verifiedManifest['consistentSnapshot'] ?? null) !== true) throw new \RuntimeException();
-        if ($apply || $mode === '--verify-cleanup') {
+        if ($apply || $stage || $mode === '--verify-cleanup') {
             $verification = $backup.'/verification.json';
             if (is_link($verification) || !is_file($verification) || filesize($verification) > 8192) throw new \RuntimeException();
             $restore = json_decode((string)file_get_contents($verification), true, 16, JSON_THROW_ON_ERROR);
@@ -56,7 +57,7 @@ try {
     $pdo = db();
     $store = new Store($pdo);
     $originals = new DocumentOriginals($archive, cache: null);
-    $scan = function () use ($pdo, $store, $settings, $private, $uploads, $originals, $backupUploads, $backupFiles, $mode, $apply, $approved) {
+    $scan = function () use ($pdo, $store, $settings, $private, $uploads, $originals, $backupUploads, $backupFiles, $mode, $apply, $stage, $approved) {
         $now = new \DateTimeImmutable();
         $retention = new DocumentRetention($store, $now);
         $references = [];
@@ -90,6 +91,7 @@ try {
         $deleted = $retained = $removedBytes = $releasedBlocks = 0;
         $freeBefore = $apply ? disk_free_space($uploads) : false;
         $removals = [];
+        $review = [];
         foreach ($roots as $root) foreach (new \FilesystemIterator($root, \FilesystemIterator::SKIP_DOTS) as $file) {
             if ($file->isLink() || !$file->isFile() || strtolower($file->getExtension()) !== 'pdf') continue;
             $size = $file->getSize();
@@ -118,6 +120,7 @@ try {
                         : reviewOriginal($store, $originals, $retention, $type, $id, $digest, $file, $links,
                         $backupUploads, $backupFiles[$digest.'.pdf'] ?? [], $mode, $unreadablePayloads);
                     if (in_array($category, ['archive_plan_requires_access_review', 'archive_preserved_requires_access_review'], true)) $archiveCounts[$type]++;
+                    if ($stage && $category === 'archive_preserved_requires_access_review') $review[$document] = $digest;
                     if ($apply && $category === 'archive_and_backup_verified_requires_policy_review') {
                         if (($approved[$document] ?? null) !== $digest) $category = 'retained_unapproved_or_changed';
                         else { $removals[] = [$file, $digest, $size]; continue; }
@@ -142,18 +145,26 @@ try {
             $releasedBlocks += max(0, $removed['blocks']);
         }
         $freeAfter = $apply ? disk_free_space($uploads) : false;
-        return ['categories' => $totals, 'archiveDocuments' => $archiveCounts,
+        $result = ['categories' => $totals, 'archiveDocuments' => $archiveCounts,
             'unreadableOutboxPayloads' => $unreadablePayloads, 'deletedFiles' => $deleted, 'retainedFiles' => $retained,
             'deletedFileBytes' => $removedBytes, 'deletedFileAllocatedBytes' => $releasedBlocks * 512,
             'filesystemFreeBytesDelta' => $freeBefore === false || $freeAfter === false ? null : $freeAfter - $freeBefore];
+        if ($stage) $result['originalsForReview'] = $review;
+        return $result;
     };
     // The business lock excludes concurrent payment updates and document enqueueing while applying a reviewed plan.
     $summary = $apply ? $store->transaction($scan) : $store->readSnapshot($scan);
     if ($apply) $summary['completedAt'] = gmdate(DATE_ATOM);
-    echo json_encode($summary, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
-} catch (\Throwable) {
-    fwrite(STDERR, 'OM Tiffin document audit or verified cleanup could not complete. Private details withheld.'.PHP_EOL);
-    exit(1);
+    return $summary;
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+    try {
+        echo json_encode(runStorageAudit($argv), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
+    } catch (\Throwable) {
+        fwrite(STDERR, 'OM Tiffin document audit or verified cleanup could not complete. Private details withheld.'.PHP_EOL);
+        exit(1);
+    }
 }
 
 function reviewOriginal(Store $store, DocumentOriginals $originals, DocumentRetention $retention, string $type, string $id, string $digest,
@@ -174,7 +185,7 @@ function reviewOriginal(Store $store, DocumentOriginals $originals, DocumentRete
     if ($archived !== null && !hash_equals($digest, hash('sha256', $archived))) return 'retained_ambiguous_original';
     $verifyCleanup = in_array($mode, ['--verify-cleanup', '--apply-cleanup'], true);
     if ($verifyCleanup && $archived === null) return 'retained_missing_verified_archive';
-    if ($archived !== null && !$verifyCleanup) return 'archive_matches_requires_policy_review';
+    if ($archived !== null && !$verifyCleanup && $mode !== '--stage-cleanup') return 'archive_matches_requires_policy_review';
     if ($backupUploads === null) return 'retained_missing_verified_archive';
     if ($unreadablePayloads > 0) return 'retained_unreadable_delivery_history';
     $copy = $backupUploads.'/'.$digest.'.pdf';
@@ -183,7 +194,7 @@ function reviewOriginal(Store $store, DocumentOriginals $originals, DocumentRete
         || !hash_equals($digest, (string)hash_file('sha256', $copy))) return 'retained_backup_unverified';
     if ($verifyCleanup) return 'archive_and_backup_verified_requires_policy_review';
     if ($mode === '--plan-archive') return 'archive_plan_requires_access_review';
-    $originals->preserve($type, $id, $customer, $digest, $copy);
+    if ($archived === null) $originals->preserve($type, $id, $customer, $digest, $copy);
     return 'archive_preserved_requires_access_review';
 }
 

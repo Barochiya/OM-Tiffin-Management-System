@@ -1,8 +1,15 @@
 import { notify } from "../services/notifications";
-﻿import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import JsBarcode from "jsbarcode";
 import { API_BASE_URL } from "../services/apiBaseUrl";
 const API_BASE = API_BASE_URL;
+const escapeHtml = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
 const makeBarcodeValue = (customer) => {
   if (!customer) return "";
   if (customer.barcode) {
@@ -149,21 +156,21 @@ return () => clearTimeout(timer);
             TIFFIN SERVICE
           </div>
           <div class="customer">
-            ${customerNameForPrint}
+            ${escapeHtml(customerNameForPrint)}
           </div>
           ${
             phoneForPrint
-              ? `<div class="line">Phone: ${phoneForPrint}</div>`
+              ? `<div class="line">Phone: ${escapeHtml(phoneForPrint)}</div>`
               : ""
           }
           ${
             addressForPrint
-              ? `<div class="line address">${addressForPrint}</div>`
+              ? `<div class="line address">${escapeHtml(addressForPrint)}</div>`
               : ""
           }
           <svg class="barcode"></svg>
           <div class="barcode-value">
-            ${value}
+            ${escapeHtml(value)}
           </div>
           <div class="footer">
             Scan for Daily Tiffin Entry
@@ -320,13 +327,6 @@ return () => clearTimeout(timer);
       notify("Please allow pop-ups for barcode printing.");
       return;
     }
-    const escapeHtml = (value) =>
-      String(value ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
     const createBarcodeSvg = (value) => {
       const svg = document.createElementNS(
         "http://www.w3.org/2000/svg",

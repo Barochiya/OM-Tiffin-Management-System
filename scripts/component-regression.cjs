@@ -51,6 +51,17 @@ async function harness(file, mocks = {}, extras = {}) {
 let checks=0;
 async function check(name,fn){if(process.env.TEST_FILTER&&!name.includes(process.env.TEST_FILTER))return;await fn();checks++;console.log('PASS '+name);}
 (async()=>{
+  await check('single barcode sticker prints customer details as literal text',async()=>{
+    let html='';
+    const popup={document:{open(){},write(markup){html=markup;},close(){},querySelectorAll(){return [];}}};
+    const customer={customerName:'Asha & Vijay',phone:'123 < 456',address:'Gandhinagar "North"',barcode:"OMT-17'"};
+    const h=await harness('components/CustomerBarcodeModal.jsx',{}, {props:{customer},window:{open:()=>popup}});
+    h.render();
+    await h.nodes(node=>node.type==='button'&&node.props.children==='Print Sticker')[0].props.onClick();
+    for(const text of ['Asha &amp; Vijay','123 &lt; 456','Gandhinagar &quot;North&quot;','OMT-17&#039;']) assert(html.includes(text));
+    assert(!html.includes(customer.phone));
+    h.dispose();
+  });
   await check('Price Settings displays actual API prices, including zero, and saves those values',async()=>{
     const prices={breakfast:0,lunch:117,dinner:132};let saved;
     const h=await harness('pages/PriceSettings.jsx',{'../services/customerService':{getPrices:async()=>({success:true,data:prices}),updatePrices:async value=>{saved=value;}}});

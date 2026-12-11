@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/razorpay-pilot-bill.php';
 require_once __DIR__.'/read-models.php';
 require_once __DIR__.'/document-originals.php';
 final class PdfResponse {
@@ -56,14 +57,14 @@ final class Documents {
         }
         return [200,new PdfResponse($bytes,'OM-Tiffin-Bill-'.preg_replace('/[^A-Za-z0-9_-]/','_',($bill['invoiceNo']??$id)).'.pdf')];
     }
-    public function receipt(string $id,?string $customerId=null):array {
-        $r=new ReadModels($this->store);$payment=$this->store->get('payments',$id);if(!$payment||($customerId!==null&&($payment['customer']??null)!==$customerId))throw new HttpError(404,'Payment not found.');if(($payment['status']??'Success')!=='Success')throw new HttpError(409,'This payment is no longer approved. Its history is retained; an active receipt cannot be issued.');$bill=$this->store->get('bills',$payment['bill'])??[];if($customerId!==null&&$bill&&($bill['customer']??null)!==$customerId)throw new HttpError(409,'Payment invoice needs review. Please contact OM Tiffin Service.');
-        $bytes=$this->originals->restore('receipt',$id,$payment['customer']);
+    public function receipt(string $id,?string $customerId=null,bool $pilot=false):array {
+        $r=new ReadModels($this->store);$payment=$this->store->get($pilot?RazorpayPilotBill::RECEIPTS:'payments',$id);if(!$payment||($customerId!==null&&($payment['customer']??null)!==$customerId))throw new HttpError(404,'Payment not found.');if(($payment['status']??'Success')!=='Success')throw new HttpError(409,'This payment is no longer approved. Its history is retained; an active receipt cannot be issued.');$bill=$this->store->get($pilot?RazorpayPilotBill::BILLS:'bills',$payment['bill'])??[];if(($pilot||($customerId!==null&&$bill))&&($bill['customer']??null)!==$payment['customer'])throw new HttpError(409,'Payment invoice needs review. Please contact OM Tiffin Service.');
+        $bytes=$pilot?null:$this->originals->restore('receipt',$id,$payment['customer']);
         if ($bytes===null) {
             $payment=$r->hydrate('payments',$payment);$customer=$this->store->get('tiffins',$payment['customer'])??[];$payment['customer']=$customer;$payment['bill']=$bill?$r->hydrate('bills',$bill):[];
             $bytes=$this->renderer->run(['type'=>'receipt','data'=>$payment,'customer'=>$customer,'design'=>$this->settings()[1]['data']['receipt']]);
         }
-        return [200,new PdfResponse($bytes,'OM-Tiffin-Receipt-'.$id.'.pdf')];
+        return [200,new PdfResponse($bytes,($pilot?'OM-Tiffin-Test-Receipt-':'OM-Tiffin-Receipt-').$id.'.pdf')];
     }
     public function financialReport(array $query):array {
         $data=($query['basis']??'')==='bill-period'?(new Expenses($this->store))->financialData($query):(new Dashboard($this->store))->financialReport($query)[1]['data'];

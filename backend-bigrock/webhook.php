@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/modifications.php';
+require_once __DIR__.'/razorpay-pilot-bill.php';
 final class TextResponse {public function __construct(public readonly string $text){}}
 final class Webhook {
     public function __construct(private readonly Store $store,private readonly array $settings){}
@@ -41,12 +42,13 @@ final class Webhook {
     private function delivery(array $event):void {
         $id=$event['id']??null;$status=$event['status']??null;$ranks=['pending'=>0,'accepted'=>0,'sent'=>1,'delivered'=>2,'read'=>3,'failed'=>0];
         if(!is_string($id)||!in_array($status,['sent','delivered','read','failed'],true))return;$date=$this->date($event['timestamp']??null);$reason=(string)($event['errors'][0]['title']??$event['errors'][0]['message']??'Message failed');
-        foreach(['bills','payments','announcementdeliveries','customerotps','employeeotps','customerloginiddeliveries','employeenotifications','pgnotifications','reviewinvitationdeliveries','reviewthankyoudeliveries','wallettopups','walkincustomers','walletfailurenotices']as $collection){
-            $record=$this->store->first($collection,fn($d)=>(in_array($collection,['bills','payments'],true)?($d['whatsappDelivery']['messageId']??null):($d['whatsappMessageId']??null))===$id);if(!$record)continue;
-            $field=match($collection){'bills','announcementdeliveries','walletfailurenotices'=>'status',default=>'whatsappStatus'};$current=in_array($collection,['bills','payments'],true)?($record['whatsappDelivery']['status']??'pending'):($record[$field]??'pending');
+        foreach(['bills','payments',RazorpayPilotBill::RECEIPTS,'announcementdeliveries','customerotps','employeeotps','customerloginiddeliveries','employeenotifications','pgnotifications','reviewinvitationdeliveries','reviewthankyoudeliveries','wallettopups','walkincustomers','walletfailurenotices']as $collection){
+            $documentDelivery=in_array($collection,['bills','payments',RazorpayPilotBill::RECEIPTS],true);
+            $record=$this->store->first($collection,fn($d)=>($documentDelivery?($d['whatsappDelivery']['messageId']??null):($d['whatsappMessageId']??null))===$id);if(!$record)continue;
+            $field=match($collection){'bills','announcementdeliveries','walletfailurenotices'=>'status',default=>'whatsappStatus'};$current=$documentDelivery?($record['whatsappDelivery']['status']??'pending'):($record[$field]??'pending');
             if ($collection==='walletfailurenotices'&&$status==='failed'&&in_array($current,['delivered','read'],true)) continue;
             if($status!=='failed'&&($ranks[$status]??0)<($ranks[$current]??0))continue;
-            if(in_array($collection,['bills','payments'],true)){$delivery=$record['whatsappDelivery']??[];$delivery['status']=$status;$delivery[$status.'At']=$date;$delivery['meta']=$event;$delivery['reason']=$status==='failed'?$reason:'Message '.$status;if(in_array($status,['delivered','read'],true))$delivery['delivered']=true;$record['whatsappDelivery']=$delivery;}
+            if($documentDelivery){$delivery=$record['whatsappDelivery']??[];$delivery['status']=$status;$delivery[$status.'At']=$date;$delivery['meta']=$event;$delivery['reason']=$status==='failed'?$reason:'Message '.$status;if(in_array($status,['delivered','read'],true))$delivery['delivered']=true;$record['whatsappDelivery']=$delivery;}
             else{$record[$field]=$status;$prefix=in_array($collection,['customerotps','employeeotps'],true)?'whatsapp':'';$dateField=$prefix?($prefix.ucfirst($status).'At'):($status.'At');$record[$dateField]=$date;if($status==='failed')$record[$prefix?'whatsappFailureReason':'failureReason']=$reason;}
             $this->store->put($collection,$record);
         }

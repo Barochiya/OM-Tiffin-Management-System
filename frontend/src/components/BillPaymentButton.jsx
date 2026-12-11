@@ -1,18 +1,22 @@
 import { useEffect, useState } from "react";
 import customerApi from "../services/customerAuthService";
 
-export function useBillPaymentMode() {
-  const [enabled, setEnabled] = useState(false);
+export function useBillPaymentStatus() {
+  const [status, setStatus] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
     customerApi.get("/customer-portal/bill-payment/status", { signal: controller.signal })
       .then(({ data }) => {
-        if (!controller.signal.aborted) setEnabled(data.data?.enabled === true || data.data?.pilotBillId || false);
+        if (!controller.signal.aborted) setStatus(data.data);
       })
       .catch(() => {});
     return () => controller.abort();
   }, []);
-  return enabled;
+  return status;
+}
+
+export function useBillPaymentMode() {
+  return useBillPaymentStatus()?.enabled === true;
 }
 
 export default function BillPaymentButton({ bill, enabled }) {

@@ -6,6 +6,7 @@ require_once __DIR__.'/wallet-failure-notices.php';
 
 final class RazorpayWallet {
     private const PURPOSE = 'WALLET_RECHARGE';
+    private const CLOSED_OUTCOMES = ['failed', 'refunded', 'cancelled', 'expired'];
 
     public function __construct(
         private readonly Store $store,
@@ -118,8 +119,11 @@ final class RazorpayWallet {
             }
             $regular = $pilot === null ? $rows : [];
             foreach ($regular as $existing) {
-                if (!in_array($requestId, $existing['gatewayRequestIds'], true)) continue;
+                if (!in_array($requestId, $existing['gatewayRequestIds'] ?? [], true)) continue;
                 if ($amount !== $existing['amountPaise']) throw new HttpError(409, 'Request already exists with another amount.');
+                if ($existing['status'] === 'gateway_pending' && in_array($existing['gatewayOutcome'] ?? null, self::CLOSED_OUTCOMES, true)) {
+                    throw new HttpError(409, 'This recharge attempt is closed. Start a new recharge.');
+                }
                 return [$existing, false];
             }
             if ($pilot === null) {
@@ -127,9 +131,9 @@ final class RazorpayWallet {
                 if (!$person || !$this->wallet->account($customer)) throw new HttpError(409, 'Wallet is awaiting activation.');
             }
             foreach ($regular as $existing) {
-                if ($existing['status'] !== 'gateway_pending') continue;
+                if ($existing['status'] !== 'gateway_pending' || in_array($existing['gatewayOutcome'] ?? null, self::CLOSED_OUTCOMES, true)) continue;
                 if ($existing['amountPaise'] !== $amount) throw new HttpError(409, 'Check the existing recharge before starting another.');
-                if (count($existing['gatewayRequestIds']) >= 50) throw new HttpError(409, 'An existing recharge is awaiting payment.');
+                if (count($existing['gatewayRequestIds'] ?? []) >= 50) throw new HttpError(409, 'An existing recharge is awaiting payment.');
                 $existing['gatewayRequestIds'][] = $requestId;
                 return [$this->store->put('wallettopups', $existing), false];
             }

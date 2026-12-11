@@ -112,15 +112,28 @@ $pilotSettings['razorpayWallet']['livePilot'] = ['customer'=>$customer,'authoriz
     'amountPaise'=>500,'confirmationRecipient'=>'919999999999'];
 $pilotGateway = $factory($pilotSettings);
 $pilotInput = ['amount'=>'5.00','requestId'=>'33333333-3333-4333-8333-333333333333'];
+$historicPilot = $pilotStore->put('wallettopups', ['customer'=>$customer, 'gateway'=>'razorpay', 'gatewayEnvironment'=>'live',
+    'gatewayAccountId'=>$pilotSettings['razorpayWallet']['accountId'], 'status'=>'gateway_pending', 'amountPaise'=>500,
+    'pilotAuthorizationId'=>str_repeat('d',24), 'gatewayOutcome'=>'failed'], true);
+check($pilotGateway->availability($customer)[1]['data']['pilotRequestId'] === null,
+    'A historical failed order cannot block a new bounded authorization');
 denied(fn() => $pilotGateway->create($customer, [...$pilotInput,'amount'=>'6.00']), 409);
 denied(fn() => $pilotGateway->create(str_repeat('b',24), $pilotInput), 409);
 $pilotStore->data['tiffins'][$customer]['phone'] = '8888888888';
 denied(fn() => $pilotGateway->create($customer, $pilotInput), 409);
 $pilotStore->data['tiffins'][$customer]['phone'] = '9999999999';
 $pilotCheckout = $pilotGateway->create($customer, $pilotInput)[1]['data'];
+check($pilotGateway->availability($customer)[1]['data']['pilotRequestId'] === $pilotCheckout['requestId'],
+    'Only the current authorization order is returned for checkout recovery');
 $freshRequest = [...$pilotInput,'requestId'=>'44444444-4444-4444-8444-444444444444'];
 check($pilotGateway->create($customer,$freshRequest)[1]['data']['orderId']===$pilotCheckout['orderId'] && $creates===2,
     'Alternate request IDs reopen one bounded order');
+$savedPilot = $pilotStore->get('wallettopups', $pilotCheckout['requestId']);
+$pilotStore->put('wallettopups', [...$savedPilot, 'gatewayOutcome'=>'failed']);
+denied(fn() => $pilotGateway->create($customer, $freshRequest), 409);
+check($creates === 2 && $pilotStore->get('wallettopups', $historicPilot['_id']) === $historicPilot,
+    'A failed current pilot cannot be retried and the historic pilot is unchanged');
+$pilotStore->put('wallettopups', $savedPilot);
 $order = [...$order, 'status'=>'paid','amount_paid'=>500];
 $payment = ['id'=>'pay_Fixture','order_id'=>'order_Fixture','amount'=>500,'currency'=>'INR','status'=>'captured','captured'=>true];
 $pilotGateway->checkout($customer,$pilotCheckout['requestId'],$callback);

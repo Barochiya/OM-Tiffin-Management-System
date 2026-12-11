@@ -38,7 +38,13 @@ final class RazorpayWallet {
     public function availability(string $customer): array {
         $mode = self::mode($this->settings, $customer);
         $pilot = $mode === 'pilot' ? self::livePilot($this->settings['razorpayWallet'], $customer) : null;
-        return success(['mode' => $mode, 'pilotAmountPaise' => $pilot['amountPaise'] ?? null]);
+        if ($pilot === null) return success(['mode' => $mode, 'pilotAmountPaise' => null]);
+        $account = $this->settings['razorpayWallet']['accountId'] ?? null;
+        $order = $this->store->first('wallettopups', fn($row) => ($row['customer'] ?? null) === $customer
+            && ($row['gateway'] ?? null) === 'razorpay' && ($row['status'] ?? null) === 'gateway_pending'
+            && ($row['gatewayEnvironment'] ?? null) === 'live' && ($row['gatewayAccountId'] ?? null) === $account
+            && ($row['pilotAuthorizationId'] ?? null) === $pilot['authorizationId']);
+        return success(['mode' => $mode, 'pilotAmountPaise' => $pilot['amountPaise'], 'pilotRequestId' => $order['_id'] ?? null]);
     }
 
     public function credentials(): array {
@@ -103,6 +109,10 @@ final class RazorpayWallet {
                     $existing = $matching[0];
                     if ($existing['amountPaise'] !== $amount || ($existing['pilotConfirmationRecipient'] ?? null) !== $pilot['confirmationRecipient']
                         || !in_array($existing['status'], ['gateway_pending', 'approved'], true)) throw new HttpError(409, 'Pilot order requires reconciliation.');
+                    if ($existing['status'] === 'gateway_pending'
+                        && in_array($existing['gatewayOutcome'] ?? null, ['failed', 'refund_pending', 'refunded', 'cancelled', 'expired'], true)) {
+                        throw new HttpError(409, 'This pilot payment attempt is closed. Check its payment status.');
+                    }
                     return [$existing, false];
                 }
             }

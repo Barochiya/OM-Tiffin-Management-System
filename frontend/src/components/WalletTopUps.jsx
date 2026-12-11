@@ -43,6 +43,7 @@ export default function WalletTopUps({ admin = false, onCredit }) {
   const [notice, setNotice] = useState(false);
   const [mode, setMode] = useState(null);
   const [pilotAmount, setPilotAmount] = useState(null);
+  const [pilotRequestId, setPilotRequestId] = useState(undefined);
   const [gatewayNotice, setGatewayNotice] = useState('');
   const [activeOrder, setActiveOrder] = useState(null);
   const [checking, setChecking] = useState(false);
@@ -72,6 +73,7 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     refresh().catch(() => setError('Unable to load top-up requests.'));
     if (!admin) client.get(`${razorpayPath}/status`).then(({ data }) => {
       setMode(data.data.mode);
+      setPilotRequestId(data.data.pilotRequestId);
       if (data.data.pilotAmountPaise != null) {
         const value = data.data.pilotAmountPaise / 100;
         setPilotAmount(value);
@@ -82,11 +84,13 @@ export default function WalletTopUps({ admin = false, onCredit }) {
       setMode('manual');
     });
   }, [admin, client, refresh]);
-  const unresolved = activeOrder || rows.find(row => row.gateway === 'razorpay' && row.status === 'gateway_pending')?._id;
+  const unresolved = activeOrder || (mode === 'pilot' && pilotRequestId !== undefined
+    ? pilotRequestId : rows.find(row => row.gateway === 'razorpay' && row.status === 'gateway_pending')?._id);
   const markCredited = useCallback(id => {
     if (credited.current.has(id)) return;
     credited.current.add(id);
     setActiveOrder(null);
+    setPilotRequestId(previous => previous === id ? null : previous);
     gatewayRequest.current = null;
     setAmount('');
     setGatewayNotice('Your wallet recharge was verified.');

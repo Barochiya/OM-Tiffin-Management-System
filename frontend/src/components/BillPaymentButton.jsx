@@ -6,7 +6,9 @@ export function useBillPaymentMode() {
   useEffect(() => {
     const controller = new AbortController();
     customerApi.get("/customer-portal/bill-payment/status", { signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setEnabled(data.data?.enabled === true); })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setEnabled(data.data?.enabled === true || data.data?.pilotBillId || false);
+      })
       .catch(() => {});
     return () => controller.abort();
   }, []);
@@ -16,7 +18,7 @@ export function useBillPaymentMode() {
 export default function BillPaymentButton({ bill, enabled }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  if (!enabled || bill.carriedForward || bill.status === "Cancelled" || !(bill.pendingAmount >= 1)) return null;
+  if ((enabled !== true && enabled !== bill._id) || bill.carriedForward || bill.status === "Cancelled" || !(bill.pendingAmount >= 1)) return null;
 
   async function openLink() {
     setBusy(true);

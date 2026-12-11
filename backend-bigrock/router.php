@@ -119,7 +119,7 @@ final class Router {
         $this->route('GET','/billing/razorpay/settings','admin',fn()=>$razorpayBills->status(true));
         $this->route('GET','/billing/razorpay/connection','admin',fn()=>$razorpayWallet->connection());
         $this->route('PUT','/billing/razorpay/settings','admin',fn($p,$q,$b,$admin)=>$razorpayBills->update($b,$admin));
-        $this->route('GET','/customer-portal/bill-payment/status','customer',fn()=>$razorpayBills->status());
+        $this->route('GET','/customer-portal/bill-payment/status','customer',fn($p,$q,$b,$user)=>$razorpayBills->status(customer:$user['customer']));
         $this->route('POST','/customer-portal/bills/:billId/pay-online','customer',fn($p,$q,$b,$user)=>$razorpayBills->link($p['billId'],$user['customer']));
         $this->route('POST','/razorpay/bills/webhook','public',fn($p,$q,$b,$user,$context)=>$razorpayBills->webhook($context['rawWebhook']??'',$b,$context['headers']??[]));
         $this->route('GET','/wallet-top-ups','admin',fn()=> $topUps->listing());

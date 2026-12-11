@@ -44,7 +44,7 @@ final class OutboxWorker {
                 if(!$reviews->eligible($payload)||$reviews->status()!=='APPROVED'){$this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Review received, recipient changed, or review template unavailable. No invitation sent.']));$outcomes[$key]='cancelled';continue;}
             }
             if(($payload['kind']??null)==='receipt-auto'){
-                try{require_once __DIR__.'/catalog.php';require_once __DIR__.'/document-notifications.php';$payload=(new DocumentNotifications($this->store,new Documents($this->store)))->prepareAutomaticReceipt($payload['documentId']);}
+                try{require_once __DIR__.'/catalog.php';require_once __DIR__.'/document-notifications.php';$payload=(new DocumentNotifications($this->store,new Documents($this->store)))->prepareAutomaticReceipt($payload['documentId'],$payload['approvedRecipient']??null);}
                 catch(\Throwable){$this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Receipt PDF could not be prepared; no message was sent.']));$outcomes[$key]='failed';continue;}
             }
             if (($payload['kind']??null)==='wallet-failure') {

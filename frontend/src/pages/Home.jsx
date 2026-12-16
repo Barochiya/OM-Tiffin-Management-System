@@ -391,14 +391,18 @@ function HomeContent() {
                                     <h4 className="text-lg font-black text-slate-900">
                                       {item.name}
                                     </h4>
-                                    {item.description && (
+                                    {item.photo&&<img src={item.photo} loading="lazy" alt="" className="my-2 h-24 w-32 rounded-xl object-cover"/>}
+                  {(item.unit||item.minQty||item.maxQty||item.validFrom||item.validUntil)&&<p className="text-sm text-slate-600">
+                    {[item.unit,item.minQty&&('Min '+item.minQty),item.maxQty&&('Max '+item.maxQty),item.validFrom&&('From '+item.validFrom),item.validUntil&&('Through '+item.validUntil)].filter(Boolean).join(' / ')}
+                  </p>}
+                  {item.description && (
                                       <p className="mt-2 text-sm leading-6 text-slate-500">
                                         {item.description}
                                       </p>
                                     )}
                                   </div>
                                   <div className="shrink-0 rounded-xl bg-blue-50 px-3 py-2 text-sm font-black text-blue-700">
-₹{Number(item.price || 0).toFixed(0)}
+₹{Number(item.price || 0).toFixed(2)}
                                   </div>
                                 </div>
                                 <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
@@ -472,14 +476,18 @@ function HomeContent() {
                                     <h4 className="text-lg font-black text-slate-900">
                                       {item.name}
                                     </h4>
-                                    {item.description && (
+                                    {item.photo&&<img src={item.photo} loading="lazy" alt="" className="my-2 h-24 w-32 rounded-xl object-cover"/>}
+                  {(item.unit||item.minQty||item.maxQty||item.validFrom||item.validUntil)&&<p className="text-sm text-slate-600">
+                    {[item.unit,item.minQty&&('Min '+item.minQty),item.maxQty&&('Max '+item.maxQty),item.validFrom&&('From '+item.validFrom),item.validUntil&&('Through '+item.validUntil)].filter(Boolean).join(' / ')}
+                  </p>}
+                  {item.description && (
                                       <p className="mt-2 text-sm leading-6 text-slate-500">
                                         {item.description}
                                       </p>
                                     )}
                                   </div>
                                   <div className="shrink-0 rounded-xl bg-blue-50 px-3 py-2 text-sm font-black text-blue-700">
-₹{Number(item.price || 0).toFixed(0)}
+₹{Number(item.price || 0).toFixed(2)}
                                   </div>
                                 </div>
                                 <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">

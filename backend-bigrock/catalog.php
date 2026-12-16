@@ -41,14 +41,33 @@ final class Catalog {
         if($public)$items=array_filter($items,fn($i)=>!empty($i['isAvailable'])&&(!in_array($meal,['Lunch','Dinner'],true)||in_array($i['mealType'],[$meal,'Both'],true)));
         return success(sorted(array_values($items),['sortOrder'=>1,'createdAt'=>1]));
     }
-    public function saveMenu(array $body,?string $id=null):array {
+    public function saveMenu(array $body,?string $id,string $actor):array {
         if(empty(trim((string)($body['name']??'')))||!isset($body['price']))throw new HttpError(400,'Name and price are required.');
         if (!in_array($body['itemKind']??'tiffin',['tiffin','extra'],true)) throw new HttpError(400,'Invalid menu item type.');
         $meal=$body['mealType']??'Lunch';if(!in_array($meal,['Lunch','Dinner','Both'],true))throw new HttpError(400,'Invalid meal type');
         $doc=['name'=>trim((string)$body['name']),'description'=>trim((string)($body['description']??'')),...array_intersect_key($body,['itemKind'=>true]),'price'=>money($body['price'],'price'),'mealType'=>$meal,'isAvailable'=>array_key_exists('isAvailable',$body)?(bool)$body['isAvailable']:true,'sortOrder'=>(float)($body['sortOrder']??0)];
-        return $this->store->transaction(function()use($doc,$id){
+        if ($doc['price']<=0||$doc['price']>1000000||round($doc['price'],2)!==$doc['price']) throw new HttpError(400,'Enter a positive price in rupees with up to two decimals.');
+        foreach (['minQty','maxQty'] as $key) {
+            $value=$body[$key]??null;
+            if ($value!==null&&(!is_int($value)||$value<1||$value>100000000)) throw new HttpError(400,'Invalid quantity limit.');
+            $doc[$key]=$value;
+        }
+        foreach (['validFrom','validUntil'] as $key) $doc[$key]=empty($body[$key])?null:dayKey($body[$key]);
+        if (($doc['minQty']??1)>($doc['maxQty']??100000000)||($doc['validFrom']&&$doc['validUntil']&&$doc['validFrom']>$doc['validUntil']))
+            throw new HttpError(400,'Check the date and quantity ranges.');
+        $doc['unit']=trim((string)($body['unit']??''));
+        $doc['photo']=trim((string)($body['photo']??''));
+        if (strlen($doc['unit'])>100||($doc['photo']!==''&&!preg_match('~^/(?!/)[a-zA-Z0-9_/-]+[.](jpg|jpeg|png|webp)$~iD',$doc['photo'])))
+            throw new HttpError(400,'Use a short unit and an existing local photo path.');
+        return $this->store->transaction(function()use($doc,$id,$actor,$body){
+            $old=null;
             if($id){$old=$this->store->get('websitemenus',$id);if(!$old)throw new HttpError(404,'Menu item not found.');$doc=[...$old,...$doc];}
-            return success($this->store->put('websitemenus',$doc,$id===null),$id?'Menu item updated successfully.':'Menu item created successfully.',$id?200:201);
+            if (($body['revision']??0)!==($old['revision']??0)) throw new HttpError(409,'Reload before editing this menu item.');
+            $doc['revision']=($old['revision']??0)+1;
+            $this->store->prepareCollections(['websiteorderconfigaudit']);
+            $saved=$this->store->put('websitemenus',$doc,$id===null);
+            $this->store->put('websiteorderconfigaudit',['actor'=>$actor,'kind'=>'menu','before'=>$old,'after'=>$saved],true);
+            return success($saved,$id?'Menu item updated successfully.':'Menu item created successfully.',$id?200:201);
         });
     }
     public function reviews(bool $public):array{$rows=sorted($this->store->find('websitereviews',fn($r)=>!$public||$r['status']==='Approved'),['createdAt'=>-1]);return success($public?array_map(fn($r)=>array_intersect_key($r,array_flip(['_id','customerName','rating','reviewText','createdAt'])),$rows):$rows);}

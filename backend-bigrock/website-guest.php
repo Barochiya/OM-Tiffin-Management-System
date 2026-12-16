@@ -6,13 +6,13 @@ final class WebsiteGuest {
     public function __construct(private Store $store, private array $settings, private RazorpayWallet $gateway,
         private WebsiteCheckout $checkout, private WebsiteFulfillment $orders) {}
 
-    private function ready():bool {
+    public function ready():bool {
         $w=$this->settings['websiteCheckout']??[];
         $flags=$this->settings['migration']??[];
         $secret=$w['webhookSecret']??'';
         try { $provider=$this->gateway->credentials(); } catch (HttpError) { return false; }
         return ($w['templatesVerified']??false)===true && ($w['paymentVerified']??false)===true
-            && ($w['policiesApproved']??false)===true && !empty($w['policyText']) && ($w['launchApproved']??false)===true
+            && ($w['policiesApproved']??false)===true && $this->checkout->policy()!=='' && $this->checkout->catalogReady() && ($w['guestVerified']??false)===true && ($w['launchApproved']??false)===true
             && ($provider['environment']??'')==='live' && ($provider['liveVerified']??false)===true
             && ($w['accountId']??'')===$provider['accountId'] && strlen($secret)>=32
             && $secret!==$provider['webhookSecret'] && $secret!==($this->settings['razorpayBills']['webhookSecret']??'')
@@ -23,8 +23,17 @@ final class WebsiteGuest {
     }
     public function options(bool $admin):array {
         $data=$this->checkout->settings($admin)[1]['data'];
+        if ($admin) $data['checks']=[
+            'Delivery areas and hours'=>$data['configured'],
+            'Available tiffins for scheduled meals'=>$this->checkout->catalogReady(),
+            'Owner confirmation and policies'=>$this->checkout->policy()!=='',
+            'Guest verification'=>($this->settings['websiteCheckout']['guestVerified']??false)===true,
+            'Payment verification'=>($this->settings['websiteCheckout']['paymentVerified']??false)===true,
+            'WhatsApp verification'=>($this->settings['websiteCheckout']['templatesVerified']??false)===true,
+            'All checks including provider credentials and launch approval'=>$data['configured']&&$this->ready()
+        ];
         $data['accepting']=$data['enabled']&&$data['configured']&&$this->ready();
-        if ($data['accepting']) $data['policyText']=$this->settings['websiteCheckout']['policyText'];
+        if ($data['accepting']) $data['policyText']=$this->checkout->policy();
         return success($data);
     }
     private function guard():void {
@@ -59,7 +68,7 @@ final class WebsiteGuest {
                 $nonce=bin2hex(random_bytes(16));
                 $challenge=$id.$nonce;
                 $doc+=['nonce'=>$nonce,'phone'=>$to,'digest'=>$q['digest'],'expires'=>$now+300,'attempts'=>0,
-                    'proof'=>$this->digest($challenge.$code),'policy'=>$this->digest($this->settings['websiteCheckout']['policyText'])];
+                    'proof'=>$this->digest($challenge.$code),'policy'=>$this->digest($this->checkout->policy())];
                 $this->store->put('websitechallenges',$doc,!$row);
                 $this->store->queue('web-otp:'.$nonce,['kind'=>'website-otp','documentId'=>$id,'nonce'=>$nonce,'to'=>$to,
                     'templateName'=>'om_tiffin_customer_otp','languageCode'=>'en_GB','components'=>[
@@ -84,7 +93,7 @@ final class WebsiteGuest {
                 $this->store->put('websitechallenges',$row);
                 return null;
             }
-            if ($row['digest']!==($body['digest']??null)||$row['policy']!==$this->digest($this->settings['websiteCheckout']['policyText']))
+            if ($row['digest']!==($body['digest']??null)||$row['policy']!==$this->digest($this->checkout->policy()))
                 throw new HttpError(409,'Review the latest terms and quote.');
             $order=$this->orders->reserve($body,['phone'=>$row['phone'],'verifiedUntil'=>$row['expires']],$row['nonce']);
             $row['usedAt']=time();
@@ -93,6 +102,7 @@ final class WebsiteGuest {
             $token=bin2hex(random_bytes(32));
             $order['trackingHash']=hash('sha256',$token);
             $order['trackingExpires']=time()+30*86400;
+            $order['policyText']=$this->checkout->policy();
             $order['policyHash']=$row['policy'];
             $this->store->put('websiteorders',$order);
             return [$order,$token];

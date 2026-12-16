@@ -16,7 +16,7 @@ import {
 const emptyForm = {
   name: "",
   description: "",
-  price: "",
+  price: "", unit:"",photo:"",validFrom:"",validUntil:"",minQty:"",maxQty:"",revision:0,
   itemKind: "tiffin", mealType: "Lunch",
   isAvailable: true,
   sortOrder: 0,
@@ -89,7 +89,8 @@ export default function WebsiteMenu() {
     const payload = {
       name,
       description: form.description.trim(),
-      price,
+      price, unit:form.unit, photo:form.photo, validFrom:form.validFrom, validUntil:form.validUntil,
+      minQty:form.minQty?Number(form.minQty):null, maxQty:form.maxQty?Number(form.maxQty):null,revision:form.revision,
       itemKind: form.itemKind, mealType: form.mealType,
       isAvailable: Boolean(form.isAvailable),
       sortOrder,
@@ -121,6 +122,8 @@ export default function WebsiteMenu() {
     setEditingId(item._id);
     setForm({
       name: item.name || "",
+      unit:item.unit||"",photo:item.photo||"",validFrom:item.validFrom||"",validUntil:item.validUntil||"",
+      minQty:item.minQty??"",maxQty:item.maxQty??"",revision:item.revision??0,
       description: item.description || "",
       price:
         item.price !== undefined && item.price !== null
@@ -267,6 +270,12 @@ export default function WebsiteMenu() {
                 <option value="tiffin">Tiffin</option><option value="extra">Extra</option>
               </select>
             </label>
+            {Object.entries({unit:"Unit",photo:"Existing site photo path",minQty:"Minimum quantity",maxQty:"Maximum quantity",validFrom:"Available from",validUntil:"Available through"}).map(([key,label])=>(
+              <label key={key} className="text-sm font-bold">{label} (optional)
+                <input name={key} type={key.startsWith("valid")?"date":key.endsWith("Qty")?"number":"text"}
+                  min={key.endsWith("Qty")?1:undefined} value={form[key]} onChange={handleChange} className="block w-full rounded-xl border px-4 py-3"/>
+              </label>
+            ))}
             {/* Meal Type */}
             <div>
               <label className="mb-2 block text-sm font-bold text-slate-700">

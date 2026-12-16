@@ -234,13 +234,13 @@ final class Router {
         $this->route('POST','/customer-auth/login','public',fn($p,$q,$b)=>$a->customerLogin($b));
         $this->route('POST','/customer-auth/change-password','customer-first-login',fn($p,$q,$b,$user)=>$a->changePassword($user['_id'],$b));
         $this->route('GET','/website-settings','public',fn()=>$c->settings());
-        $this->route('PUT','/website-settings','admin',fn($p,$q,$b)=>$c->updateSettings($b));
+
         $this->route('GET','/prices','admin',fn()=>$c->prices());
         $this->route('PUT','/prices','admin',fn($p,$q,$b)=>$c->updatePrices($b));
         $this->route('GET','/website-menu/public','public',fn($p,$q)=>$c->menu(true,$q));
         $this->route('GET','/website-menu','admin',fn($p,$q)=>$c->menu(false,$q));
-        $this->route('POST','/website-menu','admin',fn($p,$q,$b)=>$c->saveMenu($b));
-        $this->route('PUT','/website-menu/:id','admin',fn($p,$q,$b)=>$c->saveMenu($b,$p['id']));
+        $this->route('POST','/website-menu','admin',fn($p,$q,$b,$u)=>$c->saveMenu($b,null,$u['_id']));
+        $this->route('PUT','/website-menu/:id','admin',fn($p,$q,$b,$u)=>$c->saveMenu($b,$p['id'],$u['_id']));
         $this->route('DELETE','/website-menu/:id','admin',fn($p)=>$c->remove('websitemenus',$p['id'],'Menu item'));
         $this->route('GET','/website-reviews/public','public',fn()=>$c->reviews(true));
         $this->route('POST','/website-reviews/public','public',fn()=>throw new HttpError(403,'A personal review invitation link is required.'));
@@ -250,6 +250,12 @@ final class Router {
         $checkout=new WebsiteCheckout($store);
         $fulfillment=new WebsiteFulfillment($store,$settings);
         $guest=new WebsiteGuest($store,$settings,$razorpayWallet,$checkout,$fulfillment);
+        $this->route('PUT','/website-settings','admin',function($p,$q,$b)use($c,$guest,$checkout){
+            if (!empty($b['onlineOrdersEnabled']) && ($b['onlineOrdersEnabled']!==true
+                || !$checkout->settings(false)[1]['data']['configured'] || !$guest->ready()))
+                throw new HttpError(409,'Complete Website Orders settings and verification before enabling orders.');
+            return $c->updateSettings($b);
+        });
         $this->route('POST','/website-orders/public/code','public',fn($p,$q,$b,$u,$c)=>$guest->request($b,$c['remoteAddress']??''));
         $this->route('POST','/website-orders/public/status','public',fn($p,$q,$b)=>$guest->track($b));
         $this->route('POST','/website-orders/public/receipt','public',fn($p,$q,$b)=>$guest->track($b,true));
@@ -258,7 +264,10 @@ final class Router {
         $this->route('PUT','/website-orders/:id/assignment','admin',fn($p,$q,$b,$user)=>$fulfillment->assign($p['id'],$b,$user['_id']));
         $this->route('GET','/website-orders/assigned','employee',fn($p,$q,$b,$user)=>$fulfillment->assigned($user['employee']));
         $this->route('GET','/website-orders/configuration','admin',fn()=>$guest->options(true));
-        $this->route('PUT','/website-orders/configuration','admin',fn($p,$q,$b,$admin)=>$checkout->save($b,$admin['_id']));
+        $this->route('PUT','/website-orders/configuration','admin',function($p,$q,$b,$admin)use($checkout,$guest){
+            $checkout->save($b,$admin['_id']);
+            return $guest->options(true);
+        });
         $this->route('GET','/website-orders/public/options','public',fn()=>$guest->options(false));
         $this->route('POST','/website-orders/public/quote','public',fn($p,$q,$b)=>$checkout->quote($b));
         $this->route('GET','/website-orders/public/status','public',fn()=>throw new HttpError(403,'Verified order access required.'));

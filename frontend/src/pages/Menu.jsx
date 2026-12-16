@@ -146,11 +146,15 @@ export default function Menu() {
                   {item.price !== undefined &&
                     item.price !== null && (
                       <div className="shrink-0 text-xl font-bold text-blue-600">
-                        ₹{Number(item.price).toFixed(0)}
+                        ₹{Number(item.price).toFixed(2)}
                       </div>
                     )}
                 </div>
-                {item.description && (
+                {item.photo&&<img src={item.photo} loading="lazy" alt="" className="my-2 h-24 w-32 rounded-xl object-cover"/>}
+                  {(item.unit||item.minQty||item.maxQty||item.validFrom||item.validUntil)&&<p className="text-sm text-slate-600">
+                    {[item.unit,item.minQty&&('Min '+item.minQty),item.maxQty&&('Max '+item.maxQty),item.validFrom&&('From '+item.validFrom),item.validUntil&&('Through '+item.validUntil)].filter(Boolean).join(' / ')}
+                  </p>}
+                  {item.description && (
                   <p className="mt-5 leading-7 text-slate-600">
                     {item.description}
                   </p>

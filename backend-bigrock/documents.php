@@ -66,8 +66,8 @@ final class Documents {
         }
         return [200,new PdfResponse($bytes,($pilot?'OM-Tiffin-Test-Receipt-':'OM-Tiffin-Receipt-').$id.'.pdf')];
     }
-    public function financialReport(array $query):array {
-        $data=($query['basis']??'')==='bill-period'?(new Expenses($this->store))->financialData($query):(new Dashboard($this->store))->financialReport($query)[1]['data'];
+    public function financialReport(array $query,string $merchant=''):array {
+        $data=($query['basis']??'')==='bill-period'?(new Expenses($this->store,$merchant))->financialData($query):(new Dashboard($this->store))->financialReport($query)[1]['data'];
         if(isset($data['snapshot'],$query['snapshot'])&&$data['snapshot']!==$query['snapshot'])throw new HttpError(409,'Financial activity changed. Refresh the report before downloading.');
         $brand=$this->settings()[1]['data']['bill'];
         return [200,new PdfResponse($this->renderer->run(['type'=>'financial-report','data'=>$data,'brand'=>['businessName'=>$brand['businessName']]]),'OM-Tiffin-Financial-Report.pdf')];

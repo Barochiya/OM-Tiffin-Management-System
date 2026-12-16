@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/modifications.php';
+require_once __DIR__.'/website-fulfillment.php';
 require_once __DIR__.'/razorpay-pilot-bill.php';
 final class TextResponse {public function __construct(public readonly string $text){}}
 final class Webhook {
@@ -30,6 +31,12 @@ final class Webhook {
         $digits=preg_replace('/\D/','',$phone);$normalized=substr($digits,-10);$customer=$this->store->first('tiffins',fn($d)=>($d['phone']??null)===$normalized);
         $type=$incoming['type']??'unknown';$known=in_array($type,['text','image','document','audio','video','sticker','button','interactive'],true);$media=$incoming[$type]??[];$caption=(string)($media['caption']??'');$text=$type==='text'?(string)($media['body']??''):$caption;
         $button=$type==='button'?($media['payload']??$media['text']??''):($type==='interactive'?($media['button_reply']['id']??$media['button_reply']['title']??''):'');
+        if (is_string($button)&&str_starts_with($button,'web:')) {
+            if (!empty($this->settings['WHATSAPP_PHONE_NUMBER_ID']) && is_string($incoming['context']['id']??null)) {
+                (new WebsiteFulfillment($this->store,$this->settings))->button($digits,$incoming['context']['id'],$button);
+            }
+            return;
+        }
         if(in_array($type,['button','interactive'],true))$text=(string)$button;
         $related=$type==='image';foreach(['payment','paid','pay','screenshot','upi','પેમેન્ટ','ભર્યું']as $word)if(str_contains(strtolower($text.' '.$caption),$word))$related=true;
         $this->store->put('whatsappmessages',['customer'=>$customer['_id']??null,'phoneNumber'=>$normalized,'whatsappMessageId'=>$provider,'type'=>$known?$type:'unknown','message'=>$text,'mediaId'=>$media['id']??null,'mediaMimeType'=>$media['mime_type']??null,'mediaFilename'=>$media['filename']??null,'mediaCaption'=>$caption,'whatsappTimestamp'=>$this->date($incoming['timestamp']??null),'direction'=>'incoming','inboxStatus'=>'unread','paymentStatus'=>$related?'pending_review':'not_payment_related'],true);
@@ -40,6 +47,21 @@ final class Webhook {
     private function delivery(array $event):void {
         $id=$event['id']??null;$status=$event['status']??null;$ranks=['pending'=>0,'accepted'=>0,'sent'=>1,'delivered'=>2,'read'=>3,'failed'=>0];
         if(!is_string($id)||!in_array($status,['sent','delivered','read','failed'],true))return;$date=$this->date($event['timestamp']??null);$reason=(string)($event['errors'][0]['title']??$event['errors'][0]['message']??'Message failed');
+        if ($id!=='' && !empty($this->settings['websiteCheckout']['adminPhone'])) {
+            foreach ($this->store->all('websiteorders') as $o) {
+                if (($o['channel']??'')!=='web-prepaid') continue;
+                foreach ($o['notices']??[] as $kind=>$notice) {
+                    if (($notice['messageId']??null)!==$id) continue;
+                    $prior=$notice['status'];
+                    if ($prior===$status || ($status==='failed' && in_array($prior,['delivered','read'],true))
+                        || ($status!=='failed' && ($ranks[$prior]??0)>$ranks[$status]) || ($prior==='failed'&&$status==='sent')) return;
+                    $o['notices'][$kind]['status']=$status;
+                    $o['notices'][$kind][$status.'At']=$date;
+                    $this->store->put('websiteorders',$o);
+                    return;
+                }
+            }
+        }
         $modification=$this->store->first(Modifications::DELIVERIES,fn($row)=>($row['whatsappMessageId']??null)===$id);
         if($modification){
             $current=$modification['status'];
@@ -54,7 +76,11 @@ final class Webhook {
             $documentDelivery=in_array($collection,['bills','payments',RazorpayPilotBill::RECEIPTS],true);
             $record=$this->store->first($collection,fn($d)=>($documentDelivery?($d['whatsappDelivery']['messageId']??null):($d['whatsappMessageId']??null))===$id);if(!$record)continue;
             $field=match($collection){'bills','announcementdeliveries','walletfailurenotices'=>'status',default=>'whatsappStatus'};$current=$documentDelivery?($record['whatsappDelivery']['status']??'pending'):($record[$field]??'pending');
-            if ($collection==='walletfailurenotices'&&$status==='failed'&&in_array($current,['delivered','read'],true)) continue;
+            if ($collection==='announcementdeliveries') {
+                if ($current===$status || ($current==='failed' && $status==='sent')) continue;
+                if ($status!=='failed') $record['failureReason']='';
+            }
+            if (in_array($collection,['walletfailurenotices','announcementdeliveries'],true)&&$status==='failed'&&in_array($current,['delivered','read'],true)) continue;
             if($status!=='failed'&&($ranks[$status]??0)<($ranks[$current]??0))continue;
             if($documentDelivery){$delivery=$record['whatsappDelivery']??[];$delivery['status']=$status;$delivery[$status.'At']=$date;$delivery['meta']=$event;$delivery['reason']=$status==='failed'?$reason:'Message '.$status;if(in_array($status,['delivered','read'],true))$delivery['delivered']=true;$record['whatsappDelivery']=$delivery;}
             else{$record[$field]=$status;$prefix=in_array($collection,['customerotps','employeeotps'],true)?'whatsapp':'';$dateField=$prefix?($prefix.ucfirst($status).'At'):($status.'At');$record[$dateField]=$date;if($status==='failed')$record[$prefix?'whatsappFailureReason':'failureReason']=$reason;}

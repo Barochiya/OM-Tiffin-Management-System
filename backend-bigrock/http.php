@@ -17,7 +17,7 @@ final class HttpApplication {
             }
             if($method==='OPTIONS')return [204,[...$response,'Access-Control-Allow-Methods'=>'GET, POST, PUT, PATCH, DELETE, OPTIONS','Access-Control-Allow-Headers'=>'Content-Type, Authorization, X-Bill-ID, X-Payment-ID, Idempotency-Key','Access-Control-Max-Age'=>'600'],''];
             $path=parse_url($uri,PHP_URL_PATH);if(!is_string($path)||str_contains($path,"\0"))throw new HttpError(400,'Invalid request path.');
-            if($method==='POST'&&$path==='/api/whatsapp/webhook'){if(!$this->webhook)throw new HttpError(503,'Webhook verification is unavailable.');$this->webhook->authenticate($raw,$headers['x-hub-signature-256']??null);}
+            if($method==='POST'&&in_array(rtrim($path,'/'),['/api/whatsapp/webhook','/whatsapp/webhook'],true)){if(!$this->webhook)throw new HttpError(503,'Webhook verification is unavailable.');$this->webhook->authenticate($raw,$headers['x-hub-signature-256']??null);}
             if($method==='POST'&&$path==='/api/whatsapp/send'){if(!$this->whatsapp)throw new HttpError(503,'WhatsApp service is unavailable.');$this->whatsapp->authenticate($headers['x-whatsapp-send-secret']??null);}
             if($method==='GET'&&in_array($path,['/','/api','/api/'],true))return $this->json(200,$response,['message'=>'OM Tiffin API']);
             $body=[];
@@ -31,6 +31,8 @@ final class HttpApplication {
             if($raw!==''){
                 $type=strtolower(trim(explode(';',$headers['content-type']??'')[0]));
                 $limit=str_starts_with($path,'/api/document-design')?1200*1024:100*1024;
+                if (in_array($path,['/api/announcements/preview','/api/announcements/send'],true)) $limit=10*1024*1024;
+                if ($method==='POST' && preg_match('~^/api/expenses/[a-f0-9]{24}/receipts$~D',$path) && $type==='application/json') $limit=3*1024*1024;
                 if(strlen($raw)>$limit)throw new HttpError(413,'Request body is too large.');
                 if($type==='application/json'){
                     try{$value=json_decode($raw,false,64,JSON_THROW_ON_ERROR);}catch(\JsonException){throw new HttpError(400,'Invalid JSON request.');}
@@ -41,7 +43,7 @@ final class HttpApplication {
             }
             $token=null;$authorization=$headers['authorization']??'';
             if($authorization!==''){if(!preg_match('/^Bearer ([A-Za-z0-9._-]+)$/D',$authorization,$match))throw new HttpError(401,'Token Failed');$token=$match[1];}
-            if ($method === 'POST' && in_array(rtrim($path, '/'), ['/api/razorpay/wallet/webhook', '/api/razorpay/bills/webhook'], true)) $context['rawWebhook'] = $raw;
+            if ($method === 'POST' && in_array(rtrim($path, '/'), ['/api/razorpay/wallet/webhook', '/api/razorpay/bills/webhook','/api/razorpay/website/webhook'], true)) $context['rawWebhook'] = $raw;
             $data=$this->router->dispatch($method,$path,$query,$body,$token,$headers['idempotency-key']??null,[...$context,'headers'=>$headers]);
             if($data instanceof CsvResponse)return [200,[...$response,'Content-Type'=>'text/csv; charset=utf-8','Content-Disposition'=>'attachment; filename="'.$data->filename.'"'],$data->text];
             [$status,$data]=$data;

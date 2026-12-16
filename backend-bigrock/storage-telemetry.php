@@ -8,12 +8,27 @@ final class StorageTelemetry {
     public function read(int $now, string $revision): array {
         $snapshot = $this->privateJson('storage-telemetry.json');
         $observed = $snapshot['observedAt'] ?? null;
-        if (!is_int($observed) || $observed > $now || $observed < $now - 30 * 3600) return [];
+        if (!is_int($observed) || $observed > $now) return [];
         $last = $snapshot['lastSuccessfulAt'] ?? null;
+        if ($observed<=0 || ($last!==null && (!is_int($last)||$last<=0||$last>$observed))) return [];
+        $stale=$observed<$now-30*3600;
+        foreach (['deletedFiles','reclaimedBytes','lastDeletedFiles'] as $key) {
+            if (isset($snapshot[$key]) && (!is_int($snapshot[$key]) || $snapshot[$key]<0)) return [];
+        }
         $schedule = $snapshot['schedule'] ?? null;
+        if (isset($snapshot['quotaObservedAt']) && (!is_int($snapshot['quotaObservedAt']) || $snapshot['quotaObservedAt']<=0 || $snapshot['quotaObservedAt']>$observed)) return [];
+        if (isset($snapshot['quota'])) {
+            $q=$snapshot['quota'];
+            if (!is_int($q['usedBytes']??null)||$q['usedBytes']<0||!is_int($q['limitBytes']??null)||$q['limitBytes']<=0
+                || ($q['remainingBytes']??null)!==max(0,$q['limitBytes']-$q['usedBytes'])
+                || !is_numeric($q['usedPercent']??null)||round(100*$q['usedBytes']/$q['limitBytes'],2)!==(float)$q['usedPercent']) return [];
+        }
         $next = null;
         $state = ($snapshot['revision'] ?? null) === $revision ? ($snapshot['schedulerState'] ?? 'unknown') : 'unknown';
-        if ($state === 'active' && is_array($schedule)) {
+        if ($stale || !in_array($state,['active','held','inactive','unknown'],true)) $state='unknown';
+        if ($state === 'active') {
+            if (!is_int($schedule['hour']??null)||!is_int($schedule['minute']??null)
+                || $schedule['hour']<0||$schedule['hour']>23||$schedule['minute']<0||$schedule['minute']>59) return [];
             $local = (new \DateTimeImmutable('@'.$now))->setTimezone(new \DateTimeZone('Asia/Kolkata'));
             $today = $local->setTime($schedule['hour'], $schedule['minute']);
             $due = $today > $local ? $today->modify('-1 day') : $today;
@@ -23,6 +38,7 @@ final class StorageTelemetry {
             }
         }
         return [
+            'stale'=>$stale,
             'observedAt'=>gmdate(DATE_ATOM, $observed),
             'schedulerState'=>$state,
             'lastSuccessfulAt'=>is_int($last) ? gmdate(DATE_ATOM, $last) : null,
@@ -30,7 +46,8 @@ final class StorageTelemetry {
             'lastDeletedFiles'=>$snapshot['lastDeletedFiles'] ?? null,
             'deletedFiles'=>$snapshot['deletedFiles'] ?? null,
             'reclaimedBytes'=>$snapshot['reclaimedBytes'] ?? null,
-            'quota'=>$snapshot['quota'] ?? null,
+            'quotaObservedAt'=>gmdate(DATE_ATOM,$snapshot['quotaObservedAt']??$observed),
+            'quota'=>isset($snapshot['quota'])?array_intersect_key($snapshot['quota'],array_flip(['usedBytes','limitBytes','remainingBytes','usedPercent'])):null,
         ];
     }
 
@@ -45,13 +62,23 @@ final class StorageTelemetry {
             'lastSuccessfulAt'=>null, 'lastDeletedFiles'=>null, 'deletedFiles'=>$base['deletedFiles'] ?? null,
             'reclaimedBytes'=>$base['allocatedBytes'] ?? null, 'quota'=>self::quota($quota)];
 
+        $previous=$this->privateJson('storage-telemetry.json');
+        $history=$this->read($now,$revision);
+        if ($history) {
+            $snapshot['lastSuccessfulAt']=$previous['lastSuccessfulAt']??null;
+            $snapshot['lastDeletedFiles']=$history['lastDeletedFiles'];
+            if (!$snapshot['quota'] && $history['quota']) {
+                $snapshot['quota']=$history['quota'];
+                $snapshot['quotaObservedAt']=$previous['quotaObservedAt']??$previous['observedAt'];
+            }
+        }
         $log = $this->private.'/pdf-cleanup-cron.log';
         $size = !is_link($log) && is_file($log) && (fileperms($log) & 0077) === 0 ? filesize($log) : false;
-        if ($size === false || $size > 4 * 1024 * 1024) return $snapshot;
+        if ($size === false || $size > 4 * 1024 * 1024) return self::preserveTotals($snapshot,$history);
         $text = file_get_contents($log);
         $mtime = filemtime($log);
         if (!is_string($text) || $mtime === false || !preg_match_all('/^\{(?=\r?$).*?^\}(?=\r?$)/ms', $text, $matches, PREG_OFFSET_CAPTURE)) {
-            return $snapshot;
+            return self::preserveTotals($snapshot,$history);
         }
         foreach ($matches[0] as [$json, $offset]) {
             $entry = json_decode($json, true);
@@ -65,17 +92,24 @@ final class StorageTelemetry {
             $finished = is_string($recorded) ? strtotime($recorded) : false;
             // Older runs have no embedded timestamp. Use the log timestamp only for the last, complete entry.
             if ($finished === false && trim(substr($text, $offset + strlen($json))) === '') $finished = $mtime;
-            if ($finished !== false && $finished <= $now) {
+            if ($finished !== false && $finished <= $now && $finished>=($snapshot['lastSuccessfulAt']??0)) {
                 $snapshot['lastSuccessfulAt'] = $finished;
                 $snapshot['lastDeletedFiles'] = $counts['deletedFiles'];
             }
+        }
+        return self::preserveTotals($snapshot,$history);
+    }
+
+    private static function preserveTotals(array $snapshot,array $history):array {
+        foreach (['deletedFiles','reclaimedBytes'] as $key) {
+            if (isset($history[$key]) && ($snapshot[$key]??-1)<$history[$key]) $snapshot[$key]=$history[$key];
         }
         return $snapshot;
     }
 
     private function privateJson(string $name): ?array {
         $file = $this->private.'/'.$name;
-        if (is_link($file) || !is_file($file) || (fileperms($file) & 0077) !== 0 || filesize($file) > 1024 * 1024) return null;
+        if (is_link($file) || !is_file($file) || fileowner($file)!==fileowner($this->private) || (fileperms($file) & 0077) !== 0 || filesize($file) > 1024 * 1024) return null;
         $text = file_get_contents($file);
         $value = is_string($text) ? json_decode($text, true) : null;
         return is_array($value) ? $value : null;
@@ -91,6 +125,10 @@ final class StorageTelemetry {
 
     private static function schedule(string $crontab, string $revision): ?array {
         if (preg_match('/^\s*(?:CRON_TZ|TZ)\s*=/m', $crontab)) return null;
+        $stable='~^([0-9]{1,2}) +([0-9]{1,2}) +\* +\* +\* +umask 077; /bin/sh /home1/maapn1f6/omtiffin-private/private/omt-pdf-daily.sh # omtiffin-pdf-daily-cleanup$~m';
+        if (preg_match_all('~^[^#\r\n]*(?:pdf-cleanup-runner\.php|omt-pdf-daily\.sh)|^[^\r\n]*# omtiffin-pdf-daily-cleanup\s*$~m',$crontab)!==1) return null;
+        if (preg_match($stable,$crontab,$match) && (int)$match[1]<60 && (int)$match[2]<24)
+            return ['minute'=>(int)$match[1],'hour'=>(int)$match[2]];
         $path = preg_quote('/home1/maapn1f6/omtiffin-private/releases/'.$revision.'/php/', '~');
         $pattern = '~^([0-9]{1,2})\s+([0-9]{1,2})\s+\*\s+\*\s+\*\s+umask 077; /usr/local/bin/php '
             .$path.'pdf-cleanup-runner\.php >> /home1/maapn1f6/omtiffin-private/private/pdf-cleanup-cron\.log 2>&1; /usr/local/bin/php '
@@ -124,6 +162,8 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     $rollback = trim((string)@file_get_contents($base.'/previous-release.txt'));
     if (!preg_match('/^[a-f0-9]{40}$/D', $revision) || __DIR__ !== $base.'/releases/'.$revision.'/php'
         || realpath($private) !== $private) exit(1);
+    $lockPath=$private.'/storage-telemetry.lock';
+    if (is_link($lockPath) || !($lock=fopen($lockPath,'c')) || !flock($lock,LOCK_EX|LOCK_NB)) exit(1);
     $zone = trim((string)shell_exec('/bin/date +%z'));
     $cron = null;
     // BigRock's cPanel wrapper can read the account crontab from its jailed shell.

@@ -43,10 +43,12 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
     const metrics=report.expenseSummary;
     const live=!!report.dateRange;
     const summary=live?[
-      ['Total Tiffins Served',metrics.totalQty,true],['Total Tiffin Earnings',(metrics.liveRevenuePaise+(metrics.walkInRevenuePaise||0))/100],
+      ['Total Tiffins Served',metrics.totalQty,true],['Total Tiffin Earnings',(metrics.liveRevenuePaise+(metrics.walkInRevenuePaise||0)+(metrics.websiteRevenuePaise||0))/100],
       ['Total Payment Received',metrics.paymentReceivedPaise/100],['Total Expenses',metrics.expensePaise/100],
       ['Pending Bill Generation',metrics.unbilledRevenuePaise/100],['Total Customer Dues',metrics.outstandingPaise/100],
       ['Estimated Business Profit / Loss',metrics.operatingResultPaise/100],['Cash Surplus / Deficit',metrics.cashResultPaise/100],
+      ['Website Earnings',(metrics.websiteRevenuePaise||0)/100],['Website Collections',(metrics.websiteReceiptsPaise||0)/100],
+      ['Website Tiffins',metrics.websiteQty||0,true],['Change in Website Advances',(metrics.websiteAdvanceChangePaise||0)/100],
       ['Regular Tiffin Earnings',metrics.liveRevenuePaise/100],['Walk-in Earnings',metrics.walkInRevenuePaise/100],
       ['PG Earnings',metrics.pgRevenuePaise/100],['Total Business Earnings',metrics.businessRevenuePaise/100],
       ['Actual Cash Outflow',metrics.cashOutflowPaise/100],['Worker Salary Expense',metrics.salaryExpensePaise/100],
@@ -120,8 +122,34 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       {title:'Invoice',width:153,get:r=>r.invoice},{title:'Customer',width:240,get:r=>customer(r.customer)},{title:'Outstanding',width:122,align:'right',get:r=>money(r.outstanding)},
     ],[...dues].sort((a,b)=>b.outstanding-a.outstanding),'Current total invoice outstanding: '+money(total(dues,'outstanding')));
     if(report.expenses)table('5. Business expenses','Recognized manual costs and canonical payroll obligations. Cancelled entries remain in the application audit history.',[
-      {title:'Period / date',width:75,get:r=>r.expensePeriod || r.date},{title:'Category / subcategory',width:130,get:r=>[r.categoryName || r.category,r.subcategoryName].filter(Boolean).join(' / ')},{title:'Source / description',width:122,get:r=>[r.source,r.title,r.quantity&&r.unit?r.quantity+' '+r.unit:null].filter(Boolean).join(' / ')},{title:'Paid date',width:83,get:r=>r.paymentDate},{title:'Expense',width:105,align:'right',get:r=>money(r.amountPaise/100)},
+      {title:'Period / date',width:75,get:r=>r.recognizedOn || r.expensePeriod || r.date},{title:'Category / subcategory',width:130,get:r=>[r.categoryName || r.category,r.subcategoryName].filter(Boolean).join(' / ')},{title:'Source / description',width:122,get:r=>[r.source,r.title,r.quantity&&r.unit?r.quantity+' '+r.unit:null].filter(Boolean).join(' / ')},{title:'Paid date',width:83,get:r=>r.paymentDate},{title:'Expense',width:105,align:'right',get:r=>money(r.amountPaise/100)},
     ],[...report.expenses].sort((a,b)=>String(a.date).localeCompare(String(b.date))),'Total recorded expenses: '+money(Number(report.expenseSummary?.expensePaise || 0)/100)+' | Net after recorded expenses: '+money(Number(report.expenseSummary?.netEarningsPaise || 0)/100));
+    const workers=report.expenses?.filter(r=>r.payroll?.states) || [];
+    if(workers.length)table('Worker Salary','Automatic employee payroll by earning date. Cash payments are separate.',[
+      {title:'Date',width:67,get:r=>r.date},{title:'Employee / cycle',width:136,get:r=>[r.title,r.payroll.periodStart,r.payroll.periodEnd].join(' / ')},
+      {title:'Attendance',width:111,get:r=>Object.entries(r.payroll.states).map(pair=>pair.join(' ')).join(' / ')},
+      ...[['Gross','grossPaise'],['Absence','absencePaise'],['Earned','earnedPaise']].map(([title,key])=>({title,width:66,align:'right',get:r=>money(r.payroll[key]/100)})),
+    ],workers,'Earned salary is an operating expense. Payroll adjustments remain in their original full payroll month.');
+    const metric=(title,key,width=85)=>({title,width,align:'right',get:r=>r[key]==null?'N/A':money(r[key]/100)});
+    if(report.budgets?.length)table('Monthly budgets','Spending includes provisional allocations. Unset budgets remain unavailable.',[
+      {title:'Category',width:125,get:r=>r.name},metric('Budget','budgetPaise'),metric('Actual','actualPaise'),metric('Estimated','estimatePaise'),metric('Remaining','remainingPaise'),
+      {title:'Used',width:50,get:r=>r.utilization==null?'N/A':r.utilization+'%'}
+    ],report.budgets,'Budget plans do not change expenses.');
+    if(report.suppliers?.length)table('Supplier balances','All recorded payments for bills in this selection.',[
+      {title:'Supplier',width:120,get:r=>r.name},{title:'Bill / reference',width:140,get:r=>r.reference||r.id},
+      metric('Bill','amountPaise'),metric('Paid','paidPaise'),metric('Outstanding','outstandingPaise')
+    ],report.suppliers,'N/A indicates incomplete payment evidence.');
+    if(report.gatewayCosts?.length)table('Razorpay deductions','Verified fee on provider payment date. Gross fee includes GST where reported.',[
+      {title:'Reference',width:140,get:r=>r.payment+' / '+(r.utr||r.settlement||'Pending')},
+      metric('Gross','grossPaise',75),metric('Base','basePaise',75),metric('GST','gstPaise',75),metric('Fee','feePaise',75),metric('Settled','netPaise',75)
+    ],report.gatewayCosts,'No tax credit assumed. Settlement transfers do not add revenue.');
+    const allocated=report.expenses?.flatMap(r=>Object.entries(r.allocations||{}).map(([day,amount])=>({day,amount,source:r._id,basis:r.provisional?'Estimate':'Actual'})))||[];
+    if(allocated.length)table('Fixed costs','Selected days only. Source payments retain their actual dates.',[
+      {title:'Source',width:200,get:r=>r.source},{title:'Day',width:100,get:r=>r.day},{title:'Basis',width:100,get:r=>r.basis},metric('Expense','amount',115)
+    ],allocated,'These allocations are included in operating expenses.');
+    if(live&&metrics.tiffinRevenuePaise!=null)table('Tiffin economics','Excludes PG. Costs without verified attribution remain unallocated.',[
+      metric('Revenue','tiffinRevenuePaise'),metric('Assigned','tiffinCostPaise'),metric('Unassigned','unallocatedPaise'),metric('Avg. sales','averageRevenuePaise'),metric('Avg. cost','averageCostPaise'),metric('Avg. profit','averageProfitPaise')
+    ],[metrics],'Operating margin '+(metrics.marginPercent==null?'N/A':metrics.marginPercent+'%')+' | Tiffin margin '+(metrics.tiffinMarginPercent==null?'N/A':metrics.tiffinMarginPercent+'%'));
     if(live)table('6. Daily financial breakdown','Service quantities and earned revenue, actual receipts and recorded expenses by calendar day in IST.',[
       {title:'Date',width:66,get:r=>r.date},
       {title:'B/L/D/Total',width:61,get:r=>[r.breakfastQty,r.lunchQty,r.dinnerQty,r.totalQty].join('/')},

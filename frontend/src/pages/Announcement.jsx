@@ -486,6 +486,9 @@ export default function Announcement() {
                 </div>
               ))}
             </dl>
+            {templateType === "service" && <p className="mb-3 text-sm text-slate-600" aria-live="polite">
+              {Array.from(form.message).length.toLocaleString()} characters · Preview checks WhatsApp parts for this audience.
+            </p>}
             {error && !preview && <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-900">
               <span>{error}</span>{!counts && !busy && <button type="button" onClick={() => { setError(""); setReload(value => value + 1); }} className="font-semibold underline">Retry counts</button>}
             </div>}
@@ -493,7 +496,7 @@ export default function Announcement() {
             <button type="button" onClick={prepare} disabled={Boolean(busy) || !valid || !counts?.eligibleRecipients}
               className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-800 px-4 py-3 text-center font-semibold text-white hover:bg-blue-900 disabled:opacity-50">
               <Send size={18} aria-hidden="true" />
-              {busy === "preview" ? "Preparing preview?" : "Send Announcement to " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
+              {busy === "preview" ? "Preparing preview…" : "Preview announcement for " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
             </button>
             <dialog ref={dialog} aria-labelledby="announcement-confirm-title" onCancel={event => {
               event.preventDefault();
@@ -502,6 +505,9 @@ export default function Announcement() {
               {preview && <>
                 <h2 id="announcement-confirm-title" className="text-xl font-bold">Confirm announcement</h2>
                 <p className="mt-2 text-sm text-slate-600">{selectedType?.label} ? {currentAudience[1]}</p>
+                <p className="mt-3 font-semibold">{preview.parts.length} part(s) per recipient · {preview.parts.length * preview.counts.eligibleRecipients} WhatsApp messages</p>
+                <p className="text-sm">Each delivered part may be charged separately. WhatsApp template fields use spaces for line breaks. The original is saved.</p>
+                {preview.parts.map((part,i)=><details key={i} className="my-2 text-sm"><summary>Part {i+1} · {Array.from(part).length} characters</summary><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{part}</p></details>)}
                 <blockquote className="my-4 whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm">{preview.message}</blockquote>
                 <p className="text-sm text-slate-700">{preview.counts.selectedCustomers} selected ? {preview.counts.validNumbers} valid numbers ? {preview.counts.selectedCustomers - preview.counts.eligibleRecipients} excluded ? <strong>{preview.counts.eligibleRecipients} WhatsApp recipients</strong></p>
                 <p className="mt-4 text-xs font-semibold text-slate-600">Recipient preview</p>

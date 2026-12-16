@@ -43,8 +43,9 @@ final class Catalog {
     }
     public function saveMenu(array $body,?string $id=null):array {
         if(empty(trim((string)($body['name']??'')))||!isset($body['price']))throw new HttpError(400,'Name and price are required.');
+        if (!in_array($body['itemKind']??'tiffin',['tiffin','extra'],true)) throw new HttpError(400,'Invalid menu item type.');
         $meal=$body['mealType']??'Lunch';if(!in_array($meal,['Lunch','Dinner','Both'],true))throw new HttpError(400,'Invalid meal type');
-        $doc=['name'=>trim((string)$body['name']),'description'=>trim((string)($body['description']??'')),'price'=>money($body['price'],'price'),'mealType'=>$meal,'isAvailable'=>array_key_exists('isAvailable',$body)?(bool)$body['isAvailable']:true,'sortOrder'=>(float)($body['sortOrder']??0)];
+        $doc=['name'=>trim((string)$body['name']),'description'=>trim((string)($body['description']??'')),...array_intersect_key($body,['itemKind'=>true]),'price'=>money($body['price'],'price'),'mealType'=>$meal,'isAvailable'=>array_key_exists('isAvailable',$body)?(bool)$body['isAvailable']:true,'sortOrder'=>(float)($body['sortOrder']??0)];
         return $this->store->transaction(function()use($doc,$id){
             if($id){$old=$this->store->get('websitemenus',$id);if(!$old)throw new HttpError(404,'Menu item not found.');$doc=[...$old,...$doc];}
             return success($this->store->put('websitemenus',$doc,$id===null),$id?'Menu item updated successfully.':'Menu item created successfully.',$id?200:201);
@@ -87,12 +88,13 @@ final class Catalog {
     }
     public function updateOrder(string $id,array $body):array {
         return $this->store->transaction(function()use($id,$body){$doc=$this->store->get('websiteorders',$id);if(!$doc)throw new HttpError(404,'Order not found.');
+            if (($doc['channel']??'')==='web-prepaid') throw new HttpError(409,'Use the verified delivery action.');
             foreach(['orderStatus'=>['Pending','Confirmed','Preparing','Out for Delivery','Delivered','Cancelled'],'paymentStatus'=>['Pending','Paid','Failed','Not Required']]as $field=>$values)if(isset($body[$field])){if(!in_array($body[$field],$values,true))throw new HttpError(400,'Invalid '.$field);$doc[$field]=$body[$field];}
             foreach(['specialInstructions','deliveryAddress']as $field)if(array_key_exists($field,$body))$doc[$field]=trim((string)$body[$field]);
             return success($this->store->put('websiteorders',$doc),'Order updated successfully.');
         });
     }
     public function remove(string $collection,string $id,string $label):array {
-        return $this->store->transaction(function()use($collection,$id,$label){if(!$this->store->delete($collection,$id))throw new HttpError(404,$label.' not found.');return [200,['success'=>true,'message'=>$label.' deleted successfully.']];});
+        return $this->store->transaction(function()use($collection,$id,$label){if ($collection==='websiteorders' && ($this->store->get($collection,$id)['channel']??'')==='web-prepaid') throw new HttpError(409,'Payment evidence is retained.');if(!$this->store->delete($collection,$id))throw new HttpError(404,$label.' not found.');return [200,['success'=>true,'message'=>$label.' deleted successfully.']];});
     }
 }

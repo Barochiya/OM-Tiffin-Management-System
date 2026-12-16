@@ -169,12 +169,31 @@ class Store {
         $q=$this->pdo->prepare('SELECT payload FROM omt_outbox WHERE event_key=?');$q->execute([$eventKey]);$existing=$q->fetchColumn();
         if($existing!==false){if(OutboxCrypto::decode($eventKey,$existing,$this->outboxKey())!=$payload)throw new HttpError(409,'Notification event already exists with different data');return;}
         $q=$this->pdo->prepare('INSERT INTO omt_outbox(event_key,payload,available_at) VALUES(?,?,UTC_TIMESTAMP(3))');$q->execute([$eventKey,OutboxCrypto::encode($eventKey,$payload,$this->outboxKey())]);
-        if(in_array($payload['kind']??null,['walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you','modification-admin','modification-approved','modification-rejected'],true))$this->instantDocumentEvents[]=$eventKey;
+        if(in_array($payload['kind']??null,['website-otp','website-order','walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you','modification-admin','modification-approved','modification-rejected'],true))$this->instantDocumentEvents[]=$eventKey;
     }
     public function claimOutbox(string $eventKey):?array {
         if(!$this->pdo->inTransaction())throw new \LogicException('Outbox claim requires a business transaction');
         $q=$this->pdo->prepare("SELECT id,event_key,payload FROM omt_outbox WHERE event_key=? AND status='pending' AND available_at<=UTC_TIMESTAMP(3) FOR UPDATE");$q->execute([$eventKey]);$event=$q->fetch(\PDO::FETCH_ASSOC);
         if(!$event)return null;
+        if (str_starts_with($eventKey,'announcement:')) {
+            $row=$this->get('announcementdeliveries',substr($eventKey,13));
+            if (!empty($row['previousPart'])) {
+                $prior=$this->get('announcementdeliveries',$row['previousPart']);
+                if (!$prior || in_array($prior['status']??'',['failed','unknown'],true) || strtotime($row['queuedAt']??'')<time()-86400) {
+                    $stop=$this->pdo->prepare("UPDATE omt_outbox SET status='failed',completed_at=UTC_TIMESTAMP(3) WHERE id=? AND status='pending'");
+                    $stop->execute([$event['id']]);
+                    $row['status']='failed';
+                    $row['failureReason']='Previous part unconfirmed or delivery window expired. No send attempted.';
+                    $this->put('announcementdeliveries',$row);
+                    return null;
+                }
+                if (!in_array($prior['status']??'',['delivered','read'],true)) {
+                    $wait=$this->pdo->prepare("UPDATE omt_outbox SET available_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 1 MINUTE) WHERE id=? AND status='pending'");
+                    $wait->execute([$event['id']]);
+                    return null;
+                }
+            }
+        }
         $q=$this->pdo->prepare("UPDATE omt_outbox SET status='processing',attempts=attempts+1,claimed_at=UTC_TIMESTAMP(3) WHERE id=? AND status='pending'");$q->execute([$event['id']]);
         if($q->rowCount()!==1)return null;
         $event['payload']=OutboxCrypto::decode($event['event_key'],$event['payload'],$this->outboxKey());return $event;
@@ -208,6 +227,12 @@ class Store {
         $q=$this->pdo->prepare("UPDATE omt_outbox SET status=?,provider_id=?,completed_at=UTC_TIMESTAMP(3) WHERE id=? AND status='processing'");$q->execute([$status,$notification['messageId']??null,$event['id']]);
         if($q->rowCount()!==1)throw new \RuntimeException('Outbox claim is no longer active');
         $p=$event['payload'];
+        if (($p['kind']??'')==='website-order') {
+            $o=$this->get('websiteorders',$p['documentId']);
+            if (($o['channel']??'')!=='web-prepaid') throw new \LogicException('Missing website order');
+            $o['notices'][$p['notice']]=['status'=>$status,'messageId'=>$notification['messageId']??null,'at'=>gmdate(DATE_ATOM)];
+            $this->put('websiteorders',$o);
+        }
         if(in_array($p['kind']??null,['modification-admin','modification-approved','modification-rejected'],true)){
             $this->prepareCollections([Modifications::DELIVERIES]);
             $this->put(Modifications::DELIVERIES,[
@@ -232,7 +257,7 @@ class Store {
         if(($p['kind']??null)==='employee-notification'){
             $record=$this->get('employeenotifications',$p['notificationId']);if(!$record)throw new \RuntimeException('Employee notification target missing');
             $record['whatsappStatus']=$notification['employeeStatus']??($status==='accepted'?'sent':$status);$record['failureReason']=$status==='accepted'?'Message sent to Meta':($notification['error']??'Delivery could not be confirmed');
-            if($status==='accepted'){$record['whatsappMessageId']=$notification['messageId'];$record['sentAt']=gmdate('Y-m-d\TH:i:s.000\Z');}else $record['failedAt']=gmdate('Y-m-d\TH:i:s.000\Z');$this->put('employeenotifications',$record);
+            if($status==='accepted'){$record['whatsappMessageId']=$notification['messageId'];$record[isset($record['announcementBatch'])?'acceptedAt':'sentAt']=gmdate('Y-m-d\TH:i:s.000\Z');}else $record['failedAt']=gmdate('Y-m-d\TH:i:s.000\Z');$this->put('employeenotifications',$record);
         }
 
           if(in_array($p['kind']??null,['document-template','receipt-auto'],true)&&in_array($p['documentType']??null,['bill','receipt'],true)){
@@ -247,7 +272,7 @@ class Store {
           }
           if(($p['kind']??null)==='announcement'){
               $record=$this->get('announcementdeliveries',$p['documentId']);if(!$record)throw new \RuntimeException('Announcement delivery missing');
-              $record['status']=$status==='accepted'?'sent':($status==='failed'?'failed':'pending');
+              $record['status']=isset($record['announcementBatch'])?$status:($status==='accepted'?'sent':($status==='failed'?'failed':'pending'));
               if($status==='accepted'){$record['whatsappMessageId']=$notification['messageId'];$record['sentAt']=gmdate('Y-m-d\TH:i:s.000\Z');}
               if($status!=='accepted')$record['failureReason']=$notification['error']??'Provider acknowledgement uncertain; check before resending.';
               $this->put('announcementdeliveries',$record);

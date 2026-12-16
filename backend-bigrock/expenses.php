@@ -6,9 +6,11 @@ require_once __DIR__.'/walk-ins.php';
 require_once __DIR__.'/dashboard.php';
 require_once __DIR__.'/expense-categories.php';
 require_once __DIR__.'/employees.php';
+require_once __DIR__.'/expense-evidence.php';
 final class Expenses {
+    use ExpenseEvidence;
     public const CATEGORIES=['groceries'=>'Food & groceries','staff'=>'Staff & wages','rent'=>'Rent','delivery'=>'Delivery & transport','utilities'=>'Utilities','supplies'=>'Supplies & packaging','maintenance'=>'Maintenance','other'=>'Other'];
-    public function __construct(private readonly Store $store){}
+    public function __construct(private readonly Store $store,private readonly string $merchant=''){}
     private function period(array $query):array {
         $today=new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata'));
         $period=Dashboard::periods(['year'=>$query['year']??$today->format('Y'),'month'=>$query['month']??$today->format('n'),'cycle'=>$query['cycle']??null]);
@@ -111,8 +113,12 @@ final class Expenses {
         $data['todayTiffins']=$dayKeys[$today]['regularQty']+$todayWalkInQty;
         $days=array_intersect_key($dayKeys,$days);
         $this->addBusinessCostsAndPg($days,$data,array_replace($query,['cycle'=>$cycle]));
+        $this->gatewayCosts($data,$days,$query);
+        $this->websiteActivity($days,$data,$query);
+        $data['todayTiffins']+=$days[$today]['websiteQty']??0;
+        $this->evidence($data,$days,$query);
         foreach($days as &$row){
-            $row['businessRevenuePaise']=$row['liveRevenuePaise']+$row['walkInRevenuePaise']+$row['pgRevenuePaise'];
+            $row['businessRevenuePaise']=$row['liveRevenuePaise']+$row['walkInRevenuePaise']+$row['websiteRevenuePaise']+$row['pgRevenuePaise'];
             $row['operatingResultPaise']=$row['businessRevenuePaise']-$row['expensePaise'];
             $row['cashResultPaise']=$row['paymentReceivedPaise']-$row['cashOutflowPaise'];
         }
@@ -130,10 +136,29 @@ final class Expenses {
         $data['expenseSummary']['pgRevenuePaise']+=$data['expenseSummary']['monthlyRevenueAdjustmentPaise'];
         $data['expenseSummary']['businessRevenuePaise']+=$data['expenseSummary']['monthlyRevenueAdjustmentPaise'];
         $data['expenseSummary']['monthlyAdjustmentPaise']=array_sum(array_column($data['monthlyAdjustments'],'amountPaise'));
-        $data['expenseSummary']['salaryExpensePaise']=array_sum(array_column(array_filter($data['monthlyAdjustments'],fn($row)=>$row['source']==='payroll'),'amountPaise'));
+        $data['expenseSummary']['salaryExpensePaise']=array_sum(array_column(array_filter($data['expenses'],fn($row)=>$row['source']==='payroll'),'amountPaise'));
         $data['expenseSummary']['operatingResultPaise']+=$data['expenseSummary']['monthlyRevenueAdjustmentPaise']-$data['expenseSummary']['monthlyAdjustmentPaise'];
         $data['expenseSummary']['generatedBillPaise']=$generated;
         $data['expenseSummary']['outstandingPaise']=array_sum(array_map(fn($row)=>Wallet::paise($row['outstanding']),$data['outstanding']));
+        $summary=&$data['expenseSummary'];
+        $summary['marginPercent']=$summary['businessRevenuePaise']>0?round(100*$summary['operatingResultPaise']/$summary['businessRevenuePaise'],2):null;
+        $revenue=$summary['liveRevenuePaise']+$summary['walkInRevenuePaise']+$summary['websiteRevenuePaise'];
+        $cost=$unallocated=$unassignedRows=0;
+        foreach ($data['expenses'] as $item) {
+            $use=$item['businessUse']??'unallocated';
+            if ($use==='tiffin') $cost+=$item['amountPaise'];
+            elseif ($use!=='pg') { $unallocated+=$item['amountPaise']; $unassignedRows+=(int)($item['amountPaise']!==0); }
+        }
+        $qty=($summary['walkInMissingMeals']||$summary['unpricedEntries']||$summary['uncertainCoverageEntries'])?0:$summary['totalQty'];
+        $summary['tiffinRevenuePaise']=$revenue;
+        $summary['tiffinCostPaise']=$cost;
+        $summary['unallocatedPaise']=$unallocated;
+        $summary['tiffinProfitPaise']=$unassignedRows?null:$revenue-$cost;
+        $summary['tiffinMarginPercent']=$unassignedRows||!$revenue?null:round(100*($revenue-$cost)/$revenue,2);
+        $summary['averageRevenuePaise']=$qty?(int)round($revenue/$qty):null;
+        $summary['averageCostPaise']=$qty&&!$unassignedRows?(int)round($cost/$qty):null;
+        $summary['averageProfitPaise']=$qty&&!$unassignedRows?(int)round(($revenue-$cost)/$qty):null;
+        unset($summary);
         $snapshot=$data;
         unset($snapshot['generatedAt']);
         $data['snapshot']=hash('sha256',json_encode($snapshot,JSON_THROW_ON_ERROR));
@@ -155,8 +180,22 @@ final class Expenses {
         }
         return true;
     }
+    private static function allocations(array $row,array $days,string $today):array {
+        $start=new \DateTimeImmutable($row['allocationFrom']);
+        $length=1+$start->diff(new \DateTimeImmutable($row['allocationTo']))->days;
+        $parts=[];
+        for ($i=0;$i<$length;$i++) {
+            $day=$start->modify("+$i days")->format('Y-m-d');
+            if ($day>$today) break;
+            if (isset($days[$day])) {
+                $parts[$day]=intdiv($row['amountPaise']*($i+1),$length)-intdiv($row['amountPaise']*$i,$length);
+            }
+        }
+        return $parts;
+    }
     private function addBusinessCostsAndPg(array &$days,array &$data,array $query):void {
         $data['expenses']=[];$data['expenseEntries']=[];$data['salaryPayments']=[];$data['pgCharges']=[];$data['monthlyAdjustments']=[];
+        $data['suppliers']=[];
         $data['missingExpensePaymentEvidence']=0;
         $data['expensePaymentEvidenceGaps']=[];
         $data['expenseCatalog']=(new ExpenseCategories($this->store))->catalog();
@@ -171,21 +210,54 @@ final class Expenses {
                 }
             }
         }
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
         foreach ($this->store->all('businessexpenses') as $row) {
             $row['source']='manual';
             $row['status']??='active';
             $month=$row['expensePeriod']??'';
             $recognized=$month===''?($row['date']??null):null;
             $operatingIncluded=$recognized!==null?isset($days[$recognized]):isset($months[$month]);
+            if (!empty($row['allocationFrom'])) {
+                $row['allocations']=self::allocations($row,$days,$today);
+                $operatingIncluded=(bool)$row['allocations'];
+                $row['sourceAmountPaise']=$row['amountPaise'];
+                $row['amountPaise']=array_sum($row['allocations']);
+            }
             $row['recognizedOn']=$recognized;
             $row['categoryName']=$names[$row['category']]??self::CATEGORIES[$row['category']]??$row['category'];
             $row['subcategoryName']=$names[$row['subcategory']??'']??null;
-            if (!$this->expenseMatches($row,$query)) continue;
+            $linked=false;
+            if ($row['status']==='active') {
+                foreach ($row['supplierPayments']??[] as $payment) {
+                    if (isset($payment['reversedAt'])||!isset($days[$payment['date']])||
+                        !$this->expenseMatches(array_replace($row,['paymentMethod'=>$payment['method']]),$query)) continue;
+                    $days[$payment['date']]['cashOutflowPaise']+=$payment['amountPaise'];
+                    $linked=true;
+                }
+            }
+            if (!$this->expenseMatches($row,$query)&&!$linked) continue;
+            if (!$this->expenseMatches($row,$query)) $operatingIncluded=false;
             $paymentDate=$this->receiptDay($row['paymentDate']??null);
-            if ($operatingIncluded||isset($days[$paymentDate])) $data['expenseEntries'][]=$row;
+            if ($operatingIncluded||isset($days[$paymentDate])||$linked) {
+                $data['expenseEntries'][]=$row;
+                if (!empty($row['supplier'])&&empty($row['provisional'])&&$row['status']==='active') {
+                    $amount=$row['sourceAmountPaise']??$row['amountPaise'];
+                    $paid=match($row['paymentStatus']??'unknown') {
+                        'paid'=>$paymentDate!==''?$amount:null,'unpaid'=>self::supplierPaid($row['supplierPayments']??[]),default=>null
+                    };
+                    $data['suppliers'][]=['id'=>$row['_id'],'name'=>$row['supplier'],'amountPaise'=>$amount,'paidPaise'=>$paid,
+                        'outstandingPaise'=>$paid===null?null:$amount-$paid,'date'=>$row['date'],'reference'=>$row['reference']??null,
+                        'revision'=>$row['revision']??null,'payments'=>$row['supplierPayments']??[]];
+                }
+            }
             if ($row['status']!=='active') continue;
             if ($operatingIncluded) {
-                if ($recognized!==null) $days[$recognized]['expensePaise']+=(int)$row['amountPaise'];
+                if (isset($row['allocations'])) {
+                    foreach ($row['allocations'] as $date=>$part) {
+                        $days[$date]['expensePaise']+=$part;
+                        if ($row['provisional']) $days[$date]['estimatedPaise']+=$part;
+                    }
+                } elseif ($recognized!==null) $days[$recognized]['expensePaise']+=(int)$row['amountPaise'];
                 else $data['monthlyAdjustments'][]=$row;
                 $data['expenses'][]=$row;
                 $status=$row['paymentStatus']??null;
@@ -195,15 +267,44 @@ final class Expenses {
                 }
             }
             if (($row['paymentStatus']??null)==='paid'&&isset($days[$paymentDate])) {
-                $days[$paymentDate]['cashOutflowPaise']+=(int)$row['amountPaise'];
+                $days[$paymentDate]['cashOutflowPaise']+=(int)($row['sourceAmountPaise']??$row['amountPaise']);
             }
         }
-        foreach ((new Employees($this->store))->financePayroll(array_keys($months)) as $p) {
-            $row=['_id'=>'payroll-'.$p['employee'].'-'.$p['month'],'date'=>null,'recognizedOn'=>null,'amountPaise'=>$p['netPaise'],'category'=>'payroll','subcategory'=>'payroll/payroll','categoryName'=>'Worker Salary','subcategoryName'=>'Payroll','source'=>'payroll','status'=>'active','title'=>$p['name'],'expensePeriod'=>$p['month'],'payroll'=>array_diff_key($p,['payments'=>true])];
-            if (!$this->expenseMatches($row,$query)) continue;
-            $data['monthlyAdjustments'][]=$row;
-            $data['expenses'][]=$row;
-            $data['expenseEntries'][]=$row;
+        $cycles=[];
+        foreach (array_keys($days) as $day) {
+            $month=substr($day,0,7);
+            if (isset($cycles[$month])) continue;
+            $cycles[$month]=true;
+            if ($month>'2000-01') $cycles[(new \DateTimeImmutable($month.'-01'))->modify('-1 month')->format('Y-m')]=true;
+        }
+        foreach ((new Employees($this->store))->financePayroll(array_keys($cycles)) as $p) {
+            $base=['category'=>'payroll','subcategory'=>'payroll/payroll','categoryName'=>'Worker Salary',
+                'source'=>'payroll','status'=>'active','title'=>$p['name'],'expensePeriod'=>$p['month']];
+            if (!$this->expenseMatches($base,$query)) continue;
+            $ref=only($p,['employee','periodStart','periodEnd','calendarDays']);
+            $prefix='payroll-'.$p['employee'].'-';
+            foreach ($p['attendance'] as $attendance) {
+                $day=$attendance['date'];
+                if (!isset($days[$day])) continue;
+                $detail=$p['daily'][$day];
+                $amount=$detail['earnedPaise'];
+                $row=$base+['_id'=>$prefix.$day,'date'=>$day,'recognizedOn'=>$day,'amountPaise'=>$amount,
+                    'subcategoryName'=>'Daily earnings','payroll'=>$ref+$detail+only($attendance,['states','automatic','deductAbsence','revision'])];
+                $days[$day]['salaryExpensePaise']+=$amount;
+                $days[$day]['salaryRows']++;
+                $days[$day]['expensePaise']+=$amount;
+                $data['expenses'][]=$row;
+                $data['expenseEntries'][]=$row;
+            }
+            // Keep cycle adjustments on the original full payroll month basis.
+            $adjustment=$p['netPaise']-array_sum(array_column($p['daily'],'earnedPaise'));
+            if ($adjustment && isset($months[$p['month']])) {
+                $row=$base+['_id'=>$prefix.$p['month'],'date'=>null,'recognizedOn'=>null,'amountPaise'=>$adjustment,
+                    'subcategoryName'=>'Cycle adjustment','payroll'=>$ref+only($p['settings'],['allowancePaise','deductionPaise'])];
+                $data['monthlyAdjustments'][]=$row;
+                $data['expenses'][]=$row;
+                $data['expenseEntries'][]=$row;
+            }
         }
         foreach ($this->store->all('salarypayments') as $p) {
             $day=$p['date']??'';
@@ -252,11 +353,59 @@ final class Expenses {
             $data['actualReceipts'][]=['id'=>$p['_id'],'kind'=>'pg-payment','customer'=>$p['student'],'customerName'=>$p['snapshot']['name']??null,'billId'=>$p['charge']??null,'invoice'=>$charge['invoiceNo']??$p['charge']??null,'year'=>$month?(int)substr($month,0,4):null,'month'=>$month?(int)substr($month,5,2):null,'cycle'=>null,'amountPaise'=>$amount,'receivedAt'=>$day,'method'=>$p['method']??null,'reference'=>$p['receiptNo']??null];
         }
     }
+    private function websiteActivity(array &$days,array &$data,array $query):void {
+        $data['websiteActivity']=[];
+        $seen=[];
+        foreach ($this->store->all('websiteorders') as $order) {
+            if (($order['channel']??null)!=='web-prepaid'||empty($order['capture']['id'])||$order['paymentStatus']!=='Paid') continue;
+            $p=$order['capture'];
+            $q=$order['quote'];
+            if (isset($seen[$p['id']])||$p['amount']!==$q['totalPaise']||$p['order_id']!==$order['gatewayOrder']) continue;
+            $seen[$p['id']]=true;
+            $paid=$this->receiptDay($p['at']);
+            $served=$order['orderStatus']==='Delivered'?$this->receiptDay($order['deliveredAt']??null):'';
+            $amount=$p['amount'];
+            if (isset($days[$paid])) {
+                $days[$paid]['paymentReceivedPaise']+=$amount;
+                $days[$paid]['websiteReceiptsPaise']+=$amount;
+                $days[$paid]['websiteAdvanceChangePaise']+=$amount;
+                $data['actualReceipts'][]=['id'=>$p['id'],'kind'=>'website-payment','customer'=>null,'billId'=>$order['_id'],
+                    'invoice'=>$order['_id'],'year'=>null,'month'=>null,'cycle'=>null,'amountPaise'=>$amount,'receivedAt'=>$p['at'],'method'=>'Razorpay','reference'=>$p['id']];
+                $row=['_id'=>'gateway-web-'.$order['_id'],'category'=>'gateway','categoryName'=>'Razorpay fees','subcategory'=>'gateway/fees',
+                    'subcategoryName'=>'Website checkout fee including tax','date'=>$paid,'recognizedOn'=>$paid,'title'=>$p['id'],'source'=>'gateway','status'=>'active','businessUse'=>'tiffin'];
+                if ($this->expenseMatches($row,$query)) {
+                    $fee=$p['fee']??null;
+                    if (!is_int($fee)||$fee<0||$fee>$amount) $fee=null;
+                    $tax=$p['tax']??null;
+                    if ($fee===null||!is_int($tax)||$tax<0||$tax>$fee) $tax=null;
+                    $data['gatewayCosts'][]=['date'=>$paid,'payment'=>$p['id'],'grossPaise'=>$amount,'feePaise'=>$fee,
+                        'basePaise'=>$tax===null?null:$fee-$tax,'gstPaise'=>$tax,'settlement'=>null,'utr'=>null,'netPaise'=>null];
+                    if ($fee!==null) {
+                        $row['amountPaise']=$fee;
+                        $days[$paid]['expensePaise']+=$fee;
+                        $data['expenses'][]=$data['expenseEntries'][]=$row;
+                    }
+                }
+            }
+            if (isset($days[$served])) {
+                $days[$served]['websiteRevenuePaise']+=$amount;
+                $days[$served]['websiteAdvanceChangePaise']-=$amount;
+                $days[$served]['websiteQty']+=$q['quantity'];
+                $days[$served]['totalQty']+=$q['quantity'];
+                $days[$served][strtolower($q['meal']).'Qty']+=$q['quantity'];
+            }
+            if (isset($days[$paid])||isset($days[$served])||isset($days[$q['date']])) {
+                $data['websiteActivity'][]=['id'=>$order['_id'],'date'=>$q['date'],'area'=>$q['areaName'],'meal'=>$q['meal'],
+                    'items'=>$q['items'],'status'=>$order['orderStatus'],'quantity'=>$q['quantity'],'feePaise'=>$q['feePaise'],
+                    'paid'=>$paid,'served'=>$served,'collectionPaise'=>isset($days[$paid])?$amount:0,'earnedPaise'=>isset($days[$served])?$amount:0];
+            }
+        }
+    }
     private function emptyDay(string $day):array {
         return ['date'=>$day,'breakfastQty'=>0,'lunchQty'=>0,'dinnerQty'=>0,'totalQty'=>0,'chargedExtraItems'=>0,
             'liveRevenuePaise'=>0,'unbilledRevenuePaise'=>0,'unpricedEntries'=>0,'uncertainCoverageEntries'=>0,
-            'regularQty'=>0,'walkInQty'=>0,'walkInOrders'=>0,'walkInMissingMeals'=>0,'walkInRevenuePaise'=>0,'walkInReceiptsPaise'=>0,'pgRevenuePaise'=>0,'pgReceiptsPaise'=>0,'businessRevenuePaise'=>0,
-            'salaryExpensePaise'=>0,'salaryCashPaise'=>0,'salaryAdvanceCashPaise'=>0,'cashOutflowPaise'=>0,
+            'websiteQty'=>0,'websiteReceiptsPaise'=>0,'websiteAdvanceChangePaise'=>0,'websiteRevenuePaise'=>0,'regularQty'=>0,'walkInQty'=>0,'walkInOrders'=>0,'walkInMissingMeals'=>0,'walkInRevenuePaise'=>0,'walkInReceiptsPaise'=>0,'pgRevenuePaise'=>0,'pgReceiptsPaise'=>0,'businessRevenuePaise'=>0,
+            'estimatedPaise'=>0,'salaryRows'=>0,'salaryExpensePaise'=>0,'salaryCashPaise'=>0,'salaryAdvanceCashPaise'=>0,'cashOutflowPaise'=>0,
             'paymentReceivedPaise'=>0,'expensePaise'=>0,'operatingResultPaise'=>0,'cashResultPaise'=>0];
     }
     private function days(array $period,array $query):array {
@@ -380,6 +529,9 @@ final class Expenses {
                 $c=(int)substr($row['recognizedOn'],8,2)<=15?1:2;
                 $cycles[$c]['expensePaise']+=$amount;
             }
+            foreach ($row['allocations']??[] as $date=>$part) {
+                $cycles[(int)substr($date,8,2)<=15?1:2]['expensePaise']+=$part;
+            }
             $category=$row['category'];$subcategory=$row['subcategory']??'';
             $categories[$category]=($categories[$category]??0)+$amount;
             $bucket=&$breakdown[$category][$subcategory];
@@ -392,7 +544,7 @@ final class Expenses {
         foreach($report['collections']as $row)$cycles[$row['cycle']]['collectionPaise']+=Wallet::paise($row['amount']);
         foreach($cycles as &$row)$row['netPaise']=$row['incomePaise']-$row['expensePaise'];unset($row);
         $entries=sorted($report['expenseEntries'],['date'=>-1,'createdAt'=>-1]);
-        return success(['year'=>$year,'month'=>$month,'cycle'=>$cycle,'label'=>$period['label'],'categories'=>self::CATEGORIES,'summary'=>$report['expenseSummary'],'daily'=>$report['daily'],'monthlyAdjustments'=>$report['monthlyAdjustments'],'dateRange'=>$report['dateRange'],'todayTiffins'=>$report['todayTiffins'],'snapshot'=>$report['snapshot'],'cycles'=>array_values(array_filter($cycles,fn($row)=>$cycle===null||$row['cycle']===$cycle)),'invoices'=>$report['revenue'],'receipts'=>$report['collections'],'actualReceipts'=>$report['actualReceipts'],'salaryPayments'=>$report['salaryPayments'],'pgCharges'=>$report['pgCharges'],'customers'=>$report['customers'],'basisWarnings'=>$report['basisWarnings'],'categoryTotalsPaise'=>$categories,'categoryBreakdown'=>array_merge([], ...array_map('array_values',array_values($breakdown))),'missingExpensePaymentEvidence'=>$report['missingExpensePaymentEvidence'],'expensePaymentEvidenceGaps'=>$report['expensePaymentEvidenceGaps'],'walkInMealEvidenceGaps'=>$report['walkInMealEvidenceGaps'],'entries'=>$entries,'incomeBasis'=>'Original invoice billing month and cycle. Receipt dates are retained unchanged.','expenseBasis'=>'Operating costs follow the applicable expense period. Cash outflow requires recorded payment evidence.']);
+        return success(['year'=>$year,'month'=>$month,'cycle'=>$cycle,'label'=>$period['label'],'categories'=>self::CATEGORIES,'summary'=>$report['expenseSummary'],'daily'=>$report['daily'],'monthlyAdjustments'=>$report['monthlyAdjustments'],'dateRange'=>$report['dateRange'],'todayTiffins'=>$report['todayTiffins'],'snapshot'=>$report['snapshot'],'cycles'=>array_values(array_filter($cycles,fn($row)=>$cycle===null||$row['cycle']===$cycle)),'invoices'=>$report['revenue'],'receipts'=>$report['collections'],'actualReceipts'=>$report['actualReceipts'],'salaryPayments'=>$report['salaryPayments'],'pgCharges'=>$report['pgCharges'],'customers'=>$report['customers'],'basisWarnings'=>$report['basisWarnings'],'budgets'=>$report['budgets'],'suppliers'=>$report['suppliers'],'websiteActivity'=>$report['websiteActivity'],'gatewayCosts'=>$report['gatewayCosts'],'categoryTotalsPaise'=>$categories,'categoryBreakdown'=>array_merge([], ...array_map('array_values',array_values($breakdown))),'missingExpensePaymentEvidence'=>$report['missingExpensePaymentEvidence'],'expensePaymentEvidenceGaps'=>$report['expensePaymentEvidenceGaps'],'walkInMealEvidenceGaps'=>$report['walkInMealEvidenceGaps'],'entries'=>$entries,'incomeBasis'=>'Original invoice billing month and cycle. Receipt dates are retained unchanged.','expenseBasis'=>'Operating costs follow the applicable expense period. Cash outflow requires recorded payment evidence.']);
     }
     private function input(array $body):array {
         $date=dayKey((string)($body['date']??''));$today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
@@ -433,7 +585,41 @@ final class Expenses {
         foreach (['expensePeriod'=>$period,'quantity'=>$qty,'unit'=>$unit,'supplier'=>$this->expenseText($body,'supplier',200),'reference'=>$this->expenseText($body,'reference',200)] as $key=>$value) {
             if ($value!==''||array_key_exists($key,$body)) $input[$key]=$value!==''?$value:null;
         }
+        if (isset($body['allocation'])) {
+            $mode=$body['allocation'];
+            if (!in_array($mode,['period','daily','estimate'],true)) throw new HttpError(400,'Invalid allocation');
+            $input['allocationFrom']=$input['allocationTo']=null;
+            $input['provisional']=$mode==='estimate';
+            if ($mode!=='period') {
+                if (!$period || !in_array($category,['rent','electricity','communication'],true) || $qty!=='')
+                    throw new HttpError(400,'Daily allocation needs a fixed monthly cost without quantity');
+                if ($mode==='estimate' && ($category!=='electricity'||$status!=='unpaid'))
+                    throw new HttpError(400,'Only unpaid electricity estimates are supported');
+                $from=dayKey(($body['allocationFrom']??'')?:$period.'-01');
+                $to=dayKey(($body['allocationTo']??'')?:(new \DateTimeImmutable($period.'-01'))->format('Y-m-t'));
+                if ($from>$to || substr($from,0,7)!==$period || substr($to,0,7)!==$period)
+                    throw new HttpError(400,'Choose ordered dates inside the expense month');
+                $input['allocationFrom']=$from;
+                $input['allocationTo']=$to;
+            }
+        }
+        if (isset($body['businessUse'])) {
+            if (!in_array($body['businessUse'],['unallocated','tiffin','pg'],true)) throw new HttpError(400,'Invalid business use');
+            $input['businessUse']=$body['businessUse'];
+        }
         return $input;
+    }
+    private function checkOverlap(array $input,?string $id):void {
+        if (empty($input['expensePeriod'])) return;
+        foreach ($this->store->all('businessexpenses') as $other) {
+            if ($other['_id']===$id || ($other['status']??'active')!=='active' ||
+                ($other['expensePeriod']??null)!==$input['expensePeriod'] ||
+                ($other['subcategory']??null)!==($input['subcategory']??null) ||
+                (empty($input['allocationFrom']) && empty($other['allocationFrom']))) continue;
+            if (($other['allocationFrom']??'')<=($input['allocationTo']??'9999') &&
+                ($input['allocationFrom']??'')<=($other['allocationTo']??'9999'))
+                throw new HttpError(409,'Overlapping fixed cost. Correct the existing source to replace an estimate.');
+        }
     }
     private function expenseText(array $body,string $key,int $limit):string {
         $value=$body[$key]??'';
@@ -455,6 +641,7 @@ final class Expenses {
                 $existing=$this->store->first('businessexpenses',fn($row)=>($row['requestId']??null)===$key);
                 if($existing){if(($existing['requestFingerprint']??'')!==$fingerprint)throw new HttpError(409,'This request was already used for a different expense');return success($existing);}
                 $this->validateClassification($input,null);
+                $this->checkOverlap($input,null);
                 if (($input['paymentStatus']??null)==='unknown') throw new HttpError(400,'Choose paid or unpaid for a new expense');
                 if (!isset($input['paymentStatus'])) {
                     $input['paymentStatus']='paid';
@@ -468,8 +655,11 @@ final class Expenses {
             $mutation=hash('sha256',serialize([$input,$reason]));
             if(isset($row['mutationRequests'][$key])){if($row['mutationRequests'][$key]!==$mutation)throw new HttpError(409,'Correction request already used');return success($row);}
             if(($row['status']??'')!=='active')throw new HttpError(409,'A cancelled expense cannot be edited');
+            if (self::supplierPaid($row['supplierPayments']??[])) throw new HttpError(409,'Reverse the linked supplier payment before correcting or cancelling.');
             if(!is_int($body['revision']??null)||$body['revision']!==$row['revision'])throw new HttpError(409,'This expense changed. Refresh before editing');
             $this->validateClassification($input,$row);
+            if (!empty($row['allocationFrom']) && !array_key_exists('allocationFrom',$input)) throw new HttpError(409,'Refresh and choose allocation');
+            $this->checkOverlap($input,$id);
             $before=only($row,array_keys($input));
             if (isset($row['subcategory'])&&!isset($input['subcategory'])) {
                 $before['subcategory']=$row['subcategory'];
@@ -485,6 +675,7 @@ final class Expenses {
         return $this->store->transaction(function()use($id,$body,$reason,$actor){
             $row=$this->store->get('businessexpenses',$id)??throw new HttpError(404,'Expense not found');
             if(($row['status']??'')==='cancelled')return success($row);
+            if (self::supplierPaid($row['supplierPayments']??[])) throw new HttpError(409,'Reverse the linked supplier payment before correcting or cancelling.');
             if(!is_int($body['revision']??null)||$body['revision']!==$row['revision'])throw new HttpError(409,'This expense changed. Refresh before cancelling');
             $row['status']='cancelled';$row['revision']++;$row['cancelledBy']=$actor;$row['cancelledAt']=gmdate(DATE_ATOM);$row['cancellationReason']=$reason;
             $row['history'][]=['action'=>'cancelled','actor'=>$actor,'at'=>$row['cancelledAt'],'reason'=>$reason];

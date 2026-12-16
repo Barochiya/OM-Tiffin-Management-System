@@ -2,8 +2,10 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/router.php';
 final class RouterMemoryStore extends OMT\Store {
-    public array $records=[];
+    public array $records=[],$events=[];
+    public function queue(string $key,array $payload):void{if(isset($this->events[$key]))throw new RuntimeException("Duplicate");$this->events[$key]=$payload;}
     public function __construct(){}
+    public function prepareCollections(array $names):void{}
     public function all(string $collection):array{return array_values($this->records[$collection]??[]);}
     public function get(string $collection,string $id):?array{return $this->records[$collection][$id]??null;}
     public function transaction(callable $fn):mixed{return $fn($this);}
@@ -53,3 +55,138 @@ echo "PASS wallet list is admin-only.\n";
 rejected(fn()=>$r->dispatch('GET','/api/employees'),401);rejected(fn()=>$r->dispatch('GET','/api/employees',[],[],$customer),401);rejected(fn()=>$r->dispatch('POST','/api/employees',[],[],$admin),503);echo "PASS employee records are admin-only and staging writes remain blocked.\n";
 
 rejected(fn()=>$r->dispatch('GET','/api/employee-notification-settings'),401);rejected(fn()=>$r->dispatch('GET','/api/employee-notification-settings',[],[],$customer),401);check($r->dispatch('GET','/api/employee-notification-settings',[],[],$admin)[1]['data']['enabled']===true);rejected(fn()=>$r->dispatch('PUT','/api/employee-notification-settings',[],[],$admin),503);echo "PASS employee message settings admin-only, read defaults, staging writes blocked.\n";
+
+rejected(fn()=>$writeRouter->dispatch('GET','/api/website-orders/configuration'),401);
+rejected(fn()=>$writeRouter->dispatch('GET','/api/website-orders/public/status',['mobileNumber'=>'0000000000']),403);
+rejected(fn()=>$writeRouter->dispatch('POST','/api/website-orders/public'),403);
+$checkout=new OMT\WebsiteCheckout($s,new DateTimeImmutable('2026-12-15T09:00:00+05:30'));
+$area=['name'=>'Fixture','id'=>'fixture','lat'=>20,'lng'=>70,'radius'=>500,'feePaise'=>1000,'minimumPaise'=>100,'freeAbovePaise'=>20000];
+$window=['lead'=>0,'meal'=>'Lunch','open'=>'08:00','cutoff'=>'10:00','from'=>'12:00','by'=>'13:00','capacity'=>3];
+$config=['version'=>0,'areas'=>[$area],'windows'=>[$window],'holidays'=>[]];
+$writeRouter->dispatch('PUT','/api/website-orders/configuration',[],$config,$admin);
+rejected(fn()=>$checkout->save($config,$id),409);
+$s->put('websitemenus',['_id'=>$bill,'mealType'=>'Lunch','name'=>'Synthetic','price'=>75.25,'isAvailable'=>true]);
+$gps=['lat'=>20,'lng'=>70,'accuracy'=>10,'timestamp'=>strtotime('2026-12-15T09:00:00+05:30')];
+$body=['version'=>1,'area'=>'fixture','deliveryAddress'=>'Fixture address','gps'=>$gps,'orderDate'=>'2026-12-15',
+    'items'=>[['menuItemId'=>$bill,'quantity'=>2,'mealType'=>'Lunch','price'=>0]],'totalAmount'=>0];
+rejected(fn()=>$checkout->quote($body),403);
+$s->put('websitesettings',['onlineOrdersEnabled'=>true],true);
+check($checkout->quote($body)[1]['data']['totalPaise']===16050);
+foreach ([['area'=>'other'],['gps'=>null],['gps'=>array_replace($gps,['lat'=>21])],['orderDate'=>'2026-12-17'],
+    ['items'=>[array_replace($body['items'][0],['quantity'=>4])]]] as $bad) rejected(fn()=>$checkout->quote($bad+$body),400);
+rejected(fn()=>$checkout->quote(['orderDate'=>'2026-12-16']+$body),409);
+check(!$s->all('websiteorders')&&!$checkout->settings(false)[1]['data']['accepting']);
+echo "PASS quote prices, GPS, dates, capacity, switch, admin configuration and closed checkout.\n";
+
+$expense=$s->put('businessexpenses',['status'=>'active','revision'=>1],true);
+$path='/api/expenses/'.$expense['_id'].'/receipts';
+$png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+rejected(fn()=>$writeRouter->dispatch('POST',$path,[],['content'=>$png,'revision'=>1]),401);
+rejected(fn()=>$writeRouter->dispatch('POST',$path,[],['content'=>base64_encode('<script>'),'revision'=>1],$admin),400);
+$meta=$writeRouter->dispatch('POST',$path,[],['content'=>$png,'revision'=>1],$admin)[1]['data'];
+rejected(fn()=>$writeRouter->dispatch('GET',$path.'/'.$meta['id']),401);
+check($writeRouter->dispatch('GET',$path.'/'.$meta['id'],[],[],$admin)[1]['data']['content']===$png);
+echo "PASS restricted supplier receipt upload and readback.\n";
+
+$now=new DateTimeImmutable('2026-12-15T09:00:00+05:30');
+$secret=str_repeat('synthetic-website-key',2);
+$opts=$writeSettings+['websiteCheckout'=>['adminPhone'=>'919000000001','accountId'=>'fixture','webhookSecret'=>$secret],
+    'META_APP_SECRET'=>'synthetic-meta-secret','WHATSAPP_PHONE_NUMBER_ID'=>'123'];
+$engine=new OMT\WebsiteFulfillment($s,$opts,$now);
+$checkout->save(['version'=>1,'areas'=>[['freeAbovePaise'=>null]+$area],'windows'=>[['lead'=>1]+$window],'holidays'=>[]],$id);
+$s->put('websitemenus',['_id'=>$bill,'mealType'=>'Lunch','name'=>'Meal','price'=>120,'isAvailable'=>true]);
+$s->put('websitemenus',['_id'=>$other,'mealType'=>'Both','name'=>'Extra','itemKind'=>'extra','price'=>10,'isAvailable'=>true]);
+$cart=['version'=>2,'customerName'=>'Fixture','consent'=>true,'orderDate'=>'2026-12-16','items'=>[$body['items'][0],['menuItemId'=>$other]+$body['items'][0]]]+$body;
+$quote=$checkout->quote($cart)[1]['data'];
+check($quote['quantity']===2&&$quote['totalPaise']===27000);
+$cart['digest']=$quote['digest'];
+$guest=['verifiedUntil'=>$now->getTimestamp()+300,'phone'=>'919000000002'];
+$key=bin2hex(random_bytes(16));
+rejected(fn()=>$engine->reserve($cart,[],$key),403);
+rejected(fn()=>$engine->reserve(['deliveryAddress'=>'Another address']+$cart,$guest,$key),409);
+$order=$engine->reserve($cart,$guest,$key);
+$oid=$order['_id'];
+check($engine->reserve($cart,$guest,$key)===$order);
+rejected(fn()=>$engine->reserve($cart,$guest,bin2hex(random_bytes(16))),400);
+rejected(fn()=>$engine->transition($oid,'Delivered','admin'),409);
+$gateway=['id'=>'order_mock','receipt'=>$oid,'currency'=>'INR','amount'=>27000,'notes'=>['purpose'=>'website-order']];
+rejected(fn()=>$engine->bind($oid,['notes'=>['purpose'=>'wallet']]+$gateway),409);
+$engine->bind($oid,$gateway);
+$payment=['id'=>'pay_mock','order_id'=>'order_mock','amount'=>27000,'currency'=>'INR','status'=>'captured','captured'=>true,'fee'=>637,'tax'=>97];
+$capture=function($engine,$changes=[],$type='payment.captured')use($now,$secret,$payment){
+    $raw=json_encode(['account_id'=>'fixture','created_at'=>$now->getTimestamp(),'event'=>$type,'payload'=>['payment'=>['entity'=>$changes+$payment]]]);
+    return $engine->webhook($raw,['x-razorpay-signature'=>hash_hmac('sha256',$raw,$secret)]);
+};
+rejected(fn()=>$engine->webhook('{}',[]),401);
+rejected(fn()=>$capture($engine,['amount'=>100]),409);
+$capture($engine,[],'payment.failed');
+check(!$s->events);
+$late=clone $s;
+check($capture(new OMT\WebsiteFulfillment($late,$opts,$now->modify('+11 minutes')))[1]['data']['review']&&!$late->events);
+$capture($engine);
+check($capture($engine)[1]['data']['duplicate']&&count($s->events)===2);
+$adminPayload=$s->events["web:$oid:admin"];
+check(count($adminPayload['components'][0]['parameters'])===11&&$engine->eligible($adminPayload));
+check(count($s->events["web:$oid:confirmed"]['components'][0]['parameters'])===8);
+$read=fn()=>$s->get('websiteorders',$oid);
+$paid=$read();
+$paid['notices']['admin']=['status'=>'accepted','messageId'=>'wamid.fixture'];
+$s->put('websiteorders',$paid);
+$tomorrow=new OMT\WebsiteFulfillment($s,$opts,$now->modify('+1 day'));
+$s->put('employees',['_id'=>$cid,'name'=>'Fixture','joiningDate'=>'2026-12-01']);
+$tomorrow->assign($oid,['employee'=>$cid],'fixture');
+check(count($tomorrow->assigned($cid)[1]['data'])===1&&!$tomorrow->assigned($id)[1]['data']);
+rejected(fn()=>$writeRouter->dispatch('PUT','/api/website-orders/'.$oid.'/assignment'),401);
+$reply=fn($i)=>$adminPayload['components'][$i]['parameters'][0]['payload'];
+$tomorrow->button($guest['phone'],'wamid.fixture',$reply(2));
+$tomorrow->button('919000000001','wrong',$reply(2));
+check($read()['orderStatus']==='Confirmed');
+$tomorrow->button('919000000001','wamid.fixture',$reply(1));
+check($read()['orderStatus']==='Out for Delivery');
+$tomorrow->button('919000000001','wamid.fixture',$reply(2));
+$tomorrow->button('919000000001','wamid.fixture',$reply(2));
+check($read()['orderStatus']==='Delivered'&&count($s->events)===4&&$s->events["web:$oid:delivered"]['templateName']==='om_tiffin_delivered');
+rejected(fn()=>$writeRouter->dispatch('DELETE','/api/website-orders/'.$oid,[],[],$admin),409);
+check(!$tomorrow->assigned($cid)[1]['data']);
+$clean=new RouterMemoryStore();
+$clean->put('websiteorders',$read());
+$report=(new OMT\Expenses($clean))->report(['year'=>2026,'month'=>12])[1]['data'];
+$days=array_column($report['daily'],null,'date');
+check($days['2026-12-15']['paymentReceivedPaise']===27000&&$days['2026-12-15']['websiteRevenuePaise']===0);
+check($days['2026-12-16']['websiteRevenuePaise']===27000&&$days['2026-12-16']['paymentReceivedPaise']===0);
+check($report['summary']['websiteAdvanceChangePaise']===0&&$report['summary']['totalQty']===2&&$report['gatewayCosts'][0]['basePaise']===540);
+echo "PASS synthetic prepaid capture, reservations, late review, template actions, replay and INR 270 across cycles.\n";
+
+$gs=new RouterMemoryStore();
+$gs->put('websitesettings',['onlineOrdersEnabled'=>true],true);
+foreach($s->all('websitemenus') as $menu) $gs->put('websitemenus',$menu);
+$gc=new OMT\WebsiteCheckout($gs,$now);
+$gc->save(['version'=>0,'areas'=>[['freeAbovePaise'=>null]+$area],'windows'=>[['lead'=>1]+$window],'holidays'=>[]],$id);
+$mock=$opts;
+$mock['migration']=['writesEnabled'=>true,'workersEnabled'=>true,'externalMessagesEnabled'=>true];
+$mock['JWT_SECRET']=str_repeat('x',40);
+$mock['WHATSAPP_ACCESS_TOKEN']='synthetic';
+$mock['razorpayWallet']=['keyId'=>'rzp_live_fixture','keySecret'=>'mock','accountId'=>'acc_fixture','webhookSecret'=>str_repeat('w',32),'environment'=>'live','liveVerified'=>true];
+$mock['websiteCheckout']=['webhookSecret'=>str_repeat('s',32),'accountId'=>'acc_fixture','paymentVerified'=>true,'templatesVerified'=>true,'policiesApproved'=>true,'policyText'=>'Synthetic','launchApproved'=>true]+$mock['websiteCheckout'];
+$gwallet=new OMT\Wallet($gs);
+$mockGateway=new OMT\RazorpayWallet($gs,$gwallet,new OMT\WalletTopUps($gs,$gwallet,$mock),$mock,
+    function($path,$data){check($path==='/orders'&&$data['amount']===27000);return ['id'=>'order_guest']+$data;});
+$guestFlow=new OMT\WebsiteGuest($gs,$mock,$mockGateway,$gc,new OMT\WebsiteFulfillment($gs,$mock,$now));
+$input=['mobileNumber'=>'9000000002','version'=>1]+$cart;
+$input['digest']=$gc->quote($input)[1]['data']['digest'];
+$challenge=$guestFlow->request($input,'192.0.2.1')[1]['data']['challenge'];
+rejected(fn()=>$guestFlow->request($input,'192.0.2.1'),429);
+$code=current($gs->events)['components'][0]['parameters'][0]['text'];
+$input['challenge']=$challenge;
+rejected(fn()=>$guestFlow->start(['code'=>'000000']+$input),403);
+$session=$guestFlow->start(['code'=>$code]+$input)[1]['data'];
+rejected(fn()=>$guestFlow->start(['code'=>$code]+$input),403);
+check($session['amount']===27000&&count($gs->all('websiteorders'))===1);
+$gs->put('websitesettings',['onlineOrdersEnabled'=>false]+$gs->all('websitesettings')[0]);
+rejected(fn()=>$guestFlow->request($input,'192.0.2.1'),403);
+rejected(fn()=>$guestFlow->track(['tracking'=>$session['tracking'].'x']),403);
+rejected(fn()=>$guestFlow->track($session,true),409);
+$track=$guestFlow->track($session)[1]['data'];
+check(!isset($track['gps'])&&!isset($track['mobileNumber'])&&$track['paymentStatus']==='Pending');
+check(!$gs->all('wallettransactions')&&!$gs->all('customeraccounts'));
+echo "PASS mock guest OTP cooldown, one-use verification, price, payment binding, OFF tracking isolation and unpaid PDF rejection.\n";

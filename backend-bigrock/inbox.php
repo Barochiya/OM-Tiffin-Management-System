@@ -35,7 +35,7 @@ final class Inbox {
         return [200,['success'=>true,'count'=>count($data),'data'=>$data]];
     }
     public function announcements():array {
-        $r=new ReadModels($this->store);return [200,['success'=>true,'data'=>array_map(fn($d)=>$r->hydrate('announcementdeliveries',$d),sorted($this->store->all('announcementdeliveries'),['createdAt'=>-1]))]];
+        $r=new ReadModels($this->store);return [200,['success'=>true,'data'=>array_map(fn($d)=>$r->hydrate('announcementdeliveries',$d),sorted(AnnouncementParts::consolidate($this->store->all('announcementdeliveries')),['createdAt'=>-1]))]];
     }
     public function read(string $id):array {
         return $this->store->transaction(function()use($id){$doc=$this->store->get('whatsappmessages',$id);if(!$doc)throw new HttpError(404,'WhatsApp message not found.');$doc['inboxStatus']='read';$doc=$this->store->put('whatsappmessages',$doc);return [200,['success'=>true,'message'=>'WhatsApp message marked as read.','data'=>(new ReadModels($this->store))->hydrate('whatsappmessages',$doc)]];});

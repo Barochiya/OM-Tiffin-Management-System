@@ -1,0 +1,123 @@
+<?php
+declare(strict_types=1);
+namespace OMT;
+
+final class WebsiteGuest {
+    public function __construct(private Store $store, private array $settings, private RazorpayWallet $gateway,
+        private WebsiteCheckout $checkout, private WebsiteFulfillment $orders) {}
+
+    private function ready():bool {
+        $w=$this->settings['websiteCheckout']??[];
+        $flags=$this->settings['migration']??[];
+        $secret=$w['webhookSecret']??'';
+        try { $provider=$this->gateway->credentials(); } catch (HttpError) { return false; }
+        return ($w['templatesVerified']??false)===true && ($w['paymentVerified']??false)===true
+            && ($w['policiesApproved']??false)===true && !empty($w['policyText']) && ($w['launchApproved']??false)===true
+            && ($provider['environment']??'')==='live' && ($provider['liveVerified']??false)===true
+            && ($w['accountId']??'')===$provider['accountId'] && strlen($secret)>=32
+            && $secret!==$provider['webhookSecret'] && $secret!==($this->settings['razorpayBills']['webhookSecret']??'')
+            && !empty($flags['workersEnabled']) && !empty($flags['externalMessagesEnabled']) && !empty($flags['writesEnabled'])
+            && !empty($this->settings['WHATSAPP_PHONE_NUMBER_ID']) && !empty($this->settings['WHATSAPP_ACCESS_TOKEN'])
+            && strlen($this->settings['META_APP_SECRET']??'')>=16 && strlen($this->settings['JWT_SECRET']??'')>=32
+            && preg_match('/^91[6-9][0-9]{9}$/D',$w['adminPhone']??'');
+    }
+    public function options(bool $admin):array {
+        $data=$this->checkout->settings($admin)[1]['data'];
+        $data['accepting']=$data['enabled']&&$data['configured']&&$this->ready();
+        if ($data['accepting']) $data['policyText']=$this->settings['websiteCheckout']['policyText'];
+        return success($data);
+    }
+    private function guard():void {
+        if (!$this->options(false)[1]['data']['accepting']) throw new HttpError(403,'Prepaid ordering is unavailable.');
+    }
+    private function digest(string $data):string {
+        return hash_hmac('sha256','website-guest:'.$data,$this->settings['JWT_SECRET']);
+    }
+    public function request(array $body,string $ip):array {
+        $this->guard();
+        $phone=$body['mobileNumber']??null;
+        if (!is_string($phone)||!preg_match('/^[6-9]\d{9}$/D',$phone)||!$ip||($body['consent']??false)!==true)
+            throw new HttpError(400,'Enter a valid mobile number and confirm consent.');
+        return $this->store->transaction(function()use($phone,$ip,$body){
+            $this->guard();
+            $q=$this->checkout->quote($body)[1]['data'];
+            if ($q['digest']!==($body['digest']??null)) throw new HttpError(409,'Refresh the quote.');
+            $now=time();
+            $to='91'.$phone;
+            $source=$this->digest($ip);
+            $this->store->prepareCollections(['websitechallenges']);
+            foreach (['phone'=>$to,'source'=>$source] as $key=>$value) {
+                $id=substr($this->digest($key.$value),0,24);
+                $row=$this->store->get('websitechallenges',$id);
+                $times=array_values(array_filter($row['times']??[],fn($t)=>$t>$now-3600));
+                if (count($times)>=($key==='phone'?4:12)||($key==='phone'&&$times&&end($times)>$now-60))
+                    throw new HttpError(429,'Please wait before requesting another code.');
+                $times[]=$now;
+                $doc=['_id'=>$id,'times'=>$times];
+                if ($key==='source') { $this->store->put('websitechallenges',$doc,!$row); continue; }
+                $code=(string)random_int(100000,999999);
+                $nonce=bin2hex(random_bytes(16));
+                $challenge=$id.$nonce;
+                $doc+=['nonce'=>$nonce,'phone'=>$to,'digest'=>$q['digest'],'expires'=>$now+300,'attempts'=>0,
+                    'proof'=>$this->digest($challenge.$code),'policy'=>$this->digest($this->settings['websiteCheckout']['policyText'])];
+                $this->store->put('websitechallenges',$doc,!$row);
+                $this->store->queue('web-otp:'.$nonce,['kind'=>'website-otp','documentId'=>$id,'nonce'=>$nonce,'to'=>$to,
+                    'templateName'=>'om_tiffin_customer_otp','languageCode'=>'en_GB','components'=>[
+                        ['type'=>'body','parameters'=>[['type'=>'text','text'=>$code]]],
+                        ['type'=>'button','sub_type'=>'url','index'=>'0','parameters'=>[['type'=>'text','text'=>$code]]]]]);
+            }
+            return success(['challenge'=>$challenge]);
+        });
+    }
+    public function start(array $body):array {
+        $this->guard();
+        $challenge=$body['challenge']??'';
+        $code=$body['code']??'';
+        if (!is_string($challenge)||!preg_match('/^[a-f0-9]{56}$/D',$challenge)||!is_string($code)||!preg_match('/^\d{6}$/D',$code))
+            throw new HttpError(400,'Enter the six-digit code.');
+        $result=$this->store->transaction(function()use($body,$challenge,$code){
+            $this->guard();
+            $row=$this->store->get('websitechallenges',substr($challenge,0,24));
+            if (!$row||($row['nonce']??'')!==substr($challenge,24)||$row['expires']<=time()||$row['attempts']>=5||isset($row['usedAt'])) return null;
+            if (!hash_equals($row['proof'],$this->digest($challenge.$code))) {
+                $row['attempts']++;
+                $this->store->put('websitechallenges',$row);
+                return null;
+            }
+            if ($row['digest']!==($body['digest']??null)||$row['policy']!==$this->digest($this->settings['websiteCheckout']['policyText']))
+                throw new HttpError(409,'Review the latest terms and quote.');
+            $order=$this->orders->reserve($body,['phone'=>$row['phone'],'verifiedUntil'=>$row['expires']],$row['nonce']);
+            $row['usedAt']=time();
+            unset($row['proof']);
+            $this->store->put('websitechallenges',$row);
+            $token=bin2hex(random_bytes(32));
+            $order['trackingHash']=hash('sha256',$token);
+            $order['trackingExpires']=time()+30*86400;
+            $order['policyHash']=$row['policy'];
+            $this->store->put('websiteorders',$order);
+            return [$order,$token];
+        });
+        if (!$result) throw new HttpError(403,'Invalid, expired or already used code.');
+        [$o,$token]=$result;
+        $this->guard();
+        $config=$this->gateway->credentials();
+        $gateway=$this->gateway->api($config,'/orders',['receipt'=>$o['_id'],'amount'=>$o['quote']['totalPaise'],
+            'currency'=>'INR','notes'=>['purpose'=>'website-order']]);
+        $this->orders->bind($o['_id'],$gateway);
+        $this->guard();
+        return success(['tracking'=>$o['_id'].'.'.$token,'orderId'=>$gateway['id'],'amount'=>$o['quote']['totalPaise'],'keyId'=>$config['keyId']]);
+    }
+    public function track(array $body,bool $receipt=false):array {
+        $token=$body['tracking']??'';
+        if (!is_string($token)||!preg_match('/^([a-f0-9]{24})\.([a-f0-9]{64})$/D',$token,$m)) throw new HttpError(403,'Invalid order access.');
+        $o=$this->store->get('websiteorders',$m[1]);
+        if (($o['channel']??'')!=='web-prepaid'||($o['trackingExpires']??0)<=time()||!hash_equals($o['trackingHash']??'',hash('sha256',$m[2])))
+            throw new HttpError(403,'Invalid order access.');
+        $view=only($o,['orderStatus','paymentStatus','serviceDate','items'])+only($o['quote'],['meal','from','by','totalPaise','feePaise']);
+        if ($o['orderStatus']==='Pending'&&$o['expires']<=time()) $view['orderStatus']='Reservation expired';
+        if (!$receipt) return success($view);
+        if (empty($o['capture']['id'])||$o['paymentStatus']!=='Paid') throw new HttpError(409,'Verified payment required.');
+        $view['paidAt']=$o['capture']['at'];
+        return [200,new PdfResponse((new PdfRenderer())->run(['type'=>'website-receipt','data'=>$view]),'OM-Web-'.$o['_id'].'.pdf')];
+    }
+}

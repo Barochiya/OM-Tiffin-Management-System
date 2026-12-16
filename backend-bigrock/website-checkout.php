@@ -1,0 +1,130 @@
+<?php
+declare(strict_types=1);
+namespace OMT;
+
+final class WebsiteCheckout {
+    private const ID='000000000000000000000001';
+    public function __construct(private Store $store,private ?\DateTimeImmutable $clock=null) {}
+    private function now():\DateTimeImmutable {
+        return ($this->clock??new \DateTimeImmutable())->setTimezone(new \DateTimeZone('Asia/Kolkata'));
+    }
+    private function config():array {
+        return $this->store->get('websiteorderconfig',self::ID)??['version'=>0,'areas'=>[],'windows'=>[],'holidays'=>[]];
+    }
+    private static function ensure(bool $ok,string $message):void {
+        if (!$ok) throw new HttpError(400,$message);
+    }
+    private static function integer(mixed $amount,int $min=0):int {
+        self::ensure(is_int($amount)&&$amount>=$min&&$amount<=100000000,'Invalid amount or quantity.');
+        return $amount;
+    }
+    private static function coordinate(mixed $number,int $max):float {
+        self::ensure((is_float($number)||is_int($number))&&is_finite($number)&&abs($number)<=$max,'Invalid coordinates.');
+        return (float)$number;
+    }
+    public function settings(bool $admin):array {
+        $config=$this->config();
+        $now=$this->now();
+        $enabled=((new Catalog($this->store))->settings()[1]['data']['onlineOrdersEnabled']??false)===true;
+        $status=['enabled'=>$enabled,'accepting'=>false,'configured'=>!empty($config['areas'])&&!empty($config['windows']),
+            'today'=>$now->format('Y-m-d'),'tomorrow'=>$now->modify('+1 day')->format('Y-m-d')];
+        if ($admin) return success($status+['config'=>only($config,['version','areas','windows','holidays'])]);
+        return success($status+['version'=>$config['version'],'areas'=>$enabled?array_map(
+            fn($a)=>only($a,['id','name','feePaise','minimumPaise','freeAbovePaise']),$config['areas']):[]]);
+    }
+    public function save(array $body,string $actor):array {
+        return $this->store->transaction(function()use($body,$actor){
+            $old=$this->config();
+            if (($body['version']??null)!==$old['version']) throw new HttpError(409,'Reload the current delivery settings.');
+            $areas=$windows=$holidays=[];
+            foreach (['areas','windows','holidays'] as $field) {
+                self::ensure(is_array($body[$field]??null)&&array_is_list($body[$field])&&count($body[$field])<=366,'Invalid configuration list.');
+            }
+            foreach ($body['areas'] as $a) {
+                self::ensure(is_array($a)&&is_string($a['name']??null)&&is_string($a['id']??null),'Area name and ID required.');
+                $name=trim($a['name']);
+                self::ensure($name!==''&&strlen($name)<=100&&!preg_match('/^other\s*area$/iD',$name)
+                    &&preg_match('/^[a-z0-9-]{1,48}$/D',$a['id'])&&$a['id']!=='other'&&!isset($areas[$a['id']]),'Choose a unique supported area.');
+                $areas[$a['id']]=['id'=>$a['id'],'name'=>$name,'lat'=>self::coordinate($a['lat']??null,90),
+                    'lng'=>self::coordinate($a['lng']??null,180),'radius'=>self::integer($a['radius']??null,1),
+                    'feePaise'=>self::integer($a['feePaise']??null),'minimumPaise'=>self::integer($a['minimumPaise']??null),
+                    'freeAbovePaise'=>isset($a['freeAbovePaise'])?self::integer($a['freeAbovePaise'],1):null];
+            }
+            foreach ($body['windows'] as $w) {
+                self::ensure(is_array($w)&&in_array($w['meal']??null,['Lunch','Dinner'],true)&&in_array($w['lead']??null,[0,1],true),'Select meal and booking day.');
+                $key=$w['meal'].$w['lead'];
+                foreach (['open','cutoff','from','by'] as $field) {
+                    self::ensure(is_string($w[$field]??null)&&preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D',$w[$field])===1,'Use 24-hour times.');
+                }
+                self::ensure(!isset($windows[$key])&&$w['open']<$w['cutoff']&&$w['from']<$w['by']&&($w['lead']||$w['cutoff']<=$w['from']),'Invalid or duplicate window.');
+                $windows[$key]=array_intersect_key($w,array_flip(['open','cutoff','from','by','meal','lead']))+
+                    ['capacity'=>self::integer($w['capacity']??null,1)];
+            }
+            foreach ($body['holidays'] as $day) $holidays[]=dayKey($day);
+            $doc=['_id'=>self::ID,'areas'=>array_values($areas),'windows'=>array_values($windows),'holidays'=>$holidays,
+                'version'=>$old['version']+1,'actor'=>$actor];
+            $this->store->prepareCollections(['websiteorderconfig','websiteorderconfigaudit']);
+            $this->store->put('websiteorderconfigaudit',['actor'=>$actor,'before'=>$old,'after'=>$doc],true);
+            $this->store->put('websiteorderconfig',$doc,!$old['version']);
+            return $this->settings(true);
+        });
+    }
+    public function quote(array $body):array {
+        $config=$this->config();
+        $status=$this->settings(false)[1]['data'];
+        if (!$status['enabled']) throw new HttpError(403,'Online orders are disabled.');
+        if (!$status['configured']||($body['version']??null)!==$config['version']) throw new HttpError(409,'Delivery settings unavailable or changed.');
+        $day=$body['orderDate']??'';
+        $lead=array_search($day,[$status['today'],$status['tomorrow']],true);
+        self::ensure($lead!==false&&!in_array($day,$config['holidays'],true),'Select a service day today or tomorrow.');
+        self::ensure(is_string($body['area']??null),'Select an area.');
+        $area=array_column($config['areas'],null,'id')[$body['area']??'']??null;
+        self::ensure($area!==null&&is_string($body['deliveryAddress']??null)&&strlen(trim($body['deliveryAddress']))>=8
+            &&strlen($body['deliveryAddress'])<=500,'Select a supported area and enter a full address.');
+        $gps=$body['gps']??[];
+        $lat=self::coordinate($gps['lat']??null,90);
+        $lng=self::coordinate($gps['lng']??null,180);
+        self::ensure(is_int($gps['timestamp']??null),'Retry location.');
+        $age=$this->now()->getTimestamp()-($gps['timestamp']??0);
+        $accuracy=$gps['accuracy']??null;
+        $h=sin(deg2rad($lat-$area['lat'])/2)**2+cos(deg2rad($lat))*cos(deg2rad($area['lat']))*sin(deg2rad($lng-$area['lng'])/2)**2;
+        $distance=12742000*asin(sqrt(min(1,max(0,$h))));
+        self::ensure($age>=0&&$age<=300&&is_numeric($accuracy)&&$accuracy>0&&$distance+$accuracy<=$area['radius'],'Retry GPS inside the delivery area.');
+        $lines=[];$quantity=$subtotal=0;$meal=null;
+        self::ensure(is_array($body['items']??null)&&count($body['items'])<=50,'Check cart items.');
+        foreach($body['items'] as $item){
+            $id=$item['menuItemId']??null;
+            self::ensure(is_string($id)&&preg_match('/^[a-f0-9]{24}$/D',$id)===1,'Invalid item.');
+            $menu=$this->store->get('websitemenus',$id);
+            $meal??=$item['mealType']??null;
+            self::ensure(!empty($menu['isAvailable'])&&in_array($meal,['Lunch','Dinner'],true)&&($item['mealType']??null)===$meal
+                &&in_array($menu['mealType'],[$meal,'Both'],true),'Choose available items for one meal.');
+            $qty=self::integer($item['quantity']??null,1);
+            $price=self::integer(Wallet::paise($menu['price']),1);
+            $extra=($menu['itemKind']??'tiffin')==='extra';
+            if (!$extra) $quantity+=$qty;
+            $subtotal+=$price*$qty;
+            $lines[]=['extra'=>$extra,'mealType'=>$meal,'id'=>$id,'name'=>$menu['name'],'quantity'=>$qty,'unitPaise'=>$price,'linePaise'=>$price*$qty];
+        }
+        self::ensure($quantity>0&&$subtotal>=$area['minimumPaise'],'Item subtotal below minimum.');
+        $time=$this->now()->format('H:i');
+        foreach($config['windows'] as $w) {
+            if ($w['lead']!==$lead||$w['meal']!==$meal||$time<$w['open']||$time>=$w['cutoff']) continue;
+            $used=0;
+            foreach($this->store->all('websiteorders') as $order) {
+                if (($order['channel']??'')==='web-prepaid' && $order['orderStatus']==='Payment Review') continue;
+                if (($order['channel']??'')==='web-prepaid' && ($order['paymentStatus']??'')!=='Paid'
+                    && (($order['expires']??0)<=$this->now()->getTimestamp() || $order['orderStatus']!=='Pending')) continue;
+                if (($order['serviceDate']??substr($order['orderDate']??'',0,10))!==$day||($order['orderStatus']??'')==='Cancelled') continue;
+                foreach($order['items']??[] as $line) if (empty($line['extra']) && ($line['mealType']??'')===$meal) $used+=(int)$line['quantity'];
+            }
+            self::ensure($used+$quantity<=$w['capacity'],'Insufficient meal capacity.');
+            $fee=$area['freeAbovePaise']!==null&&$subtotal>=$area['freeAbovePaise']?0:$area['feePaise'];
+            self::ensure($subtotal+$fee<=100000000,'Order amount exceeds the supported range.');
+            $quote=['destination'=>hash('sha256',json_encode([$body['deliveryAddress'],$lat,$lng],JSON_THROW_ON_ERROR)),'cutoff'=>$w['cutoff'],'areaName'=>$area['name'],'version'=>$config['version'],'items'=>$lines,'quantity'=>$quantity,'subtotalPaise'=>$subtotal,'feePaise'=>$fee,
+                'totalPaise'=>$subtotal+$fee,'meal'=>$meal,'date'=>$day,'area'=>$area['id'],'from'=>$w['from'],'by'=>$w['by']];
+            return success($quote+['digest'=>hash('sha256',json_encode($quote,JSON_THROW_ON_ERROR))]);
+        }
+        throw new HttpError(409,'Ordering window closed for this meal.');
+    }
+}

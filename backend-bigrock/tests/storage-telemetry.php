@@ -43,7 +43,11 @@ try {
     $check($read['deletedFiles'] === 31 && $read['reclaimedBytes'] === 4616192 && $read['lastDeletedFiles'] === 0, 'Initial and daily results stay distinct');
     $check($read['quota']['limitBytes'] === 107374182400 && $read['quota']['usedPercent'] === 19.41, 'Reports host account quota');
     $check($telemetry->read($now, str_repeat('b', 40))['schedulerState'] === 'unknown', 'A prior release cannot claim its old schedule is active');
-    $check($telemetry->read($now + 31 * 3600, $revision) === [], 'A stale snapshot expires');
+    $aged=$telemetry->read($now+31*3600,$revision);
+    $check($aged['stale'] && $aged['schedulerState']==='unknown' && $aged['deletedFiles']===31 && !$aged['nextScheduledAt'],'Preserve history without claiming health');
+    $stable="47 0 * * * umask 077; /bin/sh /home1/maapn1f6/omtiffin-private/private/omt-pdf-daily.sh # omtiffin-pdf-daily-cleanup".PHP_EOL;
+    $check($telemetry->collect($revision,$rollback,$stable,null,$now)['schedulerState']==='active','Stable cron');
+    $check($telemetry->collect($revision,$rollback,$stable.$cron,null,$now)['schedulerState']==='inactive','Duplicate cron');
     $check($telemetry->collect($revision, '/other/web', $cron, null, $now)['schedulerState'] === 'held', 'Rollback invalidates stale approval');
     $check($telemetry->collect($revision, $rollback, $cron.$cron, null, $now)['schedulerState'] === 'inactive', 'Ambiguous schedule cannot look active');
     $write('pdf-cleanup-cron.log', json_encode($report+['completedAt'=>gmdate(DATE_ATOM,$last)],JSON_PRETTY_PRINT).PHP_EOL."Failed run\n");

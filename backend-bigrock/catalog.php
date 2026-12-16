@@ -45,7 +45,7 @@ final class Catalog {
         if(empty(trim((string)($body['name']??'')))||!isset($body['price']))throw new HttpError(400,'Name and price are required.');
         if (!in_array($body['itemKind']??'tiffin',['tiffin','extra'],true)) throw new HttpError(400,'Invalid menu item type.');
         $meal=$body['mealType']??'Lunch';if(!in_array($meal,['Lunch','Dinner','Both'],true))throw new HttpError(400,'Invalid meal type');
-        $doc=['name'=>trim((string)$body['name']),'description'=>trim((string)($body['description']??'')),...only($body,['itemKind']),'price'=>money($body['price'],'price'),'mealType'=>$meal,'isAvailable'=>array_key_exists('isAvailable',$body)?(bool)$body['isAvailable']:true,'sortOrder'=>(float)($body['sortOrder']??0)];
+        $doc=['name'=>trim((string)$body['name']),'description'=>trim((string)($body['description']??'')),...array_intersect_key($body,['itemKind'=>true]),'price'=>money($body['price'],'price'),'mealType'=>$meal,'isAvailable'=>array_key_exists('isAvailable',$body)?(bool)$body['isAvailable']:true,'sortOrder'=>(float)($body['sortOrder']??0)];
         return $this->store->transaction(function()use($doc,$id){
             if($id){$old=$this->store->get('websitemenus',$id);if(!$old)throw new HttpError(404,'Menu item not found.');$doc=[...$old,...$doc];}
             return success($this->store->put('websitemenus',$doc,$id===null),$id?'Menu item updated successfully.':'Menu item created successfully.',$id?200:201);

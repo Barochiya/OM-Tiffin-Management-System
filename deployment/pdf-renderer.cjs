@@ -13,6 +13,20 @@ process.stdin.on('end',async()=>{
    process.stdout.write(await QRCode.toBuffer(payload.uri,{width:480,margin:4}));
    return;
   }
+  if(payload.type==='website-receipt'){
+   const PDFDocument=require('./backend/node_modules/pdfkit');
+   const d=payload.data, doc=new PDFDocument({size:'A4',margin:48});
+   const money=p=>'INR '+(p/100).toFixed(2);
+   doc.pipe(process.stdout);
+   doc.fillColor('#145448').fontSize(20).text('OM TIFFIN SERVICE').moveDown(0.4);
+   doc.fillColor('#183048').fontSize(15).text('Online order payment receipt').moveDown();
+   doc.fontSize(11).text('Order '+d._id).text('Payment received '+new Date(d.paidAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST');
+   doc.text(d.serviceDate+'   '+d.meal+'   '+d.from+' - '+d.by+' IST').moveDown();
+   for(const line of d.items) doc.text(line.quantity+' x '+line.name+'    '+money(line.linePaise)).moveDown(0.4);
+   doc.text('Delivery    '+money(d.feePaise)).moveDown();
+   doc.fontSize(16).fillColor('#145448').text('Paid    '+money(d.totalPaise));
+   doc.end();return;
+  }
   if(payload.type==='financial-report'){
    if(!payload.data||typeof payload.data!=='object')throw Error('Invalid report data');
    process.stdout.write(await require('./backend/utils/financialReportPdf')(payload.data,payload.brand || {}));return;

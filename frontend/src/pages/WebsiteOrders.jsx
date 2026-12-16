@@ -2,8 +2,25 @@ import WebsiteDeliverySettings from '../components/WebsiteDeliverySettings';
 import { useEffect, useRef, useState } from 'react';
 import api from '../services/api';
 const statuses=['Pending','Confirmed','Preparing','Out for Delivery','Delivered','Cancelled'];
+function Assignment({order,onChange}){
+ const [staff,setStaff]=useState(null),[error,setError]=useState('');
+ async function load(){
+  try{setStaff((await api.get('/website-orders/staff',{params:{date:order.serviceDate}})).data.data);setError('');}
+  catch{setError('Could not load delivery staff.');}
+ }
+ async function assign(employee){
+  try{const result=await api.put('/website-orders/'+order._id+'/assignment',{employee,previous:order.assigned||''});onChange(result.data.data);setError('');}
+  catch{setError('Assignment failed. Refresh and check availability.');}
+ }
+ return <div className="my-3 grid gap-2">
+  <p>{order.quote.areaName} ? {order.quote.from}?{order.quote.by} IST ? <a className="underline" target="_blank" rel="noreferrer" href={'https://www.google.com/maps/search/?api=1&query='+order.gps.lat+','+order.gps.lng}>Delivery location</a></p>
+  {staff?<label>Delivery employee <select value={order.assigned||''} onChange={e=>assign(e.target.value)} className="max-w-full rounded-lg border p-2"><option value="">Unassigned</option>{staff.map(e=><option value={e._id} key={e._id}>{e.name}</option>)}</select></label>:<button className="justify-self-start underline" onClick={load}>{order.assigned?'Review assignment':'Assign delivery'}</button>}
+  {error&&<p role="alert">{error}</p>}
+ </div>;
+}
 export default function WebsiteOrders(){
- const [orders,setOrders]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[filter,setFilter]=useState('Pending'),[search,setSearch]=useState(''),[drafts,setDrafts]=useState({}),[saving,setSaving]=useState({});
+ const [date,setDate]=useState(''),[area,setArea]=useState(''),[meal,setMeal]=useState('');
+ const [orders,setOrders]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[filter,setFilter]=useState('All'),[search,setSearch]=useState(''),[drafts,setDrafts]=useState({}),[saving,setSaving]=useState({});
  const pending=useRef(new Set());
  useEffect(()=>{let active=true;api.get('/website-orders').then(result=>{if(active)setOrders(result.data.data||[]);}).catch(()=>{if(active)setError('Unable to load website orders.');}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[]);
  const save=async order=>{
@@ -13,7 +30,22 @@ export default function WebsiteOrders(){
   catch{setError('Order could not be updated. Your selection is retained.');}
   finally{pending.current.delete(order._id);setSaving(old=>({...old,[order._id]:false}));}
  };
- const visible=orders.filter(order=>(filter==='All'||order.orderStatus===filter)&&[order.customerName,order.mobileNumber,order.deliveryAddress].join(' ').toLowerCase().includes(search.toLowerCase()));
- return <div className="mx-auto max-w-6xl p-4 sm:p-8"><div className="mb-6"><h2 className="text-2xl font-bold text-slate-900">Website orders</h2><p className="mt-2 text-sm text-slate-500">Review online orders and update their existing fulfillment status.</p></div><WebsiteDeliverySettings/><div className="mb-6 flex flex-wrap gap-3"><input aria-label="Search website orders" placeholder="Search customer, phone or address" value={search} onChange={event=>setSearch(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-200 px-4 py-3"/><select aria-label="Order status filter" value={filter} onChange={event=>setFilter(event.target.value)} className="rounded-xl border border-slate-200 px-4 py-3">{['All',...statuses].map(status=><option key={status}>{status}</option>)}</select></div>
- {error&&<p role="alert" className="mb-5 text-sm text-red-600">{error}</p>}{loading?<p role="status">Loading orders…</p>:!visible.length?<p className="rounded-2xl bg-white p-6 text-slate-500">No matching orders.</p>:<div className="space-y-4">{visible.map(order=><article key={order._id} className="rounded-2xl border border-slate-200 bg-white p-5"><div className="flex flex-wrap justify-between gap-4"><div><h3 className="font-bold text-slate-900">{order.customerName}</h3><p className="mt-1 text-sm text-slate-500">{order.mobileNumber} · {new Date(order.orderDate).toLocaleDateString('en-IN')}</p><p className="mt-2 text-sm text-slate-600">{order.deliveryAddress}</p></div><div className="text-right"><p className="font-bold text-slate-900">₹{Number(order.totalAmount||0).toLocaleString('en-IN')}</p><p className="mt-1 text-xs text-slate-500">Payment: {order.paymentStatus}</p></div></div><ul className="my-4 text-sm text-slate-600">{order.items?.map((item,index)=><li key={index}>{item.quantity} × {item.name} · {item.mealType}</li>)}</ul>{order.specialInstructions&&<p className="mb-4 text-sm text-slate-500">{order.specialInstructions}</p>}<div className="flex flex-wrap items-center gap-3"><select aria-label={'Status for '+order.customerName} disabled={saving[order._id]} value={drafts[order._id]||order.orderStatus} onChange={event=>setDrafts(old=>({...old,[order._id]:event.target.value}))} className="rounded-xl border border-slate-200 px-3 py-2">{statuses.map(status=><option key={status}>{status}</option>)}</select><button type="button" disabled={saving[order._id]||!drafts[order._id]||drafts[order._id]===order.orderStatus} onClick={()=>save(order)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving[order._id]?'Saving…':'Update status'}</button></div></article>)}</div>}</div>;
+ const matches=orders.filter(o=>(!date||date===o.serviceDate||date===o.orderDate?.slice(0,10))&&(!area||area===o.quote?.areaName)&&(!meal||o.items?.some(i=>i.mealType===meal)));
+ const kitchen=new Map();
+ for(const o of matches)if(o.channel==='web-prepaid'&&o.paymentStatus==='Paid'&&o.orderStatus==='Confirmed'){
+  for(const i of o.items){
+   const group=[o.serviceDate,o.quote.meal,i.extra?'Extra':'Tiffin',i.name].join(' ? ');
+   kitchen.set(group,(kitchen.get(group)||0)+i.quantity);
+  }
+ }
+ const visible=matches.filter(order=>(filter==='All'||order.orderStatus===filter)&&[order.customerName,order.mobileNumber,order.deliveryAddress].join(' ').toLowerCase().includes(search.toLowerCase()));
+ return <div className="mx-auto max-w-6xl p-4 sm:p-8"><div className="mb-6"><h2 className="text-2xl font-bold text-slate-900">Website orders</h2><p className="mt-2 text-sm text-slate-500">Review online orders and update their existing fulfillment status.</p></div><WebsiteDeliverySettings/>
+ <div className="mb-4 flex flex-wrap gap-3">
+  <input className="rounded-lg border p-2" type="date" aria-label="Delivery date" value={date} onChange={e=>setDate(e.target.value)}/>
+  <select className="rounded-lg border p-2" aria-label="Meal" value={meal} onChange={e=>setMeal(e.target.value)}><option value="">All meals</option><option>Lunch</option><option>Dinner</option></select>
+  <select className="max-w-full rounded-lg border p-2" aria-label="Area" value={area} onChange={e=>setArea(e.target.value)}><option value="">All areas</option>{[...new Set(orders.map(o=>o.quote?.areaName).filter(Boolean))].map(a=><option key={a}>{a}</option>)}</select>
+  <button className="underline" onClick={()=>window.location.reload()}>Refresh orders</button>
+ </div>
+ {kitchen.size>0&&<section className="mb-5 rounded-xl border bg-white p-4"><h3 className="font-bold">Kitchen list ? confirmed prepaid orders</h3>{[...kitchen].map(([name,n])=><p key={name}>{name} ? {n}</p>)}</section>}<div className="mb-6 flex flex-wrap gap-3"><input aria-label="Search website orders" placeholder="Search customer, phone or address" value={search} onChange={event=>setSearch(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-200 px-4 py-3"/><select aria-label="Order status filter" value={filter} onChange={event=>setFilter(event.target.value)} className="rounded-xl border border-slate-200 px-4 py-3">{['All','Payment Review',...statuses].map(status=><option key={status}>{status}</option>)}</select></div>
+ {error&&<p role="alert" className="mb-5 text-sm text-red-600">{error}</p>}{loading?<p role="status">Loading orders…</p>:!visible.length?<p className="rounded-2xl bg-white p-6 text-slate-500">No matching orders.</p>:<div className="space-y-4">{visible.map(order=><article key={order._id} className="rounded-2xl border border-slate-200 bg-white p-5"><div className="flex flex-wrap justify-between gap-4"><div><h3 className="font-bold text-slate-900">{order.customerName}</h3><p className="mt-1 text-sm text-slate-500">{order.mobileNumber} · {new Date(order.orderDate).toLocaleDateString('en-IN')}</p><p className="mt-2 text-sm text-slate-600">{order.deliveryAddress}</p></div><div className="text-right"><p className="font-bold text-slate-900">₹{Number(order.totalAmount||0).toLocaleString('en-IN')}</p><p className="mt-1 text-xs text-slate-500">Payment: {order.paymentStatus}</p></div></div><ul className="my-4 text-sm text-slate-600">{order.items?.map((item,index)=><li key={index}>{item.quantity} × {item.name} · {item.mealType}</li>)}</ul>{order.channel==='web-prepaid'&&['Confirmed','Out for Delivery'].includes(order.orderStatus)&&<Assignment order={order} onChange={updated=>setOrders(old=>old.map(item=>item._id===updated._id?updated:item))}/>}{order.specialInstructions&&<p className="mb-4 text-sm text-slate-500">{order.specialInstructions}</p>}<div className="flex flex-wrap items-center gap-3"><select aria-label={'Status for '+order.customerName} disabled={saving[order._id]} value={drafts[order._id]||order.orderStatus} onChange={event=>setDrafts(old=>({...old,[order._id]:event.target.value}))} className="rounded-xl border border-slate-200 px-3 py-2">{(order.channel==='web-prepaid'?[order.orderStatus,...(order.orderStatus==='Confirmed'?['Out for Delivery','Delivered']:order.orderStatus==='Out for Delivery'?['Delivered']:[])]:statuses).map(status=><option key={status}>{status}</option>)}</select><button type="button" disabled={saving[order._id]||!drafts[order._id]||drafts[order._id]===order.orderStatus} onClick={()=>save(order)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving[order._id]?'Saving…':'Update status'}</button></div></article>)}</div>}</div>;
 }

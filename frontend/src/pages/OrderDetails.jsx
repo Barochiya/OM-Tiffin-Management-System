@@ -1,6 +1,7 @@
 import { getBusinessDate } from "../utils/businessDate";
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import GuestPayment, {OrderTracker} from "../components/GuestPayment";
+import { Link } from "react-router-dom";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -11,7 +12,7 @@ import { useCart } from "../context/CartContext";
 import { getWebsiteSettings } from "../services/websiteSettingsService";
 import api from "../services/api";
 export default function OrderDetails() {
-  const navigate = useNavigate();
+  const [request,setRequest]=useState(null);
   const {
     cartItems,
     cartTotal,
@@ -57,11 +58,7 @@ export default function OrderDetails() {
     };
     loadWebsiteSettings();
   }, []);
-  useEffect(() => {
-    if (!settingsLoading && !onlineOrdersEnabled) {
-      navigate("/", { replace: true });
-    }
-  }, [settingsLoading, onlineOrdersEnabled, navigate]);
+
   const fetchLocation=()=>{
     setOrderError("");
     setGps(null);
@@ -118,9 +115,10 @@ export default function OrderDetails() {
       if(!located||area==='other')throw new Error('Missing location');
       const {data}=await api.post('/website-orders/public/quote',{area,gps,deliveryAddress,orderDate,items:cartItems,version:options.version});
       const quote=data.data;
+      setRequest({...orderForm,customerName,mobileNumber,area,gps,deliveryAddress,orderDate,items:cartItems,version:options.version,digest:quote.digest});
       setPlacedOrderItems(quote.items.map(item=>({...item,menuItemId:item.id,price:item.unitPaise/100,mealType:quote.meal})));
       setPlacedOrderTotal(quote.totalPaise/100);
-      setOrderMessage(quote.date+' · '+quote.meal+' '+quote.from+'–'+quote.by+' · Items ₹'+(quote.subtotalPaise/100).toFixed(2)+' · Delivery ₹'+(quote.feePaise/100).toFixed(2)+' · Total ₹'+(quote.totalPaise/100).toFixed(2)+'. Quote only. Checkout is unavailable. No order or payment was created.');
+      setOrderMessage(quote.date+' · '+quote.meal+' '+quote.from+'–'+quote.by+' · Items ₹'+(quote.subtotalPaise/100).toFixed(2)+' · Delivery ₹'+(quote.feePaise/100).toFixed(2)+' · Total ₹'+(quote.totalPaise/100).toFixed(2)+(options.accepting?'. Verify your mobile to continue.':'. Quote only. Checkout is unavailable. No order or payment was created.'));
     } catch (error) {
       setOrderError(
         error?.response?.data?.message ||
@@ -148,10 +146,10 @@ export default function OrderDetails() {
     );
   }
   if (!onlineOrdersEnabled) {
-    return null;
+    return <OrderTracker/>;
   }
   if (!cartItems.length && !orderMessage) {
-    return (
+    return (<> <OrderTracker/>
       <div className="om-checkout-shell min-h-screen bg-slate-50">
         <div className="mx-auto flex min-h-screen max-w-3xl items-center justify-center px-4 py-12">
           <div className="w-full rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
@@ -174,7 +172,7 @@ export default function OrderDetails() {
             </Link>
           </div>
         </div>
-      </div>
+      </div></>
     );
   }
   return (
@@ -199,7 +197,7 @@ export default function OrderDetails() {
                 Review delivery availability
               </h1>
               <p className="mt-3 text-slate-600">
-                Quotes only. Prepaid orders are currently unavailable.
+                {options?.accepting?'Verify delivery before paying.':'Quotes only. Prepaid orders are currently unavailable.'}
               </p>
             </div>
             {orderMessage && (
@@ -209,10 +207,11 @@ export default function OrderDetails() {
                   className="mt-0.5 shrink-0"
                 />
                 <div className="font-semibold">
-                  {orderMessage}<button className="block underline" onClick={()=>setOrderMessage("")}>Edit details</button>
+                  {orderMessage}<button type="button" className="block underline" onClick={()=>setOrderMessage("")}>Edit details</button>
                 </div>
               </div>
             )}
+            {orderMessage&&options?.accepting&&request&&<GuestPayment request={request} policy={options.policyText}/>}
             {orderError && (
               <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-4 font-semibold text-red-700">
                 {orderError}
@@ -312,7 +311,7 @@ export default function OrderDetails() {
                       <option value="other">Other Area</option>
                     </select>
                   </label>
-                  {area==='other'&&<p role="alert">Delivery is unavailable in this area.</p>}
+                  {area==='other'&&<p role="alert">Sorry! We do not deliver to your area currently.</p>}
                   {area&&area!=='other'&&<div className="md:col-span-2">
                     <label
                       htmlFor="website-order-address"

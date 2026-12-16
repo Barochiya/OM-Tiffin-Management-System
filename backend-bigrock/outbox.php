@@ -75,6 +75,13 @@ final class OutboxWorker {
             // Claim commits BEFORE HTTP. A crash or ambiguous provider response must never auto-resend.
             try{
                 $eligible=true;
+                if (($payload['kind']??null)==='website-otp') {
+                    require_once __DIR__.'/router.php';
+                    $challenge=$this->store->get('websitechallenges',$payload['documentId']);
+                    $eligible=($challenge['nonce']??null)===$payload['nonce'] && $challenge['expires']>time()
+                        && !isset($challenge['usedAt']) && $challenge['phone']===$payload['to']
+                        && (new WebsiteCheckout($this->store))->settings(false)[1]['data']['enabled'];
+                }
                 if (($payload['kind']??null)==='website-order') {
                     require_once __DIR__.'/website-fulfillment.php';
                     $eligible=(new WebsiteFulfillment($this->store,$this->settings))->eligible($payload);
@@ -91,7 +98,14 @@ final class OutboxWorker {
                                 $eligible=false;
                                 break;
                             }
-                            if ($row['audience']!=='active'||$person['status']==='Active') $eligible=true;
+                            $meal=$person['mealType']??'';
+                            if (match($row['audience']) {
+                                'active'=>($person['status']??'')==='Active',
+                                'lunch'=>in_array($meal,['Lunch','Both'],true),
+                                'dinner'=>in_array($meal,['Dinner','Both'],true),
+                                'both'=>$meal==='Both',
+                                default=>$row['audience']==='all'
+                            }) $eligible=true;
                         }
                     }
                 }

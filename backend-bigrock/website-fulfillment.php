@@ -15,6 +15,7 @@ final class WebsiteFulfillment {
     }
     // Internal only. Identity must come from the verified guest session, never request fields.
     public function reserve(array $body,array $identity,string $attempt):array {
+        if (isset($body['specialInstructions']) && (!is_string($body['specialInstructions'])||strlen($body['specialInstructions'])>500)) throw new HttpError(400,'Please shorten the instructions.');
         if (!$this->admin() || !preg_match('/^[a-f0-9]{32}$/D',$attempt)
             || !preg_match('/^91[6-9]\d{9}$/D',$identity['phone']??'')
             || ($identity['verifiedUntil']??0)<=$this->now()->getTimestamp() || ($body['consent']??false)!==true
@@ -34,8 +35,8 @@ final class WebsiteFulfillment {
             $expires=min($this->now()->getTimestamp()+600,(new \DateTimeImmutable($this->now()->format('Y-m-d').' '.$q['cutoff'],new \DateTimeZone('Asia/Kolkata')))->getTimestamp());
             $order=['_id'=>$id,'channel'=>'web-prepaid','quote'=>$q,'items'=>$q['items'],'orderDate'=>$q['date'],'serviceDate'=>$q['date'],
                 'customerName'=>trim($body['customerName']),'mobileNumber'=>$identity['phone'],'consent'=>true,'deliveryAddress'=>$body['deliveryAddress'],
-                'gps'=>only($body['gps'],['lat','lng','timestamp','accuracy']),'totalAmount'=>$q['totalPaise']/100,
-                'paymentStatus'=>'Pending','orderStatus'=>'Pending','expires'=>$expires,'history'=>[]];
+                'gps'=>array_intersect_key($body['gps'],array_flip(['lat','lng','timestamp','accuracy'])),'totalAmount'=>$q['totalPaise']/100,
+                'specialInstructions'=>is_string($body['specialInstructions']??null)&&strlen($body['specialInstructions'])<=500?$body['specialInstructions']:'','paymentStatus'=>'Pending','orderStatus'=>'Pending','expires'=>$expires,'history'=>[]];
             $this->payload($order,'admin');
             $this->payload($order,'confirmed');
             return $this->store->put('websiteorders',$order,true);
@@ -58,7 +59,7 @@ final class WebsiteFulfillment {
     public function webhook(string $raw,array $headers):array {
         $config=$this->settings['websiteCheckout']??[];
         $secret=$config['webhookSecret']??'';
-        if (strlen($secret)<16||empty($config['accountId'])) throw new HttpError(503,'Website payment verification unavailable.');
+        if (strlen($secret)<32||empty($config['accountId'])||$secret===($this->settings['razorpayWallet']['webhookSecret']??'')||$secret===($this->settings['razorpayBills']['webhookSecret']??'')) throw new HttpError(503,'Website payment verification unavailable.');
         if (!hash_equals(hash_hmac('sha256',$raw,$secret),$headers['x-razorpay-signature']??'')) throw new HttpError(401,'Invalid signature.');
         $event=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
         if (($event['account_id']??null)!==$config['accountId']) throw new HttpError(403,'Merchant mismatch.');
@@ -128,6 +129,36 @@ final class WebsiteFulfillment {
         if (!$context||($o['notices']['admin']['messageId']??null)!==$context||!in_array(hash('sha256',$button),$o['actions']??[],true)) return;
         try { $this->transition($m[1],$m[2]==='out'?'Out for Delivery':'Delivered','whatsapp'); }
         catch (HttpError $e) { if ($e->status!==409) throw $e; }
+    }
+    public function staff(string $date):array {
+        return success(array_values(array_map(fn($e)=>only($e,['name']),$this->store->find('employees',
+            fn($e)=>$e['joiningDate']<=$date&&(empty($e['endDate'])||$e['endDate']>=$date)))));
+    }
+    public function assign(string $id,array $body,string $actor):array {
+        return $this->store->transaction(function()use($id,$body,$actor){
+            $o=$this->store->get('websiteorders',$id);
+            $who=$body['employee']??null;
+            if (($o['channel']??'')!=='web-prepaid'||empty($o['capture']['id'])||$o['paymentStatus']!=='Paid'
+                || !in_array($o['orderStatus'],['Confirmed','Out for Delivery'],true)
+                || ($o['assigned']??'')!==($body['previous']??'')
+                || !is_string($who)||($who!==''&&!in_array($who,array_column($this->staff($o['serviceDate'])[1]['data'],'_id'),true)))
+                throw new HttpError(409,'Check the order and employee availability.');
+            $o['assigned']=$who;
+            $o['history'][]=['assigned'=>$who,'at'=>$this->now()->format(DATE_ATOM),'source'=>$actor];
+            return success($this->store->put('websiteorders',$o));
+        });
+    }
+    public function assigned(string $employee):array {
+        $today=$this->now()->format('Y-m-d');
+        $rows=[];
+        if ($employee!=='' && in_array($employee,array_column($this->staff($today)[1]['data'],'_id'),true)) {
+            foreach ($this->store->all('websiteorders') as $o) {
+                if (($o['channel']??'')==='web-prepaid' && ($o['assigned']??null)===$employee && $o['serviceDate']===$today
+                    && $o['paymentStatus']==='Paid'&&isset($o['capture']['id'])&&in_array($o['orderStatus'],['Confirmed','Out for Delivery'],true))
+                    $rows[]=only($o,['customerName','mobileNumber','items','orderStatus','deliveryAddress','gps'])+only($o['quote'],['meal','from','by']);
+            }
+        }
+        return success($rows);
     }
     public function transition(string $id,string $next,string $actor):array {
         return $this->store->transaction(function()use($id,$next,$actor){

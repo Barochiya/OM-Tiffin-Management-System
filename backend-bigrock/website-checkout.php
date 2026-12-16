@@ -112,6 +112,7 @@ final class WebsiteCheckout {
             if ($w['lead']!==$lead||$w['meal']!==$meal||$time<$w['open']||$time>=$w['cutoff']) continue;
             $used=0;
             foreach($this->store->all('websiteorders') as $order) {
+                if (($order['channel']??'')==='web-prepaid' && $order['orderStatus']==='Payment Review') continue;
                 if (($order['channel']??'')==='web-prepaid' && ($order['paymentStatus']??'')!=='Paid'
                     && (($order['expires']??0)<=$this->now()->getTimestamp() || $order['orderStatus']!=='Pending')) continue;
                 if (($order['serviceDate']??substr($order['orderDate']??'',0,10))!==$day||($order['orderStatus']??'')==='Cancelled') continue;

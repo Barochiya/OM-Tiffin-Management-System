@@ -169,7 +169,7 @@ class Store {
         $q=$this->pdo->prepare('SELECT payload FROM omt_outbox WHERE event_key=?');$q->execute([$eventKey]);$existing=$q->fetchColumn();
         if($existing!==false){if(OutboxCrypto::decode($eventKey,$existing,$this->outboxKey())!=$payload)throw new HttpError(409,'Notification event already exists with different data');return;}
         $q=$this->pdo->prepare('INSERT INTO omt_outbox(event_key,payload,available_at) VALUES(?,?,UTC_TIMESTAMP(3))');$q->execute([$eventKey,OutboxCrypto::encode($eventKey,$payload,$this->outboxKey())]);
-        if(in_array($payload['kind']??null,['website-order','walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you','modification-admin','modification-approved','modification-rejected'],true))$this->instantDocumentEvents[]=$eventKey;
+        if(in_array($payload['kind']??null,['website-otp','website-order','walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you','modification-admin','modification-approved','modification-rejected'],true))$this->instantDocumentEvents[]=$eventKey;
     }
     public function claimOutbox(string $eventKey):?array {
         if(!$this->pdo->inTransaction())throw new \LogicException('Outbox claim requires a business transaction');
@@ -179,6 +179,14 @@ class Store {
             $row=$this->get('announcementdeliveries',substr($eventKey,13));
             if (!empty($row['previousPart'])) {
                 $prior=$this->get('announcementdeliveries',$row['previousPart']);
+                if (!$prior || in_array($prior['status']??'',['failed','unknown'],true) || strtotime($row['queuedAt']??'')<time()-86400) {
+                    $stop=$this->pdo->prepare("UPDATE omt_outbox SET status='failed',completed_at=UTC_TIMESTAMP(3) WHERE id=? AND status='pending'");
+                    $stop->execute([$event['id']]);
+                    $row['status']='failed';
+                    $row['failureReason']='Previous part unconfirmed or delivery window expired. No send attempted.';
+                    $this->put('announcementdeliveries',$row);
+                    return null;
+                }
                 if (!in_array($prior['status']??'',['delivered','read'],true)) {
                     $wait=$this->pdo->prepare("UPDATE omt_outbox SET available_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 1 MINUTE) WHERE id=? AND status='pending'");
                     $wait->execute([$event['id']]);

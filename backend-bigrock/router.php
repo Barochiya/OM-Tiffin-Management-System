@@ -4,6 +4,7 @@ namespace OMT;
 require_once __DIR__.'/security.php';require_once __DIR__.'/store.php';require_once __DIR__.'/auth.php';require_once __DIR__.'/catalog.php';require_once __DIR__.'/read-models.php';
 require_once __DIR__.'/billing.php';
 require_once __DIR__.'/website-checkout.php';
+require_once __DIR__.'/website-guest.php';
 require_once __DIR__.'/payment-evidence.php';
 require_once __DIR__.'/barcodes.php';
 require_once __DIR__.'/notifications.php';
@@ -248,13 +249,20 @@ final class Router {
         $this->route('DELETE','/website-reviews/:id','admin',fn($p)=>$c->remove('websitereviews',$p['id'],'Review'));
         $checkout=new WebsiteCheckout($store);
         $fulfillment=new WebsiteFulfillment($store,$settings);
+        $guest=new WebsiteGuest($store,$settings,$razorpayWallet,$checkout,$fulfillment);
+        $this->route('POST','/website-orders/public/code','public',fn($p,$q,$b,$u,$c)=>$guest->request($b,$c['remoteAddress']??''));
+        $this->route('POST','/website-orders/public/status','public',fn($p,$q,$b)=>$guest->track($b));
+        $this->route('POST','/website-orders/public/receipt','public',fn($p,$q,$b)=>$guest->track($b,true));
         $this->route('POST','/razorpay/website/webhook','public',fn($p,$q,$b,$user,$context)=>$fulfillment->webhook($context['rawWebhook']??'',$context['headers']??[]));
-        $this->route('GET','/website-orders/configuration','admin',fn()=>$checkout->settings(true));
+        $this->route('GET','/website-orders/staff','admin',fn($p,$q)=>$fulfillment->staff(dayKey($q['date']??'')));
+        $this->route('PUT','/website-orders/:id/assignment','admin',fn($p,$q,$b,$user)=>$fulfillment->assign($p['id'],$b,$user['_id']));
+        $this->route('GET','/website-orders/assigned','employee',fn($p,$q,$b,$user)=>$fulfillment->assigned($user['employee']));
+        $this->route('GET','/website-orders/configuration','admin',fn()=>$guest->options(true));
         $this->route('PUT','/website-orders/configuration','admin',fn($p,$q,$b,$admin)=>$checkout->save($b,$admin['_id']));
-        $this->route('GET','/website-orders/public/options','public',fn()=>$checkout->settings(false));
+        $this->route('GET','/website-orders/public/options','public',fn()=>$guest->options(false));
         $this->route('POST','/website-orders/public/quote','public',fn($p,$q,$b)=>$checkout->quote($b));
         $this->route('GET','/website-orders/public/status','public',fn()=>throw new HttpError(403,'Verified order access required.'));
-        $this->route('POST','/website-orders/public','public',fn()=>throw new HttpError(403,'Verified prepaid checkout is unavailable.'));
+        $this->route('POST','/website-orders/public','public',fn($p,$q,$b)=>$guest->start($b));
         $this->route('GET','/website-orders','admin',fn()=>$c->orders());
         $this->route('GET','/website-orders/:id','admin',fn($p)=>$c->order($p['id']));
         $this->route('PUT','/website-orders/:id','admin',fn($p,$q,$b,$actor)=>($store->get('websiteorders',$p['id'])['channel']??'')==='web-prepaid'
@@ -313,7 +321,7 @@ final class Router {
                 if(!preg_match('/^[A-Za-z0-9._:-]{16,100}$/D',$idempotency))throw new HttpError(400,'Invalid idempotency key.');
                 $scope=$user['_id']??$route['access'];$key=hash('sha256',$scope.'|'.$method.'|'.$path.'|'.$idempotency);
                 // Password/session responses must never be cached in operations.
-                if(in_array($route['path'],['/website-orders/public/quote','/razorpay/website/webhook','/whatsapp/webhook'],true))return $call();
+                if(str_starts_with($route['path'],'/website-orders/public')||in_array($route['path'],['/website-orders/public/quote','/razorpay/website/webhook','/whatsapp/webhook'],true))return $call();
                 if(str_starts_with($path,'/employee-auth/')||str_starts_with($path,'/customer-auth/')||str_starts_with($path,'/admin/')||str_contains($path,'regenerate-password')||str_ends_with($path,'/provision')||in_array($path,['/document-design/preview','/visitor-analytics/track'],true))return $call();
                 if(str_starts_with($path,'/customer-portal/wallet/razorpay/')||$route['path']==='/razorpay/wallet/webhook')return $call();
                 if(in_array($route['path'],['/customer-portal/bills/:billId/pay-online','/razorpay/bills/webhook','/billing/razorpay/settings','/online-payments/sync'],true))return $call();

@@ -1,0 +1,88 @@
+import {useState} from 'react';
+import api from '../services/api';
+
+const path='/website-orders/public';
+const savedKey='om-website-tracking';
+const action='rounded-xl bg-emerald-800 px-4 py-3 font-bold text-white disabled:opacity-50';
+const field='w-full min-w-0 rounded-xl border border-slate-300 p-3';
+function loadPayment(){
+  if(window.Razorpay)return Promise.resolve(window.Razorpay);
+  return new Promise((resolve,reject)=>{
+    const tag=document.createElement('script');
+    tag.src='https://checkout.razorpay.com/v1/checkout.js';
+    tag.onload=()=>resolve(window.Razorpay);
+    tag.onerror=()=>reject(new Error('Checkout unavailable'));
+    document.head.appendChild(tag);
+  });
+}
+
+export function OrderTracker(){
+  const [tracking,setTracking]=useState(()=>sessionStorage.getItem(savedKey)||'');
+  const [order,setOrder]=useState(null);
+  const [message,setMessage]=useState('');
+  const [busy,setBusy]=useState(false);
+  async function read(pdf){
+    if(busy)return;
+    setBusy(true);setMessage('');
+    try{
+      const {data}=await api.post(path+(pdf?'/receipt':'/status'),{tracking:tracking.trim()},pdf?{responseType:'blob'}:{});
+      if(pdf){
+        const url=URL.createObjectURL(data);
+        const link=document.createElement('a');
+        link.href=url;link.download='OM-Tiffin-'+order._id+'.pdf';link.click();
+        setTimeout(()=>URL.revokeObjectURL(url),30000);
+      }else setOrder(data.data);
+    }catch{setMessage('Check your private code or try again later.');}
+    finally{setBusy(false);}
+  }
+  return <section className="mx-auto my-6 grid max-w-xl gap-3 rounded-2xl border bg-white p-5 text-slate-900">
+    <h2 className="text-lg font-bold">Track a prepaid order</h2>
+    <label>Private tracking code<input className={field} value={tracking} disabled={busy} autoComplete="off" onChange={e=>{setTracking(e.target.value);setOrder(null);}}/></label>
+    <button className={action} disabled={!tracking||busy} onClick={()=>read(false)}>Check order status</button>
+    {order&&<div className="break-words" aria-live="polite"><b>{order.orderStatus}</b> ? Payment {order.paymentStatus}
+      <p>{order.serviceDate} ? {order.meal} ? {order.from}?{order.by} IST</p>
+      <p>{order.items.map(i=>i.quantity+' ? '+i.name).join(', ')} ? ?{(order.totalPaise/100).toFixed(2)}</p>
+      {order.paymentStatus==='Paid'&&<button className="mt-2 underline" disabled={busy} onClick={()=>read(true)}>Download receipt PDF</button>}
+    </div>}
+    <p role="status">{message}</p>
+  </section>;
+}
+
+export default function GuestPayment({request,policy}){
+  const [consent,setConsent]=useState(false);
+  const [challenge,setChallenge]=useState('');
+  const [code,setCode]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const [tracking,setTracking]=useState('');
+  async function submit(pay){
+    if(busy||!consent)return;
+    setBusy(true);setMessage('');
+    try{
+      if(!pay){
+        const {data}=await api.post(path+'/code',{...request,consent});
+        setChallenge(data.data.challenge);setCode('');setMessage('Code requested on WhatsApp. Enter it within five minutes.');
+        return;
+      }
+      const Razorpay=await loadPayment();
+      const {data}=await api.post(path,{...request,consent,challenge,code});
+      const session=data.data;
+      sessionStorage.setItem(savedKey,session.tracking);
+      setTracking(session.tracking);
+      const check=()=>setMessage('Check the payment status below before attempting any further payment.');
+      new Razorpay({key:session.keyId,amount:session.amount,currency:'INR',order_id:session.orderId,name:'OM Tiffin Service',
+        prefill:{contact:request.mobileNumber,name:request.customerName},handler:check,modal:{ondismiss:check}}).open();
+    }catch(error){setMessage(error.response?.data?.message||'Checkout interrupted. Check order status before retrying.');}
+    finally{setBusy(false);}
+  }
+  return <section className="mt-5 grid min-w-0 gap-3">
+    {tracking?<><p>Save this private code for /order-details. Anyone with the code can access this receipt.</p><code className="break-all">{tracking}</code><OrderTracker/></>:<>
+      <p className="whitespace-pre-wrap">{policy}</p>
+      <label><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/> I agree to the order terms and WhatsApp verification and order updates.</label>
+      <button className={action} disabled={busy||!consent} onClick={()=>submit(false)}>{challenge?'Request another code':'Verify mobile on WhatsApp'}</button>
+      {challenge&&<><label>Verification code<input className={field} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e=>setCode(e.target.value)}/></label>
+        <button className={action} disabled={busy||!consent||!/^\d{6}$/.test(code)} onClick={()=>submit(true)}>Continue to Razorpay</button></>}
+    </>}
+    <p role="status">{message}</p>
+  </section>;
+}

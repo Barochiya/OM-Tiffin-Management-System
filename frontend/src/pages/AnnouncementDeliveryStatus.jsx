@@ -104,6 +104,7 @@ export default function AnnouncementDeliveryStatus() {
   // =========================================
 
   const getStatusBadge = (status) => {
+    if (status === "accepted" || status === "unknown") return <span className="text-sm font-semibold">{status === "accepted" ? "Accepted by Meta" : "Unconfirmed"}</span>;
     if (status === "read") {
       return (
         <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
@@ -154,7 +155,7 @@ export default function AnnouncementDeliveryStatus() {
 
   const filters = [
     ["all", "All"],
-    ["pending", "Pending"],
+    ["pending", "Pending"], ["accepted", "Accepted"], ["unknown", "Unconfirmed"],
     ["sent", "Sent"],
     ["delivered", "Delivered"],
     ["read", "Read"],
@@ -208,7 +209,7 @@ export default function AnnouncementDeliveryStatus() {
 
         <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
           <input aria-label="Search announcement deliveries" placeholder="Search customer, phone or announcement" value={searchTerm} onChange={event=>setSearchTerm(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-200 px-4 py-2.5"/>
-          <select aria-label="Announcement delivery status" value={filter} onChange={event=>setFilter(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5"><option value="all">All ({totalCount})</option><option value="pending">Pending ({pendingCount})</option><option value="sent">Sent ({sentCount})</option><option value="delivered">Delivered ({deliveredCount})</option><option value="read">Read ({readCount})</option><option value="failed">Failed ({failedCount})</option></select>
+          <select aria-label="Announcement delivery status" value={filter} onChange={event=>setFilter(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5"><option value="all">All ({totalCount})</option><option value="pending">Pending ({pendingCount})</option><option value="accepted">Accepted</option><option value="unknown">Unconfirmed</option><option value="sent">Sent ({sentCount})</option><option value="delivered">Delivered ({deliveredCount})</option><option value="read">Read ({readCount})</option><option value="failed">Failed ({failedCount})</option></select>
           {archivedCount>0 && <label className="flex items-center gap-2 text-sm text-slate-500"><input type="checkbox" checked={showArchived} onChange={event=>setShowArchived(event.target.checked)}/>Show archived test alerts ({archivedCount})</label>}
         </div>
         {loading ? (
@@ -308,6 +309,7 @@ export default function AnnouncementDeliveryStatus() {
                          </div>
                          <div className="mt-1 truncate text-xs text-slate-500">
                            {item.message || "-"}
+                           {item.parts?.map(part => <div key={part.partNumber}>Part {part.partNumber} · {part.status} {part.failureReason}</div>)}
                          </div>
                        </td>
                        {/* TEMPLATE */}

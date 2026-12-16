@@ -74,13 +74,40 @@ final class Employees {
     }
     private function advanceBalance(string $id,?array $cash=null,?array $payments=null):int{$balance=0;foreach($cash??$this->store->find('employeecash',fn($a)=>$a['employee']===$id)as $a)$balance+=($a['type']==='advance'?1:-1)*$a['amountPaise'];foreach($payments??$this->store->find('salarypayments',fn($p)=>$p['employee']===$id)as $p)$balance-=($p['advanceRecoveredPaise']??0);return $balance;}
     public function cash(string $id,array $b,string $actor):array{return $this->store->transaction(function()use($id,$b,$actor){$e=$this->person($id);$this->store->prepareEmployeeCollections();$request=(string)($b['requestId']??'');if(!preg_match('/^[a-f0-9-]{36}$/Di',$request))throw new HttpError(400,'Entry request identity is required');$amount=$this->paise($b['amount']??null);$date=dayKey($b['date']??'');$type=$b['type']??'';$method=$b['method']??'';$note=trim((string)($b['note']??''));if(!$amount||!in_array($type,['advance','repayment'],true)||!in_array($method,['Cash','UPI','Bank transfer'],true)||$date>$this->today()||$date<$e['joiningDate']||strlen($note)<3||strlen($note)>500)throw new HttpError(400,'Enter a positive amount, valid date, method and reason');$key=substr(hash('sha256','employee-cash:'.$id.':'.$request),0,24);$fingerprint=hash('sha256',serialize([$id,$amount,$date,$type,$method,$note]));$existing=$this->store->get('employeecash',$key);if($existing){if($existing['fingerprint']!==$fingerprint)throw new HttpError(409,'Entry request already used with different details');return success($existing);}if($type==='repayment'&&$amount>$this->advanceBalance($id))throw new HttpError(400,'Deposit exceeds outstanding advance');$data=['_id'=>$key,'employee'=>$id,'amountPaise'=>$amount,'date'=>$date,'type'=>$type,'method'=>$method,'note'=>$note,'fingerprint'=>$fingerprint,'actor'=>$actor];$data=$this->store->put('employeecash',$data,true);$this->audit('cash',$key,[],$data,$actor);$nt=$type==='advance'?'advance':'deposit';(new EmployeeNotifications($this->store))->enqueue($nt,$e,$key,1,[$e['name'],EmployeeNotifications::amount($amount),EmployeeNotifications::date($date),$method,EmployeeNotifications::amount($this->advanceBalance($id)),strtoupper(substr($key,-8))],$date);return success($data);});}
-    private function payroll(array $e,string $month,array $rows,?array $cash=null,?array $salaryPayments=null):array{
+    private function payroll(array $e,string $month,array $rows,?array $cash=null,?array $salaryPayments=null,bool $finance=false):array{
         $period=$this->cycle($e,$month);$days=$period['days'];$gross=0;$absence=0;$absent=0;$present=0;
-        foreach($rows as $row){$gross+=$row['salaryPaise']/$days;foreach($row['states']as $status){if($status==='Absent'){$absent++;if($row['deductAbsence'])$absence+=$row['salaryPaise']/$days/2;}else $present++;}}
+        $weights=[];
+        foreach($rows as $row){$previous=$absence;$gross+=$row['salaryPaise']/$days;foreach($row['states']as $status){if($status==='Absent'){$absent++;if($row['deductAbsence'])$absence+=$row['salaryPaise']/$days/2;}else $present++;}
+            $weights[$row['date']]=['gross'=>$row['salaryPaise']/$days,'absence'=>$absence-$previous];
+        }
         $settings=$this->store->first('employeepayroll',fn($p)=>$p['employee']===$e['_id']&&$p['month']===$month)??['revision'=>0,'allowancePaise'=>0,'deductionPaise'=>0,'note'=>''];
         $salaryPayments??=$this->store->find('salarypayments',fn($p)=>$p['employee']===$e['_id']);
         $payments=sorted(array_filter($salaryPayments,fn($p)=>$p['month']===$month),['createdAt'=>-1]);$paid=array_sum(array_map(fn($p)=>$p['amountPaise']+($p['advanceRecoveredPaise']??0),$payments));$gross=(int)round($gross);$absence=(int)round($absence);$net=max(0,$gross-$absence+$settings['allowancePaise']-$settings['deductionPaise']);
-        $advance=$this->advanceBalance($e['_id'],$cash,$salaryPayments);$remaining=$net-$paid;return ['advanceOutstandingPaise'=>$advance,'advanceToRecoverPaise'=>min(max(0,$remaining),max(0,$advance)),'cashPayablePaise'=>max(0,$remaining-$advance),'month'=>$month,'periodStart'=>$period['start'],'periodEnd'=>$period['end'],'calendarDays'=>$days,'accruedDays'=>count($rows),'presentShifts'=>$present,'absentShifts'=>$absent,'grossPaise'=>$gross,'absenceDeductionPaise'=>$absence,'netPaise'=>$net,'paidPaise'=>$paid,'balancePaise'=>$net-$paid,'settings'=>$settings,'payments'=>$payments];
+        $advance=$this->advanceBalance($e['_id'],$cash,$salaryPayments);$remaining=$net-$paid;return ($finance ? ['daily'=>self::allocatePayroll($weights,$gross,$absence)] : []) + ['advanceOutstandingPaise'=>$advance,'advanceToRecoverPaise'=>min(max(0,$remaining),max(0,$advance)),'cashPayablePaise'=>max(0,$remaining-$advance),'month'=>$month,'periodStart'=>$period['start'],'periodEnd'=>$period['end'],'calendarDays'=>$days,'accruedDays'=>count($rows),'presentShifts'=>$present,'absentShifts'=>$absent,'grossPaise'=>$gross,'absenceDeductionPaise'=>$absence,'netPaise'=>$net,'paidPaise'=>$paid,'balancePaise'=>$net-$paid,'settings'=>$settings,'payments'=>$payments];
+    }
+    // Round over the entire payroll cycle before filtering dates. Assign the
+    // independent gross/deduction rounding difference only to an earning day.
+    private static function allocatePayroll(array $weights,int $gross,int $absence):array {
+        $earnedTotal=$absenceTotal=0.0;
+        $earnedRounded=$absenceRounded=0;
+        $daily=[];
+        foreach ($weights as $date=>$weight) {
+            $earnedTotal+=max(0,$weight['gross']-$weight['absence']);
+            $absenceTotal+=$weight['absence'];
+            $earned=(int)round($earnedTotal)-$earnedRounded;
+            $lost=(int)round($absenceTotal)-$absenceRounded;
+            $daily[$date]=['earnedPaise'=>$earned,'absencePaise'=>$lost,'grossPaise'=>$earned+$lost];
+            $earnedRounded+=$earned;
+            $absenceRounded+=$lost;
+        }
+        $delta=$gross-$absence-$earnedRounded;
+        if ($delta) foreach (array_reverse($daily,true) as $date=>$row) {
+            if ($weights[$date]['gross']-$weights[$date]['absence']<0.000001 || $row['earnedPaise']+$delta<0) continue;
+            $daily[$date]['earnedPaise']+=$delta;
+            $daily[$date]['grossPaise']+=$delta;
+            break;
+        }
+        return $daily;
     }
     public function financePayroll(array $months): iterable {
         foreach ($this->store->all('employees') as $employee) {
@@ -89,8 +116,8 @@ final class Employees {
                 if ($period['end']<$employee['joiningDate']||$period['start']>$this->today()) continue;
                 $attendance=$this->attendance($employee,$month);
                 if (!$attendance) continue;
-                $payroll=$this->payroll($employee,$month,$attendance);
-                yield ['employee'=>$employee['_id'],'name'=>$employee['name']]+$payroll;
+                $payroll=$this->payroll($employee,$month,$attendance,finance:true);
+                yield ['employee'=>$employee['_id'],'name'=>$employee['name'],'attendance'=>$attendance]+$payroll;
             }
         }
     }

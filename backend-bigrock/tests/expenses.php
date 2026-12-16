@@ -7,6 +7,7 @@ final class ExpenseMemoryStore extends OMT\Store {
  public function get(string $name,string $id):?array{return $this->records[$name][$id]??null;}
  public function put(string $name,array $row,bool $insert=false):array{$row['_id']??=bin2hex(random_bytes(12));if($insert)$row['createdAt']??=gmdate(DATE_ATOM);return $this->records[$name][$row['_id']]=$row;}
  public function transaction(callable $fn):mixed{$before=$this->records;try{return $fn($this);}catch(Throwable $e){$this->records=$before;throw $e;}}
+ public function prepareCollections(array $names):void{}
  public function prepareExpenseCollection():void{$this->prepares++;}
  public function prepareExpenseCategoryCollection():void{}
  public function queue(string $key,array $payload):void{throw new RuntimeException('Expenses must never queue messages');}

@@ -1,0 +1,146 @@
+<?php
+declare(strict_types=1);
+namespace OMT;
+require_once __DIR__.'/website-checkout.php';
+require_once __DIR__.'/announcement-parts.php';
+
+final class WebsiteFulfillment {
+    public function __construct(private Store $store, private array $settings, private ?\DateTimeImmutable $clock=null) {}
+    private function now():\DateTimeImmutable {
+        return ($this->clock??new \DateTimeImmutable())->setTimezone(new \DateTimeZone('Asia/Kolkata'));
+    }
+    private function admin():string {
+        $phone=$this->settings['websiteCheckout']['adminPhone']??'';
+        return is_string($phone)&&preg_match('/^91[6-9]\d{9}$/D',$phone)?$phone:'';
+    }
+    // Internal only. Identity must come from the verified guest session, never request fields.
+    public function reserve(array $body,array $identity,string $attempt):array {
+        if (!$this->admin() || !preg_match('/^[a-f0-9]{32}$/D',$attempt)
+            || !preg_match('/^91[6-9]\d{9}$/D',$identity['phone']??'')
+            || ($identity['verifiedUntil']??0)<=$this->now()->getTimestamp() || ($body['consent']??false)!==true
+            || !is_string($body['customerName']??null) || !trim($body['customerName']) || strlen($body['customerName'])>160)
+            throw new HttpError(403,'Verified guest and notification consent required.');
+        return $this->store->transaction(function()use($body,$identity,$attempt){
+            $checkout=new WebsiteCheckout($this->store,$this->now());
+            if (!$checkout->settings(false)[1]['data']['enabled']) throw new HttpError(403,'Ordering is off.');
+            $id=substr(hash('sha256','web:'.$identity['phone'].':'.$attempt),0,24);
+            $prior=$this->store->get('websiteorders',$id);
+            if ($prior) {
+                if (($prior['quote']['digest']??null)!==($body['digest']??'')) throw new HttpError(409,'Attempt already used.');
+                return $prior;
+            }
+            $q=$checkout->quote($body)[1]['data'];
+            if ($q['digest']!==($body['digest']??null)) throw new HttpError(409,'Refresh price and delivery details.');
+            $expires=min($this->now()->getTimestamp()+600,(new \DateTimeImmutable($this->now()->format('Y-m-d').' '.$q['cutoff'],new \DateTimeZone('Asia/Kolkata')))->getTimestamp());
+            $order=['_id'=>$id,'channel'=>'web-prepaid','quote'=>$q,'items'=>$q['items'],'orderDate'=>$q['date'],'serviceDate'=>$q['date'],
+                'customerName'=>trim($body['customerName']),'mobileNumber'=>$identity['phone'],'consent'=>true,'deliveryAddress'=>$body['deliveryAddress'],
+                'gps'=>only($body['gps'],['lat','lng','timestamp','accuracy']),'totalAmount'=>$q['totalPaise']/100,
+                'paymentStatus'=>'Pending','orderStatus'=>'Pending','expires'=>$expires,'history'=>[]];
+            $this->payload($order,'admin');
+            $this->payload($order,'confirmed');
+            return $this->store->put('websiteorders',$order,true);
+        });
+    }
+    // Only the server-side provider adapter can bind a created gateway order.
+    public function bind(string $id,array $gateway):void {
+        $this->store->transaction(function()use($id,$gateway){
+            $o=$this->store->get('websiteorders',$id);
+            if (($o['channel']??'')!=='web-prepaid'||$o['orderStatus']!=='Pending'||$o['expires']<=$this->now()->getTimestamp()
+                || !preg_match('/^order_[a-zA-Z0-9]+$/D',$gateway['id']??'') || ($gateway['receipt']??null)!==$id
+                || ($gateway['currency']??null)!=='INR'||($gateway['amount']??null)!==$o['quote']['totalPaise']
+                || ($gateway['notes']['purpose']??null)!=='website-order'
+                || ($o['gatewayOrder']??$gateway['id'])!==$gateway['id']
+                || $this->store->first('websiteorders',fn($r)=>($r['gatewayOrder']??null)===$gateway['id']&&$r['_id']!==$id))
+                throw new HttpError(409,'Invalid payment binding.');
+            $this->store->put('websiteorders',$o+['gatewayOrder'=>$gateway['id']]);
+        });
+    }
+    public function webhook(string $raw,array $headers):array {
+        $config=$this->settings['websiteCheckout']??[];
+        $secret=$config['webhookSecret']??'';
+        if (strlen($secret)<16||empty($config['accountId'])) throw new HttpError(503,'Website payment verification unavailable.');
+        if (!hash_equals(hash_hmac('sha256',$raw,$secret),$headers['x-razorpay-signature']??'')) throw new HttpError(401,'Invalid signature.');
+        $event=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+        if (($event['account_id']??null)!==$config['accountId']) throw new HttpError(403,'Merchant mismatch.');
+        if (($event['event']??'')!=='payment.captured') return success(['ignored'=>true]);
+        $p=$event['payload']['payment']['entity']??[];
+        return $this->store->transaction(function()use($p,$event){
+            $o=$this->store->first('websiteorders',fn($r)=>($r['channel']??'')==='web-prepaid'&&isset($r['gatewayOrder'])&&$r['gatewayOrder']===($p['order_id']??null));
+            if (!$o||($p['currency']??'')!=='INR'||($p['amount']??null)!==$o['quote']['totalPaise']||($p['captured']??false)!==true
+                || ($p['status']??'')!=='captured'||!preg_match('/^pay_[a-zA-Z0-9]+$/D',$p['id']??'')||!is_int($event['created_at']??null))
+                throw new HttpError(409,'Unmatched website capture.');
+            if (($o['capture']['id']??null)===$p['id']) return success(['duplicate'=>true]);
+            if (isset($o['capture'])||$this->store->first('websiteorders',fn($r)=>($r['capture']['id']??null)===$p['id']))
+                throw new HttpError(409,'Payment needs review.');
+            $o['capture']=only($p,['id','amount','fee','tax','order_id'])+['at'=>gmdate(DATE_ATOM,$event['created_at'])];
+            $late=$o['expires']<=$this->now()->getTimestamp()||$o['orderStatus']!=='Pending';
+            $o['paymentStatus']='Paid';
+            $o['orderStatus']=$late?'Payment Review':'Confirmed';
+            $o['history'][]=['status'=>$o['orderStatus'],'at'=>$this->now()->format(DATE_ATOM),'source'=>'razorpay'];
+            if (!$late) {
+                $this->enqueue($o,'confirmed');
+                $this->enqueue($o,'admin');
+            }
+            $this->store->put('websiteorders',$o);
+            return success(['review'=>$late]);
+        });
+    }
+    private function payload(array $o,string $kind):array {
+        $q=$o['quote'];
+        $items=implode(', ',array_map(fn($line)=>$line['quantity'].' x '.$line['name'],$o['items']));
+        $window=$q['from'].' - '.$q['by'].' IST';
+        $amount=number_format(($o['capture']['amount']??$q['totalPaise'])/100,2,'.','');
+        $name=$o['customerName'];$id=$o['_id'];$day=$o['serviceDate'];$meal=$q['meal'];$address=$o['deliveryAddress'];
+        $map='https://www.google.com/maps/search/?api=1&query='.$o['gps']['lat'].','.$o['gps']['lng'];
+        [$template,$language,$params]=match($kind){
+            'admin'=>['om_admin_new_online_order','en_US',[$id,$name,$o['mobileNumber'],$day,$meal,$items,$window,$amount,$q['areaName'],$address,$map]],
+            'confirmed'=>['om_online_order_confirmation','en_US',[$name,$id,$day,$meal,$items,$window,$amount,$address]],
+            'delivered'=>['om_tiffin_delivered','en_GB',[$name,$meal,$day]],
+            'out'=>['om_tiffin_out_for_delivery','en_GB',[$name,$meal,$day]]
+        };
+        $params=array_map([AnnouncementParts::class,'parameter'],$params);
+        if (in_array('',$params,true)||AnnouncementParts::length(implode('',$params))>640) throw new HttpError(422,'Order details exceed notification space.');
+        $components=[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>$v],$params)]];
+        if ($kind==='admin') foreach (['out','delivered'] as $index=>$action) {
+            $components[]=['type'=>'button','sub_type'=>'quick_reply','index'=>(string)$index,
+                'parameters'=>[['type'=>'payload','payload'=>'web:'.$id.':'.$action.':'.bin2hex(random_bytes(16))]]];
+        }
+        return ['kind'=>'website-order','documentId'=>$id,'notice'=>$kind,'to'=>$kind==='admin'?$this->admin():$o['mobileNumber'],
+            'templateName'=>$template,'languageCode'=>$language,'components'=>$components];
+    }
+    private function enqueue(array &$o,string $kind):void {
+        $payload=$this->payload($o,$kind);
+        $o['notices'][$kind]=['status'=>'pending'];
+        if ($kind==='admin') foreach (array_slice($payload['components'],1) as $button) {
+            $o['actions'][]=hash('sha256',$button['parameters'][0]['payload']);
+        }
+        $this->store->queue('web:'.$o['_id'].':'.$kind,$payload);
+    }
+    public function eligible(array $payload):bool {
+        $o=$this->store->get('websiteorders',$payload['documentId']);
+        return ($o['channel']??'')==='web-prepaid'&&isset($o['capture'])&&$o['paymentStatus']==='Paid'
+            &&($o['notices'][$payload['notice']]['status']??null)==='pending'
+            && !empty($payload['to']) && ($payload['notice']==='admin'?$this->admin()=== $payload['to']:($o['consent']&&$o['mobileNumber']===$payload['to']));
+    }
+    public function button(string $sender,string $context,string $button):void {
+        if (!$this->admin()||$sender!==$this->admin()||!preg_match('/^web:([0-9a-f]{24}):(out|delivered):[a-f0-9]{32}$/D',$button,$m)) return;
+        $o=$this->store->get('websiteorders',$m[1]);
+        if (!$context||($o['notices']['admin']['messageId']??null)!==$context||!in_array(hash('sha256',$button),$o['actions']??[],true)) return;
+        try { $this->transition($m[1],$m[2]==='out'?'Out for Delivery':'Delivered','whatsapp'); }
+        catch (HttpError $e) { if ($e->status!==409) throw $e; }
+    }
+    public function transition(string $id,string $next,string $actor):array {
+        return $this->store->transaction(function()use($id,$next,$actor){
+            $o=$this->store->get('websiteorders',$id);
+            if (($o['channel']??'')!=='web-prepaid'||$o['paymentStatus']!=='Paid'||empty($o['capture']['id'])
+                ||$o['serviceDate']!==$this->now()->format('Y-m-d')||!in_array($o['orderStatus'],['Confirmed','Out for Delivery'],true)
+                ||!in_array($next,['Out for Delivery','Delivered'],true)||$o['orderStatus']===$next)
+                throw new HttpError(409,'Order is not eligible for this delivery action.');
+            $o['orderStatus']=$next;
+            $o['history'][]=['status'=>$next,'at'=>$this->now()->format(DATE_ATOM),'source'=>$actor];
+            if ($next==='Delivered') $o['deliveredAt']=$this->now()->format(DATE_ATOM);
+            if ($o['consent']) $this->enqueue($o,$next==='Delivered'?'delivered':'out');
+            return success($this->store->put('websiteorders',$o));
+        });
+    }
+}

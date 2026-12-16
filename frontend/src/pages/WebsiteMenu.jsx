@@ -17,7 +17,7 @@ const emptyForm = {
   name: "",
   description: "",
   price: "",
-  mealType: "Lunch",
+  itemKind: "tiffin", mealType: "Lunch",
   isAvailable: true,
   sortOrder: 0,
 };
@@ -90,7 +90,7 @@ export default function WebsiteMenu() {
       name,
       description: form.description.trim(),
       price,
-      mealType: form.mealType,
+      itemKind: form.itemKind, mealType: form.mealType,
       isAvailable: Boolean(form.isAvailable),
       sortOrder,
     };
@@ -126,7 +126,7 @@ export default function WebsiteMenu() {
         item.price !== undefined && item.price !== null
           ? String(item.price)
           : "",
-      mealType: item.mealType || "Lunch",
+      itemKind: item.itemKind || "tiffin", mealType: item.mealType || "Lunch",
       isAvailable: Boolean(item.isAvailable),
       sortOrder:
         item.sortOrder !== undefined && item.sortOrder !== null
@@ -262,6 +262,11 @@ export default function WebsiteMenu() {
                 className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
             </div>
+            <label className="text-sm font-bold">Item type
+              <select name="itemKind" value={form.itemKind} onChange={handleChange} className="block w-full rounded-xl border px-4 py-3">
+                <option value="tiffin">Tiffin</option><option value="extra">Extra</option>
+              </select>
+            </label>
             {/* Meal Type */}
             <div>
               <label className="mb-2 block text-sm font-bold text-slate-700">

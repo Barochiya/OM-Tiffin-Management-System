@@ -61,7 +61,8 @@ export default function OperationalStatus({ area }) {
       <p className="text-sm text-slate-600">Active-copy retention is {data.retentionDays} days.</p>
       <dl className="grid gap-2 sm:grid-cols-2">
         {[
-          ["Daily cleanup", schedulerLabels[data.cleanup?.schedulerState ?? "unknown"]],
+          ["Status measured", formatDate(data.cleanup?.observedAt)],
+          ["Daily cleanup", data.cleanup?.stale ? "Stale · schedule unverified" : schedulerLabels[data.cleanup?.schedulerState ?? "unknown"]],
           ["Last successful run", formatDate(data.cleanup?.lastSuccessfulAt)],
           ["Next scheduled run", formatDate(data.cleanup?.nextScheduledAt)],
           ["PDF copies removed", data.cleanup?.deletedFiles == null ? "Unavailable" : formatCount.format(data.cleanup.deletedFiles)],
@@ -77,7 +78,7 @@ export default function OperationalStatus({ area }) {
           ["Total", formatBytes(data.cleanup.quota.limitBytes)],
           ["Used", formatBytes(data.cleanup.quota.usedBytes) + " (" + data.cleanup.quota.usedPercent + "%)"],
           ["Available", formatBytes(data.cleanup.quota.remainingBytes)],
-          ["Measured", formatDate(data.cleanup.observedAt)],
+          ["BigRock cPanel · last verified", formatDate(data.cleanup.quotaObservedAt || data.cleanup.observedAt)],
         ].map(([name, value]) => <div key={name} className="rounded-lg bg-slate-50 p-3">
           <dt className="text-sm text-slate-600">{name}</dt>
           <dd className="break-words font-semibold text-slate-900">{value}</dd>

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/announcement-parts.php';
 final class ReadModels {
     public function __construct(private readonly Store $store){}
     public function hydrate(string $collection,array $doc):array {
@@ -135,7 +136,7 @@ final class ReadModels {
         return success(array_map(fn($d)=>$this->populate($d,'customer','tiffins'),$items));
     }
     public function announcements(string $customer):array {
-        $items=sorted($this->store->find('announcementdeliveries',fn($d)=>($d['customer']===$customer
+        $items=sorted(array_filter(AnnouncementParts::consolidate($this->store->all('announcementdeliveries')),fn($d)=>($d['customer']===$customer
             || in_array($customer,$d['customerIds']??[],true))&&in_array($d['status'],['delivered','read'],true)),['createdAt'=>-1]);
         return success(array_map(fn($d)=>only($d,explode(' ','title message templateName status whatsappMessageId sentAt deliveredAt readAt createdAt updatedAt')),$items));
     }

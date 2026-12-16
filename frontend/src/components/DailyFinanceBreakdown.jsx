@@ -4,7 +4,7 @@ import {Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, To
 const fields=[
   ['breakfastQty','Breakfast'],['lunchQty','Lunch'],['dinnerQty','Dinner'],['totalQty','Total Tiffins'],
   ['businessRevenuePaise','Business Earnings'],['unbilledRevenuePaise','Pending Bill Generation'],
-  ['paymentReceivedPaise','Payment Received'],['expensePaise','Operating Expenses'],['cashOutflowPaise','Cash Outflow'],
+  ['paymentReceivedPaise','Payment Received'],['salaryExpensePaise','Worker Salary'],['expensePaise','Operating Expenses'],['cashOutflowPaise','Cash Outflow'],
   ['operatingResultPaise','Estimated Profit / Loss'],['cashResultPaise','Cash Surplus / Deficit'],
 ];
 const count=value=>Number(value??0).toLocaleString('en-IN');
@@ -15,9 +15,21 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
   const [page,setPage]=useState(0);
   const rows=daily.slice(page*pageSize,(page+1)*pageSize);
   const elapsed=daily.filter(row=>row.date<=today);
+  const workers=new Map();
+  for(const entry of entries){
+    if(!entry.payroll?.states)continue;
+    if(!workers.has(entry.date))workers.set(entry.date,[]);
+    workers.get(entry.date).push(entry);
+  }
   const costsByDay=new Map();
   for(const entry of entries){
-    if(!entry.recognizedOn||entry.status!=='active')continue;
+    if(entry.status!=='active')continue;
+    for(const [date,amount] of Object.entries(entry.allocations??{})){
+      const categories=costsByDay.get(date)??new Map();
+      categories.set(entry._id,{name:entry.categoryName+(entry.provisional?' (estimate)':' (allocated)'),amount});
+      costsByDay.set(date,categories);
+    }
+    if(!entry.recognizedOn)continue;
     const categories=costsByDay.get(entry.recognizedOn)??new Map();
     const category=categories.get(entry.category)??{name:entry.categoryName,amount:0};
     category.amount+=entry.amountPaise;
@@ -75,13 +87,16 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
         </table>
       </div>
       <div className="divide-y border-t px-4" aria-label="Daily earnings and expense sources">
-        {rows.filter(row=>row.businessRevenuePaise||row.expensePaise||row.totalQty||row.walkInOrders).map(row=>
+        {rows.filter(row=>row.salaryRows||row.businessRevenuePaise||row.expensePaise||row.totalQty||row.walkInOrders).map(row=>
           <details key={row.date} className="py-2">
             <summary className="cursor-pointer py-2 text-sm font-semibold">{dayLabel(row.date)} · Earnings and expense sources</summary>
             <div className="grid gap-4 py-2 text-sm md:grid-cols-2">
               <dl className="space-y-2">
                 {[
                   ['Regular Tiffin · '+count(row.regularQty)+' meals',row.liveRevenuePaise],
+                  ['Website meals ('+count(row.websiteQty)+')',row.websiteRevenuePaise||0],
+                  ['Website collections',row.websiteReceiptsPaise||0],
+                  ['Website advance change',row.websiteAdvanceChangePaise||0],
                   ['Walk-in · '+count(row.walkInQty)+' recorded meals',row.walkInRevenuePaise],
                   ['PG daily earnings',row.pgRevenuePaise],
                   ['Business earnings',row.businessRevenuePaise],
@@ -91,6 +106,13 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
               <dl className="space-y-2">
                 {[...(costsByDay.get(row.date)?.values()??[]),{name:'Daily operating expenses',amount:row.expensePaise}].map(({name,amount},index)=><div key={index} className="flex flex-wrap justify-between gap-x-3"><dt>{name}</dt><dd className="font-semibold">{money(amount)}</dd></div>)}
               </dl>
+              {workers.has(row.date)&&<div className="md:col-span-2">
+                <h4 className="font-semibold">Worker Salary · Automatic · Employee Payroll</h4>
+                {workers.get(row.date).map(({_id,title,payroll:p,amountPaise})=><p key={_id} className="py-1">
+                  <a className="underline" href={'/employees?employee='+p.employee}>{title}</a> · {p.periodStart} to {p.periodEnd} · {Object.entries(p.states).map(([shift,state])=>shift+' '+state).join(' / ')}
+                  {' · Gross '}{money(p.grossPaise)} · Absence {money(p.absencePaise)} · Earned <strong>{money(amountPaise)}</strong>{!p.deductAbsence?' · Absence deduction disabled':''}
+                </p>)}
+              </div>}
             </div>
           </details>
         )}

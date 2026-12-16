@@ -1,3 +1,5 @@
+import ExpenseReceipt from '../components/ExpenseReceipt';
+import ExpenseEvidence from '../components/ExpenseEvidence';
 import './daily-expenses.css';
 import {useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
 import {Plus,ReceiptText,Download,RefreshCw,Pencil,X} from 'lucide-react';
@@ -34,7 +36,7 @@ function EvidenceWarning({count,label,description,records,getKey,renderRecord}){
 
 function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
  const dialog=useRef(null),titleId=useId(),inFlight=useRef(false),request=useRef(null);
- const [form,setForm]=useState(()=>({date:entry?.date || (month===getBusinessDate().slice(0,7)?getBusinessDate():month+'-01'),amount:entry?String(entry.amountPaise/100):'',title:entry?.title || '',category:entry?.category || '',subcategory:entry?.subcategory || '',paymentMethod:entry?.paymentMethod || 'Cash',paymentStatus:entry?(entry.paymentStatus || 'unknown'):'paid',paymentDate:entry?.paymentDate || '',expensePeriod:entry?.expensePeriod || '',quantity:entry?.quantity || '',unit:entry?.unit || '',supplier:entry?.supplier || '',reference:entry?.reference || '',note:entry?.note || '',reason:''}));
+ const [form,setForm]=useState(()=>({date:entry?.date || (month===getBusinessDate().slice(0,7)?getBusinessDate():month+'-01'),amount:entry?String((entry.sourceAmountPaise??entry.amountPaise)/100):'',title:entry?.title || '',category:entry?.category || '',subcategory:entry?.subcategory || '',paymentMethod:entry?.paymentMethod || 'Cash',paymentStatus:entry?(entry.paymentStatus || 'unknown'):'paid',paymentDate:entry?.paymentDate || '',allocation:entry?.provisional?'estimate':entry?.allocationFrom?'daily':'period',allocationFrom:entry?.allocationFrom||'',allocationTo:entry?.allocationTo||'',businessUse:entry?.businessUse||'unallocated',expensePeriod:entry?.expensePeriod || '',quantity:entry?.quantity || '',unit:entry?.unit || '',supplier:entry?.supplier || '',reference:entry?.reference || '',note:entry?.note || '',reason:''}));
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{const element=dialog.current,opener=document.activeElement;element.showModal();return()=>{element.close();if(opener?.isConnected)opener.focus();};},[]);
  const items=catalog?.items || [];
@@ -46,8 +48,8 @@ function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
  const change=event=>{
   const {name,value}=event.target;
   setForm(previous=>name==='category'
-   ? {...previous,category:value,subcategory:value==='vegetables'&&items.some(item=>item.id===vegetableDefault&&item.active)?vegetableDefault:''}
-   : {...previous,[name]:value,...(name==='paymentStatus'&&value!=='paid'?{paymentDate:''}:{})});
+   ? {...previous,category:value,allocation:'period',subcategory:value==='vegetables'&&items.some(item=>item.id===vegetableDefault&&item.active)?vegetableDefault:''}
+   : {...previous,[name]:value,...(name==='expensePeriod'?{allocationFrom:'',allocationTo:'',allocation:'period'}:{}),...(name==='allocation'&&value==='estimate'?{paymentStatus:'unpaid',paymentDate:''}:{}),...(name==='paymentStatus'&&value!=='paid'?{paymentDate:''}:{})});
  };
  const submit=async event=>{
   event.preventDefault();if(inFlight.current)return;inFlight.current=true;setBusy(true);setError('');
@@ -82,6 +84,14 @@ function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
       <label className="text-sm font-semibold">Unit<select name="unit" value={form.unit} onChange={change} required={!!form.quantity} className={field}><option value="">Choose unit</option>{Object.entries(units).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
       {Number(form.amount)>0&&Number(form.quantity)>0&&form.unit&&<p className="text-sm sm:col-span-2">Recorded unit cost {money(Number(form.amount)*100/Number(form.quantity))} per {units[form.unit].toLowerCase()}</p>}
       <label className="text-sm font-semibold">Expense month<input type="month" name="expensePeriod" value={form.expensePeriod} onChange={change} min="2000-01" max={getBusinessDate().slice(0,7)} className={field}/></label>
+      <label className="text-sm font-semibold">Cost attribution<select className={field} name="businessUse" value={form.businessUse} onChange={change}><option value="unallocated">Shared or unknown</option><option value="tiffin">Tiffin only</option><option value="pg">PG only</option></select></label>
+      {form.expensePeriod&&['rent','electricity','communication'].includes(form.category)&&<>
+       <label className="text-sm font-semibold">Recognition<select name="allocation" className={field} onChange={change} value={form.allocation}><option value="period">Full month adjustment</option><option value="daily">Daily allocation</option>{form.category==='electricity'&&<option value="estimate">Provisional daily estimate</option>}</select></label>
+       {form.allocation!=='period'&&<>
+        <p className="text-sm sm:col-span-2">Leave coverage dates blank for the whole month. Correct the estimate to daily allocation when the actual bill arrives.</p>
+        {['From','To'].map(label=><label key={label} className="text-sm font-semibold">Coverage {label}<input type="date" name={'allocation'+label} value={form['allocation'+label]} onChange={change} className={field}/></label>)}
+       </>}
+      </>}
       <label className="text-sm font-semibold">Payment status<select name="paymentStatus" value={form.paymentStatus} onChange={change} className={field}><option value="paid">Paid</option><option value="unpaid">Unpaid</option>{entry&&<option value="unknown">Payment unverified</option>}</select></label>
       {form.paymentStatus==='paid'&&<><label className="text-sm font-semibold">Actual payment date<input type="date" name="paymentDate" value={form.paymentDate} onChange={change} max={getBusinessDate()} className={field}/><span className="text-xs font-normal text-slate-600">Defaults to the expense date.</span></label><label className="text-sm font-semibold">Paid through<select name="paymentMethod" value={form.paymentMethod} onChange={change} className={field}><option>Cash</option><option>UPI</option><option>Bank</option></select></label></>}
       <label className="text-sm font-semibold">Supplier<input name="supplier" value={form.supplier} onChange={change} maxLength={100} className={field}/></label>
@@ -115,7 +125,7 @@ export default function DailyExpenses(){
   catch(failure){if(current===version.current&&!quiet)setError(failure.response?.data?.message || 'Unable to load this month. Please retry.');}
   finally{if(current===version.current&&!quiet){foreground.current=false;setLoading(false);}}
  },[filters]);
- useEffect(()=>{load();let running=false;const refresh=async()=>{if(document.hidden||running)return;running=true;try{await load({quiet:true});}finally{running=false;}};const timer=setInterval(refresh,30000);window.addEventListener('focus',refresh);return()=>{version.current++;clearInterval(timer);window.removeEventListener('focus',refresh);};},[load]);
+ useEffect(()=>{load();let running=false;const refresh=async()=>{if(document.hidden||running)return;running=true;try{await load({quiet:true});}finally{running=false;}};const notify=event=>{if(event.key==='omt-payroll-update')refresh();};window.addEventListener('storage',notify);const timer=setInterval(refresh,30000);window.addEventListener('focus',refresh);return()=>{version.current++;clearInterval(timer);window.removeEventListener('storage',notify);window.removeEventListener('focus',refresh);};},[load]);
  const updateCatalog=useCallback(next=>setCatalog(current=>!current||next.revision>=current.revision?next:current),[]);
  const loadCatalog=useCallback(async()=>{
   try{updateCatalog((await getExpenseCategories()).data);}
@@ -202,7 +212,18 @@ export default function DailyExpenses(){
   {report?.dateRange&&<p className="text-sm text-slate-700">Activity dates {report.dateRange.from} through {report.dateRange.to} (IST). Invoices and linked receipts use {report.label}. Outstanding receivables reflect current balances. Operating profit uses recorded costs.</p>}
   <section aria-label="Finance overview">
     <MetricCards items={metrics}/>
+    {report&&<section className="mt-3 rounded-xl bg-white p-4 text-sm">
+      <h3 className="font-bold">Operating margin {summary.marginPercent==null?'N/A':summary.marginPercent+'%'}</h3>
+      {!!summary.estimatedPaise&&<p>Includes provisional costs of {money(summary.estimatedPaise)}</p>}
+      <h3 className="mt-3 font-bold">Tiffin economics · {summary.totalQty} recorded meals</h3>
+      <dl className="mt-2 grid gap-2 sm:grid-cols-3">
+       {[['Earned revenue','tiffinRevenuePaise'],['Assigned costs','tiffinCostPaise'],['Profit','tiffinProfitPaise'],['Revenue per meal','averageRevenuePaise'],['Cost per meal','averageCostPaise'],['Profit per meal','averageProfitPaise']].map(([label,key])=><div key={key}><dt>{label}</dt><dd className="font-semibold">{summary[key]==null?'N/A':money(summary[key])}</dd></div>)}
+      </dl>
+      <p>Tiffin margin {summary.tiffinMarginPercent==null?'N/A':summary.tiffinMarginPercent+'%'}. PG excluded. Unit figures require complete quantities and prices.</p>
+      {!!summary.unallocatedPaise&&<p className="text-amber-800">Unallocated costs {money(summary.unallocatedPaise)}. Cost and profit per meal need confirmed attribution.</p>}
+    </section>}
   </section>
+  {report&&<ExpenseEvidence report={report} money={money} reload={load}/>}
   <section aria-labelledby="tiffin-breakdown-heading">
     <h2 id="tiffin-breakdown-heading" className="mb-3 text-lg font-bold text-slate-900">Tiffin Breakdown</h2>
     <MetricCards items={tiffins}/>
@@ -251,7 +272,8 @@ export default function DailyExpenses(){
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
          {classification&&<span>{classification}</span>}
          {row.date&&<span>Expense date <time dateTime={row.date}>{dayLabel(row.date)}</time></span>}
-         {payroll?<span>Payroll</span>:row.paymentDate?<span>Paid <time dateTime={row.paymentDate}>{dayLabel(row.paymentDate)}</time></span>:<span>{row.paymentStatus==='unpaid'?'Unpaid':'Payment unverified'}</span>}
+         {row.source==='gateway'?<span>Provider fee</span>:row.supplierPayments?.some(p=>!p.reversedAt)?<span>See supplier balances</span>:payroll?<span>Payroll</span>:row.paymentDate?<span>Paid <time dateTime={row.paymentDate}>{dayLabel(row.paymentDate)}</time></span>:<span>{row.paymentStatus==='unpaid'?'Unpaid':'Payment unverified'}</span>}
+         {row.allocationFrom&&<span>{row.provisional?'Provisional estimate':'Daily allocation'} · {row.allocationFrom} to {row.allocationTo} · Source {money(row.sourceAmountPaise)}</span>}
          {row.expensePeriod&&<span>Period {row.expensePeriod}</span>}
          {row.quantity&&<span>{row.quantity} {row.unit}</span>}
         </div>
@@ -259,17 +281,19 @@ export default function DailyExpenses(){
        </div>
        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
         <strong className={'mr-2 text-lg tabular-nums '+(cancelled?'text-slate-500 line-through':'text-slate-900')}>{money(row.amountPaise)}</strong>
-        {!cancelled&&!payroll&&<>
+        {!cancelled&&row.source==='manual'&&!row.supplierPayments?.some(p=>!p.reversedAt)&&<>
          <button type="button" aria-label={'Correct '+row.title} onClick={()=>setSelected({mode:'edit',entry:row})} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold text-blue-700"><Pencil size={15} aria-hidden="true"/>Edit</button>
          <button type="button" aria-label={'Cancel '+row.title} onClick={()=>setSelected({mode:'cancel',entry:row})} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold text-red-700"><X size={15} aria-hidden="true"/>Cancel</button>
         </>}
        </div>
       </div>
-      {payroll?<p className="mt-3 text-sm text-slate-600">Payroll cycle {row.payroll.periodStart} through {row.payroll.periodEnd} · Payable {money(row.payroll.balancePaise)} · Settled {money(row.payroll.paidPaise)}</p>
+      {payroll?<p className="mt-3 text-sm text-slate-600">Automatic · Employee Payroll · <a className="underline" href={'/employees?employee='+row.payroll.employee}>{row.title}</a> · Cycle {row.payroll.periodStart} through {row.payroll.periodEnd}
+       {row.payroll.states ? <> · {Object.entries(row.payroll.states).map(([shift,status])=>shift+' '+status).join(' / ')} · Gross {money(row.payroll.grossPaise)} · Absence deduction {money(row.payroll.absencePaise)}{!row.payroll.deductAbsence?' · Absence deduction disabled':''}</> : <> · Cycle adjustment including salary floor · Allowance {money(row.payroll.allowancePaise)} · Deduction {money(row.payroll.deductionPaise)}</>}</p>
        :<details className="mt-3 text-sm text-slate-600">
         <summary className="cursor-pointer py-1 font-medium">Entry history ({row.history?.length||0})</summary>
         {!!row.history?.length&&<ul className="mt-2 space-y-1 wrap-anywhere">{row.history.map((event,index)=><li key={index}>{event.action} · {new Date(event.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}{event.reason?' · '+event.reason:''}</li>)}</ul>}
        </details>}
+      {row.source==='manual'&&<ExpenseReceipt row={row} reload={load}/>}
      </article>;
     })}
     {!entries.length&&<div className="p-8 text-center"><ReceiptText className="mx-auto mb-3 text-blue-400" size={32}/><h3 className="font-semibold text-slate-800">No matching expense entries</h3></div>}
@@ -291,7 +315,7 @@ function FinanceDetail({report,catalog,filters,onFilters}){
    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
     <label className="text-sm font-semibold">Category<select value={filters.category||''} onChange={event=>selection('category',event.target.value)} className={field}><option value="">All Categories</option>{items.filter(item=>item.parent===null).map(item=><option key={item.id} value={item.id}>{item.id==='vegetables'?'All Vegetables':item.name}</option>)}</select></label>
     <label className="text-sm font-semibold">Subcategory<select value={filters.subcategory||''} onChange={event=>selection('subcategory',event.target.value)} className={field}><option value="">All Subcategories</option>{items.filter(item=>item.parent&&item.parent===filters.category).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-    <label className="text-sm font-semibold">Source<select value={filters.source||''} onChange={event=>selection('source',event.target.value)} className={field}><option value="">All sources</option><option value="manual">Manual Expense</option><option value="payroll">Automatic Payroll Expense</option></select></label>
+    <label className="text-sm font-semibold">Source<select value={filters.source||''} onChange={event=>selection('source',event.target.value)} className={field}><option value="">All sources</option><option value="manual">Manual Expense</option><option value="gateway">Gateway fees</option><option value="payroll">Automatic Payroll Expense</option></select></label>
     <label className="text-sm font-semibold">Payment method<select value={filters.paymentMethod||''} onChange={event=>selection('paymentMethod',event.target.value)} className={field}><option value="">All methods</option>{['Cash','UPI','Bank','Bank transfer'].map(method=><option key={method}>{method}</option>)}</select></label>
     <label className="text-sm font-semibold">Entry status<select value={filters.status||''} onChange={event=>selection('status',event.target.value)} className={field}><option value="">All statuses</option><option value="active">Active</option><option value="cancelled">Cancelled</option></select></label>
    </div>

@@ -9,15 +9,18 @@ import {
 } from "lucide-react";
 import { useCart } from "../context/CartContext";
 import { getWebsiteSettings } from "../services/websiteSettingsService";
-import { createWebsiteOrder } from "../services/websiteOrderService";
+import api from "../services/api";
 export default function OrderDetails() {
   const navigate = useNavigate();
   const {
     cartItems,
     cartTotal,
-    clearCart,
+
   } = useCart();
   const [settingsLoading, setSettingsLoading] = useState(true);
+  const [options,setOptions]=useState(null);
+  const [area,setArea]=useState("");
+  const [gps,setGps]=useState(null);
   const [onlineOrdersEnabled, setOnlineOrdersEnabled] = useState(false);
   const [orderForm, setOrderForm] = useState({
     customerName: "",
@@ -37,6 +40,10 @@ export default function OrderDetails() {
       try {
         const response = await getWebsiteSettings();
         if (response?.success && response?.data) {
+          if(response.data.onlineOrdersEnabled===true){
+            const {data}=await api.get('/website-orders/public/options');
+            setOptions(data.data);
+          }
           setOnlineOrdersEnabled(
             response.data.onlineOrdersEnabled === true
           );
@@ -55,6 +62,20 @@ export default function OrderDetails() {
       navigate("/", { replace: true });
     }
   }, [settingsLoading, onlineOrdersEnabled, navigate]);
+  const fetchLocation=()=>{
+    setOrderError("");
+    setGps(null);
+    if(!window.isSecureContext||!navigator.geolocation){
+      setOrderError("Open this page over HTTPS on a device with location access.");
+      return;
+    }
+    const address=orderForm.deliveryAddress;
+    navigator.geolocation.getCurrentPosition(({coords,timestamp})=>{
+      setGps({area,address,lat:coords.latitude,lng:coords.longitude,accuracy:coords.accuracy,timestamp:Math.floor(timestamp/1000)});
+    },()=>setOrderError("Allow location access in your browser and retry from your delivery address."),
+      {enableHighAccuracy:true,maximumAge:0,timeout:15000});
+  };
+  const located=gps&&gps.area===area&&gps.address===orderForm.deliveryAddress;
   const handleOrderSubmit = async () => {
     setOrderMessage("");
     setOrderError("");
@@ -64,10 +85,10 @@ export default function OrderDetails() {
     }
     const customerName = orderForm.customerName.trim();
     const mobileNumber = orderForm.mobileNumber.trim();
-    const email = orderForm.email.trim();
+
     const deliveryAddress = orderForm.deliveryAddress.trim();
     const orderDate = orderForm.orderDate;
-    const specialInstructions = orderForm.specialInstructions.trim();
+
     if (!customerName) {
       setOrderError("Please enter customer name.");
       return;
@@ -94,35 +115,16 @@ export default function OrderDetails() {
     }
     try {
       setOrderSubmitting(true);
-      const response = await createWebsiteOrder({
-        customerName,
-        mobileNumber,
-        email,
-        deliveryAddress,
-        orderDate,
-        specialInstructions,
-        items: cartItems,
-        totalAmount: cartTotal,
-      });
-      if (response?.success) {
-        setPlacedOrderItems([...cartItems]);
-        setPlacedOrderTotal(cartTotal);
-        setOrderMessage(
-          `Order placed successfully. Order ID: ${
-            response.data?._id || "Created"
-          }`
-        );
-        clearCart();
-      } else {
-        setOrderError(
-          response?.message || "Unable to place order."
-        );
-      }
+      if(!located||area==='other')throw new Error('Missing location');
+      const {data}=await api.post('/website-orders/public/quote',{area,gps,deliveryAddress,orderDate,items:cartItems,version:options.version});
+      const quote=data.data;
+      setPlacedOrderItems(quote.items.map(item=>({...item,menuItemId:item.id,price:item.unitPaise/100,mealType:quote.meal})));
+      setPlacedOrderTotal(quote.totalPaise/100);
+      setOrderMessage(quote.date+' · '+quote.meal+' '+quote.from+'–'+quote.by+' · Items ₹'+(quote.subtotalPaise/100).toFixed(2)+' · Delivery ₹'+(quote.feePaise/100).toFixed(2)+' · Total ₹'+(quote.totalPaise/100).toFixed(2)+'. Quote only. Checkout is unavailable. No order or payment was created.');
     } catch (error) {
-      console.error("Website Order Submit Error:", error);
       setOrderError(
         error?.response?.data?.message ||
-          "Unable to place order. Please try again."
+          "Unable to verify quote. Please try again."
       );
     } finally {
       setOrderSubmitting(false);
@@ -194,11 +196,10 @@ export default function OrderDetails() {
                 Order Details
               </p>
               <h1 className="mt-2 text-3xl font-black text-slate-900 sm:text-4xl">
-                Complete Your Order
+                Review delivery availability
               </h1>
               <p className="mt-3 text-slate-600">
-                Please provide your delivery details to place your
-                tiffin order.
+                Quotes only. Prepaid orders are currently unavailable.
               </p>
             </div>
             {orderMessage && (
@@ -208,7 +209,7 @@ export default function OrderDetails() {
                   className="mt-0.5 shrink-0"
                 />
                 <div className="font-semibold">
-                  {orderMessage}
+                  {orderMessage}<button className="block underline" onClick={()=>setOrderMessage("")}>Edit details</button>
                 </div>
               </div>
             )}
@@ -291,7 +292,7 @@ export default function OrderDetails() {
                     >
                       Order Date *
                     </label>
-                    <input
+                    <input min={options?.today} max={options?.tomorrow}
                       id="website-order-date"
                       type="date"
                       value={orderForm.orderDate}
@@ -304,27 +305,35 @@ export default function OrderDetails() {
                       className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
-                  <div className="md:col-span-2">
+                  <label className="md:col-span-2 font-bold">Delivery Area *
+                    <select className="mt-2 w-full rounded-xl border p-3" value={area} onChange={event=>{setArea(event.target.value);setGps(null);setOrderForm(prev=>({...prev,deliveryAddress:''}));}}>
+                      <option value="">Choose area</option>
+                      {options?.areas?.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+                      <option value="other">Other Area</option>
+                    </select>
+                  </label>
+                  {area==='other'&&<p role="alert">Delivery is unavailable in this area.</p>}
+                  {area&&area!=='other'&&<div className="md:col-span-2">
                     <label
                       htmlFor="website-order-address"
                       className="mb-2 block text-sm font-bold text-slate-700"
                     >
-                      Delivery Address *
+                      Full Delivery Address *
                     </label>
                     <textarea
                       id="website-order-address"
                       rows={3}
                       value={orderForm.deliveryAddress}
                       onChange={(event) =>
-                        setOrderForm((prev) => ({
-                          ...prev,
-                          deliveryAddress: event.target.value,
-                        }))
+                        {setGps(null);setOrderForm(prev=>({...prev,deliveryAddress:event.target.value}));}
                       }
-                      placeholder="Enter complete delivery address"
+                      placeholder="Flat, building, road, society and landmark"
                       className="w-full resize-y rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     />
-                  </div>
+                    <p className="my-2 text-sm">Fetch your location at the delivery address to verify coverage.</p>
+                    <button type="button" disabled={!orderForm.deliveryAddress.trim()} onClick={fetchLocation} className="rounded-xl border p-3 font-bold disabled:opacity-50">Fetch Current Location *</button>
+                    {located&&<p>Location captured · accuracy {Math.ceil(gps.accuracy)} m</p>}
+                  </div>}
                   <div className="md:col-span-2">
                     <label
                       htmlFor="website-order-instructions"
@@ -351,7 +360,7 @@ export default function OrderDetails() {
                   <button
                     type="button"
                     onClick={handleOrderSubmit}
-                    disabled={orderSubmitting}
+                    disabled={orderSubmitting||!located}
                     className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-7 py-3.5 font-black text-white shadow-lg transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {orderSubmitting && (
@@ -362,7 +371,7 @@ export default function OrderDetails() {
                     )}
                     {orderSubmitting
                       ? "Processing..."
-                      : "Place Order"}
+                      : "Review quote"}
                   </button>
                 </div>
               </>
@@ -397,7 +406,7 @@ export default function OrderDetails() {
                     {(
                       Number(item.price) *
                       Number(item.quantity)
-                    ).toFixed(0)}
+                    ).toFixed(2)}
                   </p>
                 </div>
               ))}
@@ -407,7 +416,7 @@ export default function OrderDetails() {
                 Total
               </span>
               <span className="text-2xl font-black text-blue-700">
-                ₹{(orderMessage ? placedOrderTotal : cartTotal).toFixed(0)}
+                ₹{(orderMessage ? placedOrderTotal : cartTotal).toFixed(2)}
               </span>
             </div>
           </aside>

@@ -36,7 +36,12 @@ function denied(callable $call,int $status):void {
     throw new RuntimeException('Expected rejection');
 }
 $s=new AnnouncementStore();
-$a=new OMT\Announcements($s,str_repeat('s',64));
+$lookup=static function(string $name):array {
+    $n=match($name){'om_tiffin_holiday_notice','om_tiffin_todays_menu'=>4,'om_tiffin_delivery_delay'=>3,default=>2};
+    return ['name'=>$name,'status'=>'APPROVED','language'=>'en_GB','components'=>[
+        ['type'=>'BODY','text'=>implode(' ',array_map(fn($i)=>'{{'.$i.'}}',range(1,$n)))],['type'=>'FOOTER','text'=>'OM']]];
+};
+$a=new OMT\Announcements($s,str_repeat('s',64),$lookup);
 $create=fn($name,$meal,$phone,$status='Active',$extra=[])=>$s->put('tiffins',[
     'customerName'=>$name,'mealType'=>$meal,'phone'=>$phone,'status'=>$status,...$extra],true);
 $lunch=$create('Lunch','Lunch','9000000011');
@@ -85,3 +90,30 @@ foreach ($templates as $type=>$template) {
 $s->put('bills',['customer'=>$lunch['_id'],'pendingAmount'=>80,'createdAt'=>'2026-12-10'],true);
 check($a->reminders()[1]['data']['queued']===1,'Existing payment reminder behavior must work');
 echo "PASS announcement audiences, masked previews, stale confirmation, duplicate protection, portal visibility and existing templates. Synthetic only.\n";
+
+foreach (['Short','0',str_repeat("ગુજરાતી नमस्ते 👨‍👩‍👧‍👦 Hello *menu* https://example.org/today.\n",100),str_repeat('हिन्दी ',110),str_repeat("large paragraph. ",290)] as $text) {
+    $body=['templateType'=>'service','audience'=>'active','message'=>$text];
+    $view=$a->preview($body,'admin')[1]['data'];
+    $start=count($s->events);
+    $req=$body+['confirmation'=>$view['confirmation']];
+    $a->sendConfirmed($req,'admin');
+    $a->sendConfirmed($req,'admin');
+    $events=array_slice(array_values($s->events),$start);
+    check(count($events)===count($view['parts']),'part count');
+    $rows=[];
+    foreach ($events as $index=>$event) {
+        $row=$s->get('announcementdeliveries',$event['documentId']);
+        check($row['previousPart']===($rows[$index-1]['_id']??null),'sequential dependency');
+        $rows[]=$row;
+        $sent=$event['components'][0]['parameters'][1]['text'];
+        check($sent===$view['parts'][$index]&&OMT\AnnouncementParts::length($sent)<=1024&&preg_match('//u',$sent),'invalid parameter');
+    }
+    check($rows[0]['message']===$text,'lossless original');
+    check(preg_replace('/\s/u','',implode('',$view['parts']))===preg_replace('/\s/u','',$text),'split lost text');
+    if (strlen($text)>3000) check(count($rows)>1,'missing split');
+    $rows[0]['status']='failed';
+    $summary=OMT\AnnouncementParts::consolidate($rows);
+    check(count($summary)===1&&$summary[0]['status']==='failed','bad aggregate');
+}
+denied(fn()=>(new OMT\Announcements($s,str_repeat('x',64)))->preview($body,'admin'),503);
+echo "PASS long Unicode, English, Gujarati, Hindi, emoji, links, parts, failed aggregation and approval guard.\n";

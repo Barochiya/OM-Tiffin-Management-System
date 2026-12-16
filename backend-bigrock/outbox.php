@@ -75,6 +75,26 @@ final class OutboxWorker {
             // Claim commits BEFORE HTTP. A crash or ambiguous provider response must never auto-resend.
             try{
                 $eligible=true;
+                if (($payload['kind']??null)==='website-order') {
+                    require_once __DIR__.'/website-fulfillment.php';
+                    $eligible=(new WebsiteFulfillment($this->store,$this->settings))->eligible($payload);
+                }
+                if (($payload['kind']??null)==='announcement') {
+                    $row=$this->store->get('announcementdeliveries',$payload['documentId']);
+                    if (isset($row['announcementBatch'])) {
+                        require_once __DIR__.'/router.php';
+                        $eligible=false;
+                        foreach ($row['customerIds'] as $id) {
+                            $person=$this->store->get('tiffins',$id);
+                            if (!$person||WalletTopUps::phone((string)($person['phone']??''))!==$payload['to']) continue;
+                            if (!empty($person['whatsappOptOut'])||($person['whatsappConsent']??true)===false) {
+                                $eligible=false;
+                                break;
+                            }
+                            if ($row['audience']!=='active'||$person['status']==='Active') $eligible=true;
+                        }
+                    }
+                }
                 if(in_array($payload['kind']??null,['modification-admin','modification-approved','modification-rejected'],true)){
                     require_once __DIR__.'/modifications.php';
                     $eligible=(new Modifications($this->store,$this->settings))->eligibleNotification($payload);
@@ -168,7 +188,7 @@ final class OutboxWorker {
                 $notification=$eligible?($this->send)($payload):['status'=>'failed','error'=>'Notification target expired, was removed, or changed before delivery.'];
             }
             catch(\Throwable){$notification=['status'=>'unknown','error'=>'Provider acknowledgement could not be confirmed. Check provider logs before any resend.'];}
-            if(in_array($payload['kind']??null,['modification-admin','modification-approved','modification-rejected'],true)
+            if(in_array($payload['kind']??null,['modification-admin','modification-approved','modification-rejected','announcement','website-order'],true)
                 && ($notification['status']??null)==='failed' && ($notification['httpStatus']??null)===429
                 && $this->store->transaction(fn()=>$this->store->deferModificationOutbox($event))){
                 $outcomes[$key]='retry_pending';
@@ -206,11 +226,18 @@ final class WhatsAppTransport {
         return ($data['name']??null)===$name&&($data['language']??null)==='en_GB'
             &&($data['category']??null)==='UTILITY'&&($data['status']??null)==='APPROVED';
     }
-    private function templateDefinition(mixed $id, string $fields): ?array {
+    public function announcementDefinition(string $name):array {
+        if (!preg_match('/^om_tiffin_[a-z_]+$/D',$name)) return [];
+        $account=$this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450';
+        $result=$this->templateDefinition($account,'name,status,language,components','/message_templates','&name='.$name);
+        foreach ($result['data']??[] as $row) if (($row['name']??null)===$name && ($row['language']??null)==='en_GB') return $row;
+        return [];
+    }
+    private function templateDefinition(mixed $id, string $fields,string $path='',string $filter=''): ?array {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';
         $version=$this->settings['WHATSAPP_API_VERSION']??'v26.0';
         if(!$token||!ctype_digit((string)$id)||!preg_match('/^v\d+\.\d+$/D',$version)||!function_exists('curl_init'))return null;
-        $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$id.'?fields='.$fields);
+        $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$id.$path.'?fields='.$fields.$filter);
         curl_setopt_array($handle,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>5,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
         $raw=curl_exec($handle);
         $http=curl_getinfo($handle,CURLINFO_RESPONSE_CODE);

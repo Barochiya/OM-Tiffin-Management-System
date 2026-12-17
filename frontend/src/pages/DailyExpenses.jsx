@@ -106,7 +106,9 @@ function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
  </dialog>;
 }
 export default function DailyExpenses(){
- const [month,setMonth]=useState(()=>getBusinessDate().slice(0,7)),[report,setReport]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[exporting,setExporting]=useState(false),[selected,setSelected]=useState(null),[search,setSearch]=useState(''),[cycle,setCycle]=useState('all');
+ const [openedOn]=useState(()=>getBusinessDate());
+ const manualPeriod=useRef(false);
+ const [month,setMonth]=useState(openedOn.slice(0,7)),[report,setReport]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[exporting,setExporting]=useState(false),[selected,setSelected]=useState(null),[search,setSearch]=useState(''),[cycle,setCycle]=useState(openedOn.slice(8,10)<='15'?'1':'2');
  const version=useRef(0),foreground=useRef(false);
  const [range,setRange]=useState(null);
  const [scope,setScope]=useState('month');
@@ -134,7 +136,7 @@ export default function DailyExpenses(){
  useEffect(()=>{loadCatalog();window.addEventListener('focus',loadCatalog);return()=>window.removeEventListener('focus',loadCatalog);},[loadCatalog]);
  const summary=report?.summary || {},categories=report?.categories || {};
  const entries=useMemo(()=>{const needle=search.trim().toLowerCase();return (report?.entries || []).filter(row=>!needle||[row.title,row.note,row.categoryName,row.subcategoryName,row.paymentMethod,row.date].some(value=>String(value || '').toLowerCase().includes(needle)));},[report,search]);
- const saved=async row=>{setSelected(null);if(range){await load();return;}const targetCycle=Number(row.date.slice(8,10))<=15?'1':'2';const changedMonth=row.date.slice(0,7)!==month;const changedCycle=cycle!=='all'&&cycle!==targetCycle;if(changedMonth)setMonth(row.date.slice(0,7));if(changedCycle)setCycle(targetCycle);if(!changedMonth&&!changedCycle)await load();};
+ const saved=async row=>{setSelected(null);if(manualPeriod.current||range){await load();return;}const targetCycle=Number(row.date.slice(8,10))<=15?'1':'2';const changedMonth=row.date.slice(0,7)!==month;const changedCycle=cycle!=='all'&&cycle!==targetCycle;if(changedMonth)setMonth(row.date.slice(0,7));if(changedCycle)setCycle(targetCycle);if(!changedMonth&&!changedCycle)await load();};
  const download=async(format='pdf')=>{
   setExporting(true);
   try{
@@ -194,18 +196,18 @@ export default function DailyExpenses(){
    </div>
   </header>
   {managing&&catalog&&<CategoryManager catalog={catalog} onSaved={next=>{updateCatalog(next);load();}} onReload={loadCatalog}/>}
-  <section aria-label="Expense report controls" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="mr-auto text-sm font-semibold">Report month<input type="month" value={month} max={getBusinessDate().slice(0,7)} min="2000-01" onChange={event=>{if(event.target.value)setMonth(event.target.value);}} className={field}/></label><label className="text-sm font-semibold">Billing cycle<select aria-label="Billing cycle" value={cycle} onChange={event=>setCycle(event.target.value)} className={field}><option value="all">Both cycles</option><option value="1">Cycle 1 · 1st–15th</option><option value="2">Cycle 2 · 16th–month end</option></select></label><button type="button" disabled={loading} onClick={load} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50"><RefreshCw size={16}/>{loading?'Loading…':'Refresh'}</button><button type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download('pdf')} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/>{exporting?'Preparing…':'Download PDF'}</button>{['xlsx','csv'].map(format=><button key={format} type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download(format)} className="rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Download {format==='xlsx'?'Excel':'CSV'}</button>)}</section>
+  <section aria-label="Expense report controls" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="mr-auto text-sm font-semibold">Report month<input type="month" value={month} max={getBusinessDate().slice(0,7)} min="2000-01" onChange={event=>{if(event.target.value){manualPeriod.current=true;setMonth(event.target.value);setRange(null);setScope('month');}}} className={field}/></label><label className="text-sm font-semibold">Billing cycle<select aria-label="Billing cycle" value={cycle} onChange={event=>{manualPeriod.current=true;setCycle(event.target.value);if(range){setRange(null);setScope('month');}}} className={field}><option value="all">Both cycles</option><option value="1">Cycle 1 · 1st–15th</option><option value="2">Cycle 2 · 16th–month end</option></select></label><button type="button" disabled={loading} onClick={load} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50"><RefreshCw size={16}/>{loading?'Loading…':'Refresh'}</button><button type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download('pdf')} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/>{exporting?'Preparing…':'Download PDF'}</button>{['xlsx','csv'].map(format=><button key={format} type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download(format)} className="rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Download {format==='xlsx'?'Excel':'CSV'}</button>)}</section>
   {error&&<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
   <form className="expense-activity-controls flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4" onSubmit={event=>{
     event.preventDefault();
     const values=new FormData(event.currentTarget);
-    setScope('range');setRange({from:values.get('from'),to:values.get('to')||values.get('from')});
+    manualPeriod.current=true;setCycle('all');setScope('range');setRange({from:values.get('from'),to:values.get('to')||values.get('from')});
   }}>
     <label className="text-sm font-semibold">Activity from<input type="date" name="from" className={field} required /></label>
     <label className="text-sm font-semibold">Activity through<input type="date" name="to" className={field} /></label>
     <button type="submit" className="rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white">Apply activity dates</button>
-    <button type="button" className="rounded-xl border px-4 py-3 text-sm" onClick={()=>{const today=getBusinessDate();setMonth(today.slice(0,7));setCycle('all');setScope('range');setRange({from:today,to:today});}}>Today</button>
-    <label className="text-sm font-semibold">Report period<select className={field} value={scope} onChange={event=>{setScope(event.target.value);setRange(null);}}>
+    <button type="button" className="rounded-xl border px-4 py-3 text-sm" onClick={()=>{manualPeriod.current=true;const today=getBusinessDate();setMonth(today.slice(0,7));setCycle('all');setScope('range');setRange({from:today,to:today});}}>Today</button>
+    <label className="text-sm font-semibold">Report period<select className={field} value={scope} onChange={event=>{manualPeriod.current=true;setScope(event.target.value);setRange(null);}}>
      <option value="month">Monthly</option><option value="year">Yearly</option><option value="all">All Time</option>{scope==='range'&&<option value="range">Selected dates</option>}
     </select></label>
   </form>

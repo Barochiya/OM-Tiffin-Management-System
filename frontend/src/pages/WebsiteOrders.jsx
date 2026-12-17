@@ -1,3 +1,4 @@
+import '../styles/order-mobile.css';
 import WebsiteDeliverySettings from '../components/WebsiteDeliverySettings';
 import { useEffect, useRef, useState } from 'react';
 import api from '../services/api';
@@ -69,7 +70,7 @@ export default function WebsiteOrders(){
   }
  }
  const visible=matches.filter(order=>(filter==='All'||order.orderStatus===filter)&&[order._id,order.customerName,order.mobileNumber,order.deliveryAddress].join(' ').toLowerCase().includes(search.toLowerCase()));
- return <div className="mx-auto max-w-6xl p-4 sm:p-8"><div className="mb-6"><h2 className="text-2xl font-bold text-slate-900">Website orders</h2><p className="mt-2 text-sm text-slate-500">Set your service hours, manage areas and review orders.</p></div><WebsiteDeliverySettings/>
+ return <div className="om-order-form mx-auto max-w-6xl p-4 sm:p-8"><div className="mb-6"><h2 className="text-2xl font-bold text-slate-900">Website orders</h2><p className="mt-2 text-sm text-slate-500">Set your service hours, manage areas and review orders.</p></div><WebsiteDeliverySettings/>
  <div id="order-list" className="mb-4 flex flex-wrap gap-3">
   <input className="rounded-lg border p-2" type="date" aria-label="Delivery date" value={date} onChange={e=>setDate(e.target.value)}/>
   <select className="rounded-lg border p-2" aria-label="Meal" value={meal} onChange={e=>setMeal(e.target.value)}><option value="">All meals</option><option>Lunch</option><option>Dinner</option></select>

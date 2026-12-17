@@ -63,18 +63,18 @@ export default function WebsiteDeliverySettings(){
     <div className="mt-4 grid gap-4 lg:grid-cols-2">
      {draft.slots.map((s,i)=><section aria-label={s.meal} key={s.meal} className="min-w-0 rounded-xl bg-slate-50 p-3">
       <h4 className="mb-3 font-bold text-blue-900">{s.meal} timings</h4>
-      <div className="grid grid-cols-2 gap-3">{Object.entries(times).map(([k,label])=><label key={k} className="min-w-0 font-medium">{label}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{Object.entries(times).map(([k,label])=><label key={k} className="min-w-0 font-medium">{label}
        <input className={input} type="time" value={s[k]||''} onChange={e=>update('slots',i,{[k]:e.target.value})}/></label>)}</div>
      </section>)}
     </div>
    </section>
    <section id="areas" className={card}>
     <h3 className="mb-3 font-bold">Delivery areas</h3>
-    <div className="flex flex-wrap gap-2"><input aria-label="New area name" placeholder="Area name" className={input+' mt-0 flex-1'} value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addArea();}}}/>
+    <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap"><input aria-label="New area name" placeholder="Area name" className={input+' mt-0 flex-1'} value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addArea();}}}/>
      <button type="button" className={button} onClick={addArea} disabled={!name.trim()}>Add area</button></div>
-    {draft.areas.map((a,i)=><div key={a.id} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3">
+    {draft.areas.map((a,i)=><div key={a.id} className="mt-3 grid grid-cols-1 items-center gap-3 border-t sm:flex sm:flex-wrap pt-3">
      <input aria-label="Area name" className={input+' sm:flex-1'} required value={a.name} onChange={e=>update('areas',i,{name:e.target.value})}/>
-     <label><input type="checkbox" checked={a.active} onChange={e=>update('areas',i,{active:e.target.checked})}/> {a.active?'Active':'Inactive'}</label>
+     <label className="flex min-h-11 items-center gap-2 sm:min-h-0"><input type="checkbox" checked={a.active} onChange={e=>update('areas',i,{active:e.target.checked})}/> {a.active?'Active':'Inactive'}</label>
      {i>0&&<button className={button} type="button" onClick={()=>{const areas=[...draft.areas];[areas[i-1],areas[i]]=[areas[i],areas[i-1]];change({areas});}}>Move up</button>}
      <button type="button" className="text-red-700" onClick={()=>remove('areas',i)}>Remove</button>
     </div>)}
@@ -87,7 +87,7 @@ export default function WebsiteDeliverySettings(){
    </section>
    <section className={card}>
     <h3 className="font-bold">Holidays and meal closures</h3>
-    <div className="my-3 flex flex-wrap items-end gap-3"><label>Date<input type="date" className={input} value={day} onChange={e=>setDay(e.target.value)}/></label>
+    <div className="my-3 grid grid-cols-1 items-end gap-3 sm:flex sm:flex-wrap"><label>Date<input type="date" className={input} value={day} onChange={e=>setDay(e.target.value)}/></label>
      <label>Close for<select className={input} value={meal} onChange={e=>setMeal(e.target.value)}>{['Full day',...meals].map(m=><option key={m}>{m}</option>)}</select></label>
      {meal!=='Full day'&&<label>Capacity override (blank closes)<input type="number" min="0" className={input} value={limit} onChange={e=>setLimit(e.target.value)}/></label>}
      <button type="button" className={button} disabled={!day} onClick={addClosure}>Add date</button>
@@ -102,7 +102,7 @@ export default function WebsiteDeliverySettings(){
    </section>
    <details className={card}><summary className="cursor-pointer font-semibold">Launch checks &middot; Online Orders {status.enabled?'ON':'OFF'} &middot; Checkout {status.accepting?'open':'closed'}</summary>
     {Object.entries(status.checks||{}).map(([k,v])=><p key={k} className="mt-2">{v?'Verified':'Pending'} &middot; {k}</p>)}</details>
-   <div className="flex flex-wrap items-center justify-between gap-2"><p role="status">{message}</p><button className="rounded-xl bg-blue-700 px-5 py-3 font-semibold text-white" type="submit">{busy?'Saving...':'Save settings'}</button></div>
+   <div className="flex flex-wrap items-center justify-between gap-2"><p role="status">{message}</p><button className="w-full rounded-xl bg-blue-700 px-5 sm:w-auto py-3 font-semibold text-white" type="submit">{busy?'Saving...':'Save settings'}</button></div>
   </fieldset>
  </form>;
 }

@@ -1,3 +1,4 @@
+import '../styles/order-mobile.css';
 import React, { useMemo, useState } from "react";
 import { useCart } from "../context/CartContext";
 import {getWebsiteSettings} from "../services/websiteSettingsService";
@@ -53,7 +54,7 @@ export default function Menu() {
     );
   }, [menuItems, selectedMealType]);
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="om-order-form min-h-screen bg-slate-50">
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="text-center">
           <h1 className="text-4xl font-bold text-slate-900">

@@ -267,19 +267,19 @@ export default function DailyExpenses(){
       <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
        <div className="min-w-0 wrap-anywhere">
         <div className="flex flex-wrap items-center gap-2">
-         <h3 className="font-semibold text-slate-900">{row.title||row.subcategoryName||category}</h3>
-         {category&&<span className="rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">{category}</span>}
+         <h3 className="font-semibold text-slate-900">{payroll?'Worker Salary':row.title||row.subcategoryName||category}</h3>
+         {!payroll&&category&&<span className="rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">{category}</span>}
          {cancelled&&<span className="rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">Cancelled</span>}
         </div>
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
-         {classification&&<span>{classification}</span>}
+         {!payroll&&classification&&<span>{classification}</span>}
          {row.date&&<span>Expense date <time dateTime={row.date}>{dayLabel(row.date)}</time></span>}
-         {row.source==='gateway'?<span>Provider fee</span>:row.supplierPayments?.some(p=>!p.reversedAt)?<span>See supplier balances</span>:payroll?<span>Payroll</span>:row.paymentDate?<span>Paid <time dateTime={row.paymentDate}>{dayLabel(row.paymentDate)}</time></span>:<span>{row.paymentStatus==='unpaid'?'Unpaid':'Payment unverified'}</span>}
+         {row.source==='gateway'?<span>Provider fee</span>:row.supplierPayments?.some(p=>!p.reversedAt)?<span>See supplier balances</span>:payroll?null:row.paymentDate?<span>Paid <time dateTime={row.paymentDate}>{dayLabel(row.paymentDate)}</time></span>:<span>{row.paymentStatus==='unpaid'?'Unpaid':'Payment unverified'}</span>}
          {row.allocationFrom&&<span>{row.provisional?'Provisional estimate':'Daily allocation'} · {row.allocationFrom} to {row.allocationTo} · Source {money(row.sourceAmountPaise)}</span>}
          {row.expensePeriod&&<span>Period {row.expensePeriod}</span>}
          {row.quantity&&<span>{row.quantity} {row.unit}</span>}
         </div>
-        {row.note&&<p className="mt-2 text-sm text-slate-600">{row.note}</p>}
+        {!payroll&&row.note&&<p className="mt-2 text-sm text-slate-600">{row.note}</p>}
        </div>
        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
         <strong className={'mr-2 text-lg tabular-nums '+(cancelled?'text-slate-500 line-through':'text-slate-900')}>{money(row.amountPaise)}</strong>
@@ -289,8 +289,8 @@ export default function DailyExpenses(){
         </>}
        </div>
       </div>
-      {payroll?<p className="mt-3 text-sm text-slate-600">Automatic · Employee Payroll · <a className="underline" href={'/employees?employee='+row.payroll.employee}>{row.title}</a> · Cycle {row.payroll.periodStart} through {row.payroll.periodEnd}
-       {row.payroll.states ? <> · {Object.entries(row.payroll.states).map(([shift,status])=>shift+' '+status).join(' / ')} · Gross {money(row.payroll.grossPaise)} · Absence deduction {money(row.payroll.absencePaise)}{!row.payroll.deductAbsence?' · Absence deduction disabled':''}</> : <> · Cycle adjustment including salary floor · Allowance {money(row.payroll.allowancePaise)} · Deduction {money(row.payroll.deductionPaise)}</>}</p>
+      {payroll?<details className="mt-3 text-sm text-slate-600"><summary className="cursor-pointer py-1 font-medium">Payroll details</summary><p>Automatic · Employee Payroll · <a className="underline" href={'/employees?employee='+row.payroll.employee}>{row.title}</a> · Cycle {row.payroll.periodStart} through {row.payroll.periodEnd}
+       {row.payroll.states ? <> · {Object.entries(row.payroll.states).map(([shift,status])=>shift+' '+status).join(' / ')} · Gross {money(row.payroll.grossPaise)} · Absence deduction {money(row.payroll.absencePaise)}{!row.payroll.deductAbsence?' · Absence deduction disabled':''}</> : <> · Cycle adjustment including salary floor · Allowance {money(row.payroll.allowancePaise)} · Deduction {money(row.payroll.deductionPaise)}</>}</p></details>
        :<details className="mt-3 text-sm text-slate-600">
         <summary className="cursor-pointer py-1 font-medium">Entry history ({row.history?.length||0})</summary>
         {!!row.history?.length&&<ul className="mt-2 space-y-1 wrap-anywhere">{row.history.map((event,index)=><li key={index}>{event.action} · {new Date(event.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}{event.reason?' · '+event.reason:''}</li>)}</ul>}

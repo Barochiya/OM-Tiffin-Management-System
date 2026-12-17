@@ -387,24 +387,41 @@ final class Expenses {
                     }
                 }
             }
+            $refund=0;$reversal=0;$beforeDelivery=0;
+            foreach ($order['refunds']??[] as $entry) {
+                if ($entry['status']!=='processed') continue;
+                $when=$this->receiptDay($entry['at']);
+                $priorToService=!$served||$when<$served;
+                if ($priorToService) $beforeDelivery+=$entry['amount'];
+                if (!isset($days[$when])) continue;
+                $refund+=$entry['amount'];
+                $days[$when]['websiteRefundPaise']+=$entry['amount'];
+                $days[$when]['cashOutflowPaise']+=$entry['amount'];
+                if ($priorToService) $days[$when]['websiteAdvanceChangePaise']-=$entry['amount'];
+                else {
+                    $days[$when]['websiteRevenuePaise']-=$entry['amount'];
+                    $reversal+=$entry['amount'];
+                }
+            }
+            $earned=$amount-$beforeDelivery;
             if (isset($days[$served])) {
-                $days[$served]['websiteRevenuePaise']+=$amount;
-                $days[$served]['websiteAdvanceChangePaise']-=$amount;
+                $days[$served]['websiteRevenuePaise']+=$earned;
+                $days[$served]['websiteAdvanceChangePaise']-=$earned;
                 $days[$served]['websiteQty']+=$q['quantity'];
                 $days[$served]['totalQty']+=$q['quantity'];
                 $days[$served][strtolower($q['meal']).'Qty']+=$q['quantity'];
             }
-            if (isset($days[$paid])||isset($days[$served])||isset($days[$q['date']])) {
+            if ($refund||isset($days[$paid])||isset($days[$served])||isset($days[$q['date']])) {
                 $data['websiteActivity'][]=['id'=>$order['_id'],'date'=>$q['date'],'area'=>$q['areaName'],'meal'=>$q['meal'],
                     'items'=>$q['items'],'status'=>$order['orderStatus'],'quantity'=>$q['quantity'],'feePaise'=>$q['feePaise'],
-                    'paid'=>$paid,'served'=>$served,'collectionPaise'=>isset($days[$paid])?$amount:0,'earnedPaise'=>isset($days[$served])?$amount:0];
+                    'paid'=>$paid,'served'=>$served,'collectionPaise'=>isset($days[$paid])?$amount:0,'refundPaise'=>$refund,'earnedPaise'=>(isset($days[$served])?$earned:0)-$reversal];
             }
         }
     }
     private function emptyDay(string $day):array {
         return ['date'=>$day,'breakfastQty'=>0,'lunchQty'=>0,'dinnerQty'=>0,'totalQty'=>0,'chargedExtraItems'=>0,
             'liveRevenuePaise'=>0,'unbilledRevenuePaise'=>0,'unpricedEntries'=>0,'uncertainCoverageEntries'=>0,
-            'websiteQty'=>0,'websiteReceiptsPaise'=>0,'websiteAdvanceChangePaise'=>0,'websiteRevenuePaise'=>0,'regularQty'=>0,'walkInQty'=>0,'walkInOrders'=>0,'walkInMissingMeals'=>0,'walkInRevenuePaise'=>0,'walkInReceiptsPaise'=>0,'pgRevenuePaise'=>0,'pgReceiptsPaise'=>0,'businessRevenuePaise'=>0,
+            'websiteQty'=>0,'websiteRefundPaise'=>0,'websiteReceiptsPaise'=>0,'websiteAdvanceChangePaise'=>0,'websiteRevenuePaise'=>0,'regularQty'=>0,'walkInQty'=>0,'walkInOrders'=>0,'walkInMissingMeals'=>0,'walkInRevenuePaise'=>0,'walkInReceiptsPaise'=>0,'pgRevenuePaise'=>0,'pgReceiptsPaise'=>0,'businessRevenuePaise'=>0,
             'estimatedPaise'=>0,'salaryRows'=>0,'salaryExpensePaise'=>0,'salaryCashPaise'=>0,'salaryAdvanceCashPaise'=>0,'cashOutflowPaise'=>0,
             'paymentReceivedPaise'=>0,'expensePaise'=>0,'operatingResultPaise'=>0,'cashResultPaise'=>0];
     }

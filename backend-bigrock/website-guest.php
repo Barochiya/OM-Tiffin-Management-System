@@ -117,17 +117,37 @@ final class WebsiteGuest {
         $this->guard();
         return success(['tracking'=>$o['_id'].'.'.$token,'orderId'=>$gateway['id'],'amount'=>$o['quote']['totalPaise'],'keyId'=>$config['keyId']]);
     }
-    public function track(array $body,bool $receipt=false):array {
+    public function track(array $body,bool $receipt=false,bool $resume=false):array {
         $token=$body['tracking']??'';
         if (!is_string($token)||!preg_match('/^([a-f0-9]{24})\.([a-f0-9]{64})$/D',$token,$m)) throw new HttpError(403,'Invalid order access.');
         $o=$this->store->get('websiteorders',$m[1]);
         if (($o['channel']??'')!=='web-prepaid'||($o['trackingExpires']??0)<=time()||!hash_equals($o['trackingHash']??'',hash('sha256',$m[2])))
             throw new HttpError(403,'Invalid order access.');
-        $view=only($o,['orderStatus','paymentStatus','serviceDate','items'])+only($o['quote'],['meal','from','by','totalPaise','feePaise']);
+        if ($resume) {
+            $this->guard();
+            if ($o['orderStatus']!=='Pending'||isset($o['capture'])||empty($o['gatewayOrder'])||$o['expires']<=time())
+                throw new HttpError(409,'This payment cannot be resumed.');
+            return success(['keyId'=>$this->gateway->credentials()['keyId'],'amount'=>$o['quote']['totalPaise'],'orderId'=>$o['gatewayOrder']]);
+        }
+        $view=only($o,['refundStatus','refundedPaise','orderStatus','paymentStatus','serviceDate','items'])+only($o['quote'],['meal','from','by','totalPaise','feePaise']);
         if ($o['orderStatus']==='Pending'&&$o['expires']<=time()) $view['orderStatus']='Reservation expired';
         if (!$receipt) return success($view);
         if (empty($o['capture']['id'])||$o['paymentStatus']!=='Paid') throw new HttpError(409,'Verified payment required.');
         $view['paidAt']=$o['capture']['at'];
-        return [200,new PdfResponse((new PdfRenderer())->run(['type'=>'website-receipt','data'=>$view]),'OM-Web-'.$o['_id'].'.pdf')];
+        $view['paymentReference']=$o['capture']['id'];
+        $view['areaName']=$o['quote']['areaName'];
+        $id=$o['_id'];
+        $saved=$this->store->get('websitereceipts',$id);
+        if (!$saved) {
+            $bytes=(new PdfRenderer())->run(['type'=>'website-receipt','data'=>$view]);
+            $saved=$this->store->transaction(function()use($id,$bytes){
+                $this->store->prepareCollections(['websitereceipts']);
+                return $this->store->get('websitereceipts',$id)??$this->store->put('websitereceipts',
+                    ['_id'=>$id,'content'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes)],true);
+            });
+        }
+        $bytes=base64_decode($saved['content'],true);
+        if (!$bytes||!hash_equals($saved['sha256'],hash('sha256',$bytes))) throw new HttpError(503,'Receipt verification failed.');
+        return [200,new PdfResponse($bytes,'OM-Web-'.$id.'.pdf')];
     }
 }

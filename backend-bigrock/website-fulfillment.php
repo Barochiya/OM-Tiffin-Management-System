@@ -63,13 +63,36 @@ final class WebsiteFulfillment {
         if (!hash_equals(hash_hmac('sha256',$raw,$secret),$headers['x-razorpay-signature']??'')) throw new HttpError(401,'Invalid signature.');
         $event=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
         if (($event['account_id']??null)!==$config['accountId']) throw new HttpError(403,'Merchant mismatch.');
+        if (in_array($event['event']??'', ['refund.created','refund.processed','refund.failed'],true))
+            return $this->refundEvent($event);
+        if (($event['event']??'')==='payment.failed') {
+            $failed=$event['payload']['payment']['entity']??[];
+            return $this->store->transaction(function()use($failed){
+                $o=$this->store->first('websiteorders',fn($x)=>($x['channel']??'')==='web-prepaid'&&isset($x['gatewayOrder'])&&$x['gatewayOrder']===($failed['order_id']??null));
+                if (!$o||$o['orderStatus']!=='Pending'||($failed['status']??'')!=='failed'||($failed['currency']??'')!=='INR'
+                    ||($failed['amount']??null)!==$o['quote']['totalPaise']||!preg_match('/^pay_[a-zA-Z0-9]+$/D',$failed['id']??'')) return success(['ignored'=>true]);
+                if (!isset($o['failedAttempts'][$failed['id']])) {
+                    $o['failedAttempts'][$failed['id']]=$this->now()->format(DATE_ATOM);
+                    $o['paymentStatus']='Attempt failed';
+                    $this->store->put('websiteorders',$o);
+                }
+                return success(['recorded'=>true]);
+            });
+        }
         if (($event['event']??'')!=='payment.captured') return success(['ignored'=>true]);
         $p=$event['payload']['payment']['entity']??[];
         return $this->store->transaction(function()use($p,$event){
             $o=$this->store->first('websiteorders',fn($r)=>($r['channel']??'')==='web-prepaid'&&isset($r['gatewayOrder'])&&$r['gatewayOrder']===($p['order_id']??null));
-            if (!$o||($p['currency']??'')!=='INR'||($p['amount']??null)!==$o['quote']['totalPaise']||($p['captured']??false)!==true
+            if (!$o||($p['captured']??false)!==true
                 || ($p['status']??'')!=='captured'||!preg_match('/^pay_[a-zA-Z0-9]+$/D',$p['id']??'')||!is_int($event['created_at']??null))
                 throw new HttpError(409,'Unmatched website capture.');
+            if (($p['currency']??'')!=='INR'||($p['amount']??null)!==$o['quote']['totalPaise']||
+                (isset($o['capture'])&&$o['capture']['id']!==$p['id'])) {
+                $o['captureExceptions'][$p['id']]=only($p,['id','amount','currency','order_id'])+['at'=>gmdate(DATE_ATOM,$event['created_at'])];
+                if (!isset($o['capture'])) $o['orderStatus']='Payment Review';
+                $this->store->put('websiteorders',$o);
+                return success(['review'=>true]);
+            }
             if (($o['capture']['id']??null)===$p['id']) return success(['duplicate'=>true]);
             if (isset($o['capture'])||$this->store->first('websiteorders',fn($r)=>($r['capture']['id']??null)===$p['id']))
                 throw new HttpError(409,'Payment needs review.');
@@ -84,6 +107,68 @@ final class WebsiteFulfillment {
             }
             $this->store->put('websiteorders',$o);
             return success(['review'=>$late]);
+        });
+    }
+    // Administrative decisions never initiate a transfer. Settlement requires signed provider evidence.
+    public function review(string $id,array $body,string $actor):array {
+        return $this->store->transaction(function()use($id,$body,$actor){
+            $o=$this->store->get('websiteorders',$id);
+            $action=$body['action']??'';
+            $reason=trim((string)($body['reason']??''));
+            $state=$o['refundStatus']??'None';
+            $balance=($o['capture']['amount']??0)-($o['refundedPaise']??0);
+            if (($o['channel']??'')!=='web-prepaid'||empty($o['capture']['id'])||$balance<=0
+                ||($body['revision']??null)!==count($o['history'])||$reason===''||strlen($reason)>600)
+                throw new HttpError(409,'Provide a reason and check current paid order details.');
+            if ($action==='Cancel'&&in_array($o['orderStatus'],['Confirmed','Payment Review','Out for Delivery'],true)){
+                $o['orderStatus']='Cancelled';
+                $o['assigned']='';
+            } elseif ($action==='Request'&&in_array($state,['None','Rejected','Failed','Partially refunded'],true)){
+                $amount=$body['amountPaise']??null;
+                if (!is_int($amount)||$amount<=0||$amount>$balance) throw new HttpError(400,'Check the remaining refundable balance.');
+                $o['requestedPaise']=$amount;
+                $o['refundStatus']='Requested';
+            } elseif ($state==='Requested'&&in_array($action,['Approve','Reject'],true)){
+                $o['refundStatus']=$action==='Approve'?'Approved':'Rejected';
+            } else throw new HttpError(409,'Action unavailable for this order.');
+            $o['history'][]=['action'=>$action,'reason'=>$reason,'amountPaise'=>$o['requestedPaise']??null,
+                'source'=>$actor,'at'=>$this->now()->format(DATE_ATOM)];
+            return success($this->store->put('websiteorders',$o));
+        });
+    }
+    private function refundEvent(array $event):array {
+        $r=$event['payload']['refund']['entity']??[];
+        $status=substr($event['event'],7);
+        $id=$r['id']??'';
+        if (!preg_match('/^rfnd_[a-zA-Z0-9]+$/D',$id)||!preg_match('/^pay_[a-zA-Z0-9]+$/D',$r['payment_id']??'')
+            ||($r['currency']??'')!=='INR'||!is_int($r['amount']??null)||$r['amount']<=0
+            ||!is_int($event['created_at']??null)||($status!=='created'&&($r['status']??'')!==$status))
+            throw new HttpError(409,'Invalid refund evidence.');
+        return $this->store->transaction(function()use($r,$event,$id,$status){
+            $o=$this->store->first('websiteorders',fn($x)=>($x['channel']??'')==='web-prepaid'&&($x['capture']['id']??null)===$r['payment_id']);
+            if (!$o) throw new HttpError(409,'Unmatched website refund.');
+            $prior=$o['refunds'][$id]??null;
+            if (($prior&&$prior['amount']!==$r['amount'])||$this->store->first('websiteorders',fn($x)=>isset($x['refunds'][$id])&&$x['_id']!==$o['_id']))
+                throw new HttpError(409,'Conflicting refund evidence.');
+            if ($prior&&($status==='created'||$prior['status']===$status||$prior['status']==='processed')) return success(['duplicate'=>true]);
+            $at=gmdate(DATE_ATOM,$event['created_at']);
+            $o['refunds'][$id]=['amount'=>$r['amount'],'status'=>$status,'at'=>$at];
+            $total=0;$pending=false;
+            foreach ($o['refunds'] as $entry) {
+                if ($entry['status']==='processed') $total+=$entry['amount'];
+                if ($entry['status']==='created') $pending=true;
+            }
+            if ($total>$o['capture']['amount']) throw new HttpError(409,'Refund exceeds capture.');
+            $o['refundedPaise']=$total;
+            $full=$total===$o['capture']['amount'];
+            $o['refundStatus']=$full?'Refunded':($pending?'Pending':($status==='failed'?'Failed':'Partially refunded'));
+            if ($full&&in_array($o['orderStatus'],['Confirmed','Out for Delivery','Payment Review'],true)) {
+                $o['orderStatus']='Cancelled';
+                $o['assigned']='';
+            }
+            $o['history'][]=['source'=>'razorpay','action'=>$event['event'],'reference'=>$id,'amountPaise'=>$r['amount'],'at'=>$at];
+            $this->store->put('websiteorders',$o);
+            return success(['recorded'=>true]);
         });
     }
     private function payload(array $o,string $kind):array {
@@ -120,7 +205,7 @@ final class WebsiteFulfillment {
     public function eligible(array $payload):bool {
         $o=$this->store->get('websiteorders',$payload['documentId']);
         return ($o['channel']??'')==='web-prepaid'&&isset($o['capture'])&&$o['paymentStatus']==='Paid'
-            &&($o['notices'][$payload['notice']]['status']??null)==='pending'
+            &&$o['orderStatus']!=='Cancelled'&&($o['notices'][$payload['notice']]['status']??null)==='pending'
             && !empty($payload['to']) && ($payload['notice']==='admin'?$this->admin()=== $payload['to']:($o['consent']&&$o['mobileNumber']===$payload['to']));
     }
     public function button(string $sender,string $context,string $button):void {

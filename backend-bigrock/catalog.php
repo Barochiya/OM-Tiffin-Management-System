@@ -38,7 +38,7 @@ final class Catalog {
     }
     public function menu(bool $public,array $query):array {
         $items=$this->store->all('websitemenus');$meal=$query['mealType']??'';
-        if($public)$items=array_filter($items,fn($i)=>!empty($i['isAvailable'])&&(!in_array($meal,['Lunch','Dinner'],true)||in_array($i['mealType'],[$meal,'Both'],true)));
+        if($public)$items=array_filter($items,fn($i)=>($i['active']??true)&&!empty($i['isAvailable'])&&(!in_array($meal,['Lunch','Dinner'],true)||in_array($i['mealType'],[$meal,'Both'],true)));
         return success(sorted(array_values($items),['sortOrder'=>1,'createdAt'=>1]));
     }
     public function saveMenu(array $body,?string $id,string $actor):array {
@@ -56,8 +56,16 @@ final class Catalog {
         if (($doc['minQty']??1)>($doc['maxQty']??100000000)||($doc['validFrom']&&$doc['validUntil']&&$doc['validFrom']>$doc['validUntil']))
             throw new HttpError(400,'Check the date and quantity ranges.');
         $doc['unit']=trim((string)($body['unit']??''));
+        if (!is_bool($body['active']??true)) throw new HttpError(400,'Invalid active status.');
+        $doc['active']=$body['active']??true;
         $doc['photo']=trim((string)($body['photo']??''));
-        if (strlen($doc['unit'])>100||($doc['photo']!==''&&!preg_match('~^/(?!/)[a-zA-Z0-9_/-]+[.](jpg|jpeg|png|webp)$~iD',$doc['photo'])))
+        if (str_starts_with($doc['photo'],'data:image/jpeg;base64,')) {
+            $jpeg=base64_decode(substr($doc['photo'],23),true);
+            $size=$jpeg?@getimagesizefromstring($jpeg):false;
+            if (!$size||strlen($jpeg)>160000||$size[2]!==IMAGETYPE_JPEG||max($size[0],$size[1])>1000||strlen($doc['unit'])>100)
+                throw new HttpError(400,'Choose a smaller valid product photo.');
+            $doc['photo']='data:image/jpeg;base64,'.base64_encode($jpeg);
+        } elseif (strlen($doc['unit'])>100||($doc['photo']!==''&&!preg_match('~^/(?!/)[a-zA-Z0-9_/-]+[.](jpg|jpeg|png|webp)$~iD',$doc['photo'])))
             throw new HttpError(400,'Use a short unit and an existing local photo path.');
         return $this->store->transaction(function()use($doc,$id,$actor,$body){
             $old=null;

@@ -40,7 +40,7 @@ export const CartProvider = ({ children }) => {
           item.mealType === mealType
             ? {
                 ...item,
-                quantity: Number(item.quantity) + 1,
+                quantity: Math.min(menuItem.maxQty??Number.MAX_SAFE_INTEGER,Number(item.quantity)+1),
               }
             : item
         );
@@ -51,7 +51,7 @@ export const CartProvider = ({ children }) => {
           menuItemId: menuItem._id,
           name: menuItem.name,
           price: Number(menuItem.price),
-          quantity: 1,
+          quantity: menuItem.minQty||1, minQty:menuItem.minQty, maxQty:menuItem.maxQty, extra:menuItem.itemKind==='extra',
           mealType,
         },
       ];

@@ -241,7 +241,7 @@ final class Router {
         $this->route('GET','/website-menu','admin',fn($p,$q)=>$c->menu(false,$q));
         $this->route('POST','/website-menu','admin',fn($p,$q,$b,$u)=>$c->saveMenu($b,null,$u['_id']));
         $this->route('PUT','/website-menu/:id','admin',fn($p,$q,$b,$u)=>$c->saveMenu($b,$p['id'],$u['_id']));
-        $this->route('DELETE','/website-menu/:id','admin',fn($p)=>$c->remove('websitemenus',$p['id'],'Menu item'));
+        $this->route('DELETE','/website-menu/:id','admin',fn()=>throw new HttpError(409,'Disable menu availability to preserve order history.'));
         $this->route('GET','/website-reviews/public','public',fn()=>$c->reviews(true));
         $this->route('POST','/website-reviews/public','public',fn()=>throw new HttpError(403,'A personal review invitation link is required.'));
         $this->route('GET','/website-reviews','admin',fn()=>$c->reviews(false));
@@ -258,6 +258,7 @@ final class Router {
         });
         $this->route('POST','/website-orders/public/code','public',fn($p,$q,$b,$u,$c)=>$guest->request($b,$c['remoteAddress']??''));
         $this->route('POST','/website-orders/public/status','public',fn($p,$q,$b)=>$guest->track($b));
+        $this->route('POST','/website-orders/public/resume','public',fn($p,$q,$b)=>$guest->track($b,false,true));
         $this->route('POST','/website-orders/public/receipt','public',fn($p,$q,$b)=>$guest->track($b,true));
         $this->route('POST','/razorpay/website/webhook','public',fn($p,$q,$b,$user,$context)=>$fulfillment->webhook($context['rawWebhook']??'',$context['headers']??[]));
         $this->route('GET','/website-orders/staff','admin',fn($p,$q)=>$fulfillment->staff(dayKey($q['date']??'')));
@@ -272,6 +273,7 @@ final class Router {
         $this->route('POST','/website-orders/public/quote','public',fn($p,$q,$b)=>$checkout->quote($b));
         $this->route('GET','/website-orders/public/status','public',fn()=>throw new HttpError(403,'Verified order access required.'));
         $this->route('POST','/website-orders/public','public',fn($p,$q,$b)=>$guest->start($b));
+        $this->route('POST','/website-orders/:id/review','admin',fn($p,$q,$b,$actor)=>$fulfillment->review($p['id'],$b,$actor['_id']));
         $this->route('GET','/website-orders','admin',fn()=>$c->orders());
         $this->route('GET','/website-orders/:id','admin',fn($p)=>$c->order($p['id']));
         $this->route('PUT','/website-orders/:id','admin',fn($p,$q,$b,$actor)=>($store->get('websiteorders',$p['id'])['channel']??'')==='web-prepaid'

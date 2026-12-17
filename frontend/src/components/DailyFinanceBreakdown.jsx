@@ -12,7 +12,7 @@ const format=(key,value,money)=>key.endsWith('Paise')?money(value):count(value);
 const pageSize=15;
 
 export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustments=[],pgCharges=[],today,summary,money,dayLabel}){
-  const [page,setPage]=useState(0);
+  const [page,setPage]=useState(()=>Math.floor(Math.max(0,daily.findIndex(d=>d.date===today))/pageSize));
   const rows=daily.slice(page*pageSize,(page+1)*pageSize);
   const elapsed=daily.filter(row=>row.date<=today);
   const workers=new Map();
@@ -96,6 +96,7 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
                   ['Regular Tiffin · '+count(row.regularQty)+' meals',row.liveRevenuePaise],
                   ['Website meals ('+count(row.websiteQty)+')',row.websiteRevenuePaise||0],
                   ['Website collections',row.websiteReceiptsPaise||0],
+                  ['Website refunds',row.websiteRefundPaise||0],
                   ['Website advance change',row.websiteAdvanceChangePaise||0],
                   ['Walk-in · '+count(row.walkInQty)+' recorded meals',row.walkInRevenuePaise],
                   ['PG daily earnings',row.pgRevenuePaise],

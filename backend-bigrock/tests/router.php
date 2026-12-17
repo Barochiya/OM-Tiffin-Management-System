@@ -72,7 +72,8 @@ $body=['version'=>1,'area'=>'fixture','deliveryAddress'=>'Fixture address','gps'
 rejected(fn()=>$checkout->quote($body),403);
 $s->put('websitesettings',['onlineOrdersEnabled'=>true],true);
 check($checkout->quote($body)[1]['data']['totalPaise']===16050);
-foreach ([['area'=>'other'],['gps'=>null],['gps'=>array_replace($gps,['lat'=>21])],['orderDate'=>'2026-12-17'],
+check($checkout->quote(['gps'=>['lat'=>21]+$gps]+$body)[0]===200);
+foreach ([['area'=>'other'],['gps'=>null],['gps'=>array_replace($gps,['lat'=>91])],['orderDate'=>'2026-12-17'],
     ['items'=>[array_replace($body['items'][0],['quantity'=>4])]]] as $bad) rejected(fn()=>$checkout->quote($bad+$body),400);
 rejected(fn()=>$checkout->quote(['orderDate'=>'2026-12-16']+$body),409);
 check(!$s->all('websiteorders')&&!$checkout->settings(false)[1]['data']['accepting']);
@@ -118,8 +119,11 @@ $capture=function($engine,$changes=[],$type='payment.captured')use($now,$secret,
     return $engine->webhook($raw,['x-razorpay-signature'=>hash_hmac('sha256',$raw,$secret)]);
 };
 rejected(fn()=>$engine->webhook('{}',[]),401);
-rejected(fn()=>$capture($engine,['amount'=>100]),409);
-$capture($engine,[],'payment.failed');
+$mismatch=clone $s;
+check($capture(new OMT\WebsiteFulfillment($mismatch,$opts,$now),['amount'=>100])[1]['data']['review']);
+check(isset($mismatch->get('websiteorders',$oid)['captureExceptions']['pay_mock'])&&!$mismatch->events);
+$capture($engine,['status'=>'failed','captured'=>false],'payment.failed');
+check($s->get('websiteorders',$oid)['paymentStatus']==='Attempt failed');
 check(!$s->events);
 $late=clone $s;
 check($capture(new OMT\WebsiteFulfillment($late,$opts,$now->modify('+11 minutes')))[1]['data']['review']&&!$late->events);
@@ -212,3 +216,49 @@ $probe=['version'=>5,'items'=>[$line]]+$body;
 check($checkout->quote($probe)[1]['data']['subtotalPaise']===2468);
 foreach ([[['quantity'=>1]+$line],[$line,$line]] as $bad) rejected(fn()=>$checkout->quote(['items'=>$bad]+$probe),400);
 echo "PASS owner settings, policies, stale revisions, switch lock, meal closures, inactive areas and quantity limits.",PHP_EOL;
+
+$refundStore=clone $clean;
+$reviews=new OMT\WebsiteFulfillment($refundStore,$opts,$now);
+$decision=function($action,$amount=5000)use($reviews,$refundStore,$oid,$id){
+    return $reviews->review($oid,['action'=>$action,'reason'=>'Fixture reason','amountPaise'=>$amount,
+        'revision'=>count($refundStore->get('websiteorders',$oid)['history'])],$id)[1]['data'];
+};
+rejected(fn()=>$decision('Cancel'),409);
+rejected(fn()=>$decision('Request',27001),400);
+check($decision('Request')['refundStatus']==='Requested'&&$decision('Reject')['refundStatus']==='Rejected');
+$decision('Request');
+check($decision('Approve')['refundStatus']==='Approved');
+$eventRefund=function($status,$amount=5000,$key='rfnd_fixture')use($reviews,$secret,$now){
+    $raw=json_encode(['account_id'=>'fixture','event'=>'refund.'.$status,'created_at'=>$now->modify('+2 days')->getTimestamp(),
+        'payload'=>['refund'=>['entity'=>['id'=>$key,'payment_id'=>'pay_mock','status'=>$status,'currency'=>'INR','amount'=>$amount]]]]);
+    return $reviews->webhook($raw,['x-razorpay-signature'=>hash_hmac('sha256',$raw,$secret)]);
+};
+$eventRefund('created');
+check($refundStore->get('websiteorders',$oid)['refundStatus']==='Pending');
+$eventRefund('processed');
+check($eventRefund('processed')[1]['data']['duplicate']&&$eventRefund('created')[1]['data']['duplicate']);
+rejected(fn()=>$eventRefund('processed',23000,'rfnd_more'),409);
+$net=(new OMT\Expenses($refundStore))->report(['year'=>2026,'month'=>12])[1]['data']['summary'];
+check($net['websiteRefundPaise']===5000&&$net['websiteRevenuePaise']===22000&&$net['websiteReceiptsPaise']===27000&&$net['cashOutflowPaise']===5000);
+$eventRefund('processed',22000,'rfnd_more');
+check($refundStore->get('websiteorders',$oid)['refundStatus']==='Refunded'&&$refundStore->get('websiteorders',$oid)['orderStatus']==='Delivered');
+echo "PASS audited refund decisions, signed partial and full refunds, replay, net earnings and gross cash.",PHP_EOL;
+
+$plain=new RouterMemoryStore();
+$plain->put('websitesettings',['onlineOrdersEnabled'=>true]);
+$plain->put('websitemenus',['_id'=>$bill,'name'=>'Fixture','mealType'=>'Both','price'=>70,'isAvailable'=>true]);
+$simple=new OMT\WebsiteCheckout($plain,$now);
+$businessArea=array_diff_key($area,array_flip(['lat','lng','radius']));
+$slots=[$window,['lead'=>1]+$window,['meal'=>'Dinner']+$window,['meal'=>'Dinner','lead'=>1]+$window];
+$simple->save(['areas'=>[$businessArea],'windows'=>$slots]+$config,$id);
+foreach(['Lunch','Dinner'] as $meal){
+    $request=['items'=>[['mealType'=>$meal]+$body['items'][0]]]+$body;
+    foreach(['2026-12-15','2026-12-16'] as $day) check($simple->quote(['orderDate'=>$day]+$request)[0]===200);
+    foreach(['07:59','10:00'] as $hour) {
+        $clock=new DateTimeImmutable('2026-12-15T'.$hour.':00+05:30');
+        rejected(fn()=>(new OMT\WebsiteCheckout($plain,$clock))->quote(['gps'=>['timestamp'=>$clock->getTimestamp()]+$gps]+$request),409);
+    }
+}
+$simple->save(['version'=>1,'areas'=>[]]+$config,$id);
+check(!$simple->settings(true)[1]['data']['config']['areas']&&$plain->all('websiteorderconfig')[0]['areas'][0]['archived']);
+echo "PASS area names only, required GPS, both meals, both days, opening and cutoff enforcement and archival.",PHP_EOL;

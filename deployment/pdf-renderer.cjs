@@ -21,6 +21,8 @@ process.stdin.on('end',async()=>{
    doc.fillColor('#145448').fontSize(20).text('OM TIFFIN SERVICE').moveDown(0.4);
    doc.fillColor('#183048').fontSize(15).text('Online order payment receipt').moveDown();
    doc.fontSize(11).text('Order '+d._id).text('Payment received '+new Date(d.paidAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST');
+   if(d.paymentReference)doc.text('Payment reference '+d.paymentReference);
+   if(d.areaName)doc.text('Delivery area '+d.areaName);
    doc.text(d.serviceDate+'   '+d.meal+'   '+d.from+' - '+d.by+' IST').moveDown();
    for(const line of d.items) doc.text(line.quantity+' x '+line.name+'    '+money(line.linePaise)).moveDown(0.4);
    doc.text('Delivery    '+money(d.feePaise)).moveDown();

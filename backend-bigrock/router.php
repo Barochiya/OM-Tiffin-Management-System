@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/security.php';require_once __DIR__.'/store.php';require_once __DIR__.'/auth.php';require_once __DIR__.'/catalog.php';require_once __DIR__.'/read-models.php';
 require_once __DIR__.'/legal-recovery.php';
+require_once __DIR__.'/recovery-documents.php';
 require_once __DIR__.'/billing.php';
 require_once __DIR__.'/website-checkout.php';
 require_once __DIR__.'/website-guest.php';
@@ -40,6 +41,12 @@ final class Router {
     private readonly RazorpayBills $razorpayBills;
     public function __construct(private readonly Store $store,private readonly array $settings){
         $legal=new LegalRecovery($store);
+        $notices=new RecoveryDocuments($store,$legal,$settings['recoveryApproval']??[]);
+        $this->route('GET','/legal-recovery/assets','admin',fn()=>$notices->assets());
+        $this->route('POST','/legal-recovery/assets','admin',fn($p,$q,$b,$u)=>$notices->saveAssets($b,$u['_id']));
+        $this->route('POST','/legal-recovery/preview','admin',fn($p,$q,$b,$u)=>$notices->preview($b,$u['_id']));
+        $this->route('POST','/legal-recovery/issue','admin',fn($p,$q,$b,$u)=>$notices->issue($b,$u['_id']));
+        $this->route('POST','/legal-recovery/sample','admin',fn($p,$q,$b)=>$notices->sendSample($b));
         $this->route('GET','/legal-recovery','admin',fn()=>$legal->index());
         $this->route('POST','/legal-recovery','admin',fn($p,$q,$b,$u)=>$legal->change($b,$u['_id']));
         $c=new Catalog($store);$r=new ReadModels($store);$a=new Auth($store,$settings['JWT_SECRET']??'',$settings['CUSTOMER_JWT_SECRET']??'');$billing=new Billing($store);
@@ -336,6 +343,7 @@ final class Router {
                 if(!preg_match('/^[A-Za-z0-9._:-]{16,100}$/D',$idempotency))throw new HttpError(400,'Invalid idempotency key.');
                 $scope=$user['_id']??$route['access'];$key=hash('sha256',$scope.'|'.$method.'|'.$path.'|'.$idempotency);
                 // Password/session responses must never be cached in operations.
+                if(str_starts_with($route['path'],'/legal-recovery/'))return $call();
                 if($route['path']==='/legal-recovery' && ($body['action']??'')==='verify')return $call();
                 if(str_starts_with($route['path'],'/website-orders/public')||in_array($route['path'],['/website-orders/public/quote','/razorpay/website/webhook','/whatsapp/webhook'],true))return $call();
                 if(str_starts_with($path,'/employee-auth/')||str_starts_with($path,'/customer-auth/')||str_starts_with($path,'/admin/')||str_contains($path,'regenerate-password')||str_ends_with($path,'/provision')||in_array($path,['/document-design/preview','/visitor-analytics/track'],true))return $call();

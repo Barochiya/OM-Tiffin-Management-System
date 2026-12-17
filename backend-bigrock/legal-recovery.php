@@ -31,7 +31,7 @@ final class LegalRecovery {
             $date=is_string($due)?\DateTimeImmutable::createFromFormat('!Y-m-d',$due,$this->today->getTimezone()):false;
             $days=$date&&$date->format('Y-m-d')===$due?max(0,(int)$date->diff($this->today)->format('%r%a')):null;
             try{$period=(new ReadModels($this->store))->period($bill);}catch(HttpError){continue;}
-            $rows[$customer]??=['id'=>$customer,'name'=>$person['customerName']??'','phone'=>$person['phone']??'',
+            $rows[$customer]??=['id'=>$customer,'code'=>preg_match('/^[A-Za-z0-9-]{1,18}$/D',(string)($person['barcode']??''))?$person['barcode']:'','name'=>$person['customerName']??'','phone'=>$person['phone']??'',
                 'address'=>$person['address']??'','bills'=>[]];
             $rows[$customer]['bills'][]=[
                 'id'=>$id,'invoice'=>$bill['invoiceNo'],'issued'=>$bill['generatedAt']??$bill['createdAt']??null,
@@ -54,6 +54,7 @@ final class LegalRecovery {
                     ||Wallet::paise($bill['pendingAmount'])!==0)$resolved=false;
             }
             $draft['resolved']=$resolved;
+            unset($draft['priorSnapshots'],$draft['audit']);
         }
         return array_reverse($history);
     }
@@ -84,19 +85,24 @@ final class LegalRecovery {
                     throw new HttpError(409,'Check outstanding bills, language and deadline.');
                 $person['bills']=array_values(array_filter($person['bills'],fn($b)=>in_array($b['id'],$ids,true)));
                 if(count($person['bills'])!==count($ids))throw new HttpError(409,'Balance changed. Refresh and preview again.');
+                if($action==='draft'&&isset($body['expectedAmount'])&&$body['expectedAmount']!==array_sum(array_column($person['bills'],'balance')))
+                    throw new HttpError(409,'Outstanding balance changed. Review the invoices again.');
                 if($action==='verify'){
-                    if($person!==$old['snapshot']||$old['date']!==$this->today->format('Y-m-d'))
+                    $snapshot=$old['snapshot'];
+                    if(!array_key_exists('code',$snapshot))unset($person['code']);
+                    if($person!==$snapshot||$old['date']!==$this->today->format('Y-m-d'))
                         throw new HttpError(409,'Details changed. Edit and preview again.');
                     return success($old);
                 }
                 foreach($this->history() as $other)
-                    if($other['_id']!==$id&&$other['status']==='Draft'&&array_intersect($ids,$other['ids']))
+                    if($other['_id']!==$id&&in_array($other['status'],['Draft','Issued'],true)&&array_intersect($ids,$other['ids']))
                         throw new HttpError(409,'Edit the existing draft for this bill.');
                 $draft=array_replace($draft,['customer'=>$person['id'],'ids'=>$ids,'language'=>$input['language'],'days'=>$days,
                     'date'=>$this->today->format('Y-m-d'),'deadline'=>$this->today->modify("+$days days")->format('Y-m-d'),
                     'snapshot'=>$person,'amount'=>array_sum(array_column($person['bills'],'balance'))]);
             }
             if($old)$draft['priorSnapshots'][]=array_intersect_key($old,array_flip(['snapshot','date','deadline','language','revision','amount']));
+            $draft['reference']??='D-'.strtoupper(bin2hex(random_bytes(5)));
             $draft['revision']++;
             $draft['audit'][]=['actor'=>$actor,'action'=>$action,'at'=>gmdate('c')];
             return success($this->store->put(self::COLLECTION,$draft,!$old));

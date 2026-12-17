@@ -297,3 +297,24 @@ check($updated['photo']==='/menu/replaced.webp');
 check($writeRouter->dispatch('PUT',$extraPath,[],['revision'=>2,'photo'=>'']+$extraInput,$admin)[1]['data']['photo']==='');
 rejected(fn()=>$writeRouter->dispatch('POST','/api/website-menu',[],['photo'=>'data:image/jpeg;base64,PHNjcmlwdD4=']+$extraInput,$admin),400);
 echo "PASS recovery drafts, access, carry exclusion, stale balances, send block, extra recommendations and photos.",PHP_EOL;
+
+foreach(['/assets','/sample','/issue','/preview'] as $route){
+    $method=$route==='/assets'?'GET':'POST';
+    rejected(fn()=>$recoveryRouter->dispatch($method,$endpoint.$route,[],[],$customer),401);
+}
+$assets=$recoveryRouter->dispatch('GET',$endpoint.'/assets',[],[],$admin)[1]['data'];
+check($assets['revision']===0&&$assets['sources']['signature']==='none');
+$assetRequest=fn($body)=>$recoveryRouter->dispatch('POST',$endpoint.'/assets',[],$body,$admin);
+rejected(fn()=>$assetRequest(['revision'=>0,'sources'=>['signature'=>'invoice','stamp'=>'none']]),409);
+$assetRequest(['revision'=>0,'sources'=>['signature'=>'none','stamp'=>'none']]);
+check(count($recoveryStore->all('recoveryassetaudit'))===1&&!$recoveryStore->all('documentdesigns'));
+$sampleRequest=fn($body)=>$recoveryRouter->dispatch('POST',$endpoint.'/sample',[],$body,$admin);
+foreach(['gu','hi','en'] as $language){
+    rejected(fn()=>$sampleRequest(['language'=>$language,'to'=>'919000000000']),400);
+    rejected(fn()=>$sampleRequest(['language'=>$language]),403);
+    rejected(fn()=>$sampleRequest(['language'=>$language]),403);
+}
+rejected(fn()=>$recoveryRouter->dispatch('POST',$endpoint.'/preview',[],['sample'=>true,'language'=>'fr'],$admin),400);
+rejected(fn()=>$recoveryRouter->dispatch('POST',$endpoint.'/issue',[],['confirm'=>true,'id'=>$draft['_id'],'legalReview'=>true],$admin),403);
+check(!$recoveryStore->all('recoverypdfs')&&!$recoveryStore->events&&!isset($draft['number']));
+echo "PASS private assets, missing invoice source, audit, blocked sample overrides and duplicate attempts, language and issuance gates.",PHP_EOL;

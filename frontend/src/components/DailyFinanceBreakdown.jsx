@@ -12,7 +12,7 @@ const format=(key,value,money)=>key.endsWith('Paise')?money(value):count(value);
 const pageSize=15;
 
 export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustments=[],pgCharges=[],today,summary,money,dayLabel}){
-  const [page,setPage]=useState(()=>Math.floor(Math.max(0,daily.findIndex(d=>d.date===today))/pageSize));
+  const [page,setPage]=useState(0);
   const rows=daily.slice(page*pageSize,(page+1)*pageSize);
   const elapsed=daily.filter(row=>row.date<=today);
   const workers=new Map();
@@ -78,7 +78,12 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
       <div className="expense-table-scroll" tabIndex={0} role="region" aria-label="Daily financial breakdown table" aria-describedby="expense-table-hint">
         <table className="w-full min-w-[74rem] text-right text-sm tabular-nums">
           <thead className="bg-slate-50 text-slate-700"><tr><th scope="col" className="p-3 text-left">Date</th>{fields.map(([key,label])=><th key={key} scope="col" className="p-3 text-xs">{label}</th>)}</tr></thead>
-          <tbody>{rows.map(row=><tr key={row.date} className="border-t border-slate-200 even:bg-slate-50/60"><th scope="row" className="whitespace-nowrap p-3 text-left font-medium"><time dateTime={row.date}>{dayLabel(row.date)}</time></th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,row[key],money)}</td>)}</tr>)}</tbody>
+          <tbody>{rows.map(row=><tr key={row.date} className="border-t border-slate-200 even:bg-slate-50/60"><th scope="row" className="whitespace-nowrap p-3 text-left font-medium"><time dateTime={row.date}>{dayLabel(row.date)}</time></th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,row[key],money)}
+            {key==='expensePaise'&&workers.get(row.date)?.map(worker=>
+              <div key={worker._id} className="max-w-48 whitespace-normal break-words text-xs text-slate-600">
+                Includes salary &middot; {worker.title} &middot; {money(worker.amountPaise)}
+              </div>)}
+          </td>)}</tr>)}</tbody>
           <tfoot className="bg-slate-50 font-bold"><tr><th scope="row" className="p-3 text-left">Daily Total</th>{fields.map(([key])=><td key={key} className="whitespace-nowrap p-3">{format(key,({
             expensePaise:summary.dailyExpensePaise,
             operatingResultPaise:summary.dailyOperatingResultPaise,
@@ -96,7 +101,6 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
                   ['Regular Tiffin · '+count(row.regularQty)+' meals',row.liveRevenuePaise],
                   ['Website meals ('+count(row.websiteQty)+')',row.websiteRevenuePaise||0],
                   ['Website collections',row.websiteReceiptsPaise||0],
-                  ['Website refunds',row.websiteRefundPaise||0],
                   ['Website advance change',row.websiteAdvanceChangePaise||0],
                   ['Walk-in · '+count(row.walkInQty)+' recorded meals',row.walkInRevenuePaise],
                   ['PG daily earnings',row.pgRevenuePaise],

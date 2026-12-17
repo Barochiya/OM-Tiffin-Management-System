@@ -55,6 +55,10 @@ final class Catalog {
         foreach (['validFrom','validUntil'] as $key) $doc[$key]=empty($body[$key])?null:dayKey($body[$key]);
         if (($doc['minQty']??1)>($doc['maxQty']??100000000)||($doc['validFrom']&&$doc['validUntil']&&$doc['validFrom']>$doc['validUntil']))
             throw new HttpError(400,'Check the date and quantity ranges.');
+        if (array_key_exists('recommended',$body)) {
+            if (!is_bool($body['recommended'])) throw new HttpError(400,'Invalid recommendation.');
+            $doc['recommended']=($body['itemKind']??'tiffin')==='extra' && $body['recommended'];
+        }
         $doc['unit']=trim((string)($body['unit']??''));
         if (!is_bool($body['active']??true)) throw new HttpError(400,'Invalid active status.');
         $doc['active']=$body['active']??true;
@@ -69,7 +73,7 @@ final class Catalog {
             throw new HttpError(400,'Use a short unit and an existing local photo path.');
         return $this->store->transaction(function()use($doc,$id,$actor,$body){
             $old=null;
-            if($id){$old=$this->store->get('websitemenus',$id);if(!$old)throw new HttpError(404,'Menu item not found.');$doc=[...$old,...$doc];}
+            if($id){$old=$this->store->get('websitemenus',$id);if(!$old)throw new HttpError(404,'Menu item not found.');if (!array_key_exists('photo',$body)) $doc['photo']=$old['photo']??'';$doc=[...$old,...$doc];}
             if (($body['revision']??0)!==($old['revision']??0)) throw new HttpError(409,'Reload before editing this menu item.');
             $doc['revision']=($old['revision']??0)+1;
             $this->store->prepareCollections(['websiteorderconfigaudit']);

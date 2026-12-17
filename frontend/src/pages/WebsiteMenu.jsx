@@ -15,7 +15,7 @@ const emptyForm = {
   name: "",
   description: "",
   active:true, price: "", unit:"",photo:"",validFrom:"",validUntil:"",minQty:"",maxQty:"",revision:0,
-  itemKind: "tiffin", mealType: "Lunch",
+  recommended:false, itemKind: "tiffin", mealType: "Lunch",
   isAvailable: true,
   sortOrder: 0,
 };
@@ -109,7 +109,7 @@ export default function WebsiteMenu() {
       description: form.description.trim(),
       price, active:form.active, unit:form.unit, photo:form.photo, validFrom:form.validFrom, validUntil:form.validUntil,
       minQty:form.minQty?Number(form.minQty):null, maxQty:form.maxQty?Number(form.maxQty):null,revision:form.revision,
-      itemKind: form.itemKind, mealType: form.mealType,
+      recommended:form.recommended, itemKind: form.itemKind, mealType: form.mealType,
       isAvailable: Boolean(form.isAvailable),
       sortOrder,
     };
@@ -147,7 +147,7 @@ export default function WebsiteMenu() {
         item.price !== undefined && item.price !== null
           ? String(item.price)
           : "",
-      itemKind: item.itemKind || "tiffin", mealType: item.mealType || "Lunch",
+      recommended:item.recommended===true, itemKind: item.itemKind || "tiffin", mealType: item.mealType || "Lunch",
       isAvailable: Boolean(item.isAvailable),
       sortOrder:
         item.sortOrder !== undefined && item.sortOrder !== null
@@ -241,6 +241,7 @@ export default function WebsiteMenu() {
             </div>
             <label className="flex items-center gap-2 font-semibold"><input name="active" type="checkbox" checked={form.active} onChange={handleChange}/> Active item</label>
             <div className="flex flex-wrap items-center gap-3 md:col-span-2">
+              {form.itemKind==='extra'&&<label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="recommended" checked={form.recommended} onChange={handleChange}/>Recommend for {form.mealType==='Both'?'Lunch and Dinner':form.mealType}</label>}
               {form.photo&&<img className="h-20 w-24 rounded-xl object-cover" src={form.photo} alt="Product preview"/>}
               <label className="min-w-0 text-sm font-bold">Product photo
                 <input className="mt-2 block w-full font-normal file:rounded-lg file:border-0 file:bg-blue-50 file:p-2 file:text-blue-800" type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading||saving} onChange={e=>{upload(e.target.files[0]);e.target.value='';}}/>

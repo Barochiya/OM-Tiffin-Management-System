@@ -10,6 +10,7 @@ import {
   Trash2,
   Utensils,
 } from "lucide-react";
+import RecommendedExtras from "../components/RecommendedExtras";
 import { useCart } from "../context/CartContext";
 export default function Cart() {
   const navigate = useNavigate();
@@ -119,6 +120,7 @@ export default function Cart() {
                   Clear Cart
                 </button>
               </div>
+              <RecommendedExtras showPhotos/>
               {cartItems.map((item) => (
                 <article
                   key={`${item.menuItemId}-${item.mealType}`}

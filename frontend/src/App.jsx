@@ -59,6 +59,7 @@ const BusinessInfo = lazy(() => import("./pages/BusinessInfo"));
 const WebsiteSettings = lazy(() => import("./pages/WebsiteSettings"));
 const WebsiteReviews = lazy(() => import("./pages/WebsiteReviews"));
 const WebsiteOrders = lazy(() => import("./pages/WebsiteOrders"));
+const LegalRecovery = lazy(() => import("./pages/LegalRecovery"));
 const WebsiteMenu = lazy(() => import("./pages/WebsiteMenu"));
 const VisitorAnalytics = lazy(() => import("./pages/VisitorAnalytics"));
 const OnlinePayments = lazy(() => import("./pages/OnlinePayments"));
@@ -326,7 +327,8 @@ export default function App() {
         />
 
                     <Route
-        path="/website-menu"
+        path="/legal-recovery" element={<ProtectedRoute><LegalRecovery /></ProtectedRoute>} />
+      <Route path="/website-menu"
         element={
           <ProtectedRoute>
             <WebsiteMenu />

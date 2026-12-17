@@ -34,7 +34,7 @@ final class WebsiteCheckout {
         foreach ($meals as $meal) {
             $available=false;
             foreach ($menu as $item) {
-                if (!empty($item['isAvailable']) && ($item['itemKind']??'tiffin')==='tiffin'
+                if (($item['active']??true)&&!empty($item['isAvailable']) && ($item['itemKind']??'tiffin')==='tiffin'
                     && in_array($item['mealType']??'',[$meal,'Both'],true) && ($item['price']??0)>0
                     && (empty($item['validUntil'])||$item['validUntil']>=$this->now()->format('Y-m-d'))) $available=true;
             }
@@ -47,9 +47,13 @@ final class WebsiteCheckout {
         $now=$this->now();
         $enabled=((new Catalog($this->store))->settings()[1]['data']['onlineOrdersEnabled']??false)===true;
         $active=array_values(array_filter($config['areas'],fn($a)=>$a['active']??true));
-        $status=['enabled'=>$enabled,'accepting'=>false,'configured'=>!empty($active)&&!empty($config['windows']),
+        $priced=$active&&!array_filter($active,fn($a)=>!isset($a['feePaise'],$a['minimumPaise']));
+        $status=['enabled'=>$enabled,'accepting'=>false,'configured'=>$priced&&!empty($config['windows']),
             'today'=>$now->format('Y-m-d'),'tomorrow'=>$now->modify('+1 day')->format('Y-m-d')];
-        if ($admin) return success($status+['config'=>only($config,['version','areas','windows','holidays','exceptions','cancellation','refund','pricing','ownerConfirmed'])]);
+        if ($admin) {
+            $config['areas']=array_values(array_filter($config['areas'],fn($a)=>empty($a['archived'])));
+            return success($status+['config'=>only($config,['version','areas','windows','holidays','exceptions','cancellation','refund','pricing','ownerConfirmed'])]);
+        }
         return success($status+['version'=>$config['version'],'areas'=>$enabled?array_map(
             fn($a)=>only($a,['id','name','feePaise','minimumPaise','freeAbovePaise']),$active):[]]);
     }
@@ -67,10 +71,15 @@ final class WebsiteCheckout {
                 self::ensure($name!==''&&strlen($name)<=100&&!preg_match('/^other\s*area$/iD',$name)
                     &&preg_match('/^[a-z0-9-]{1,48}$/D',$a['id'])&&$a['id']!=='other'&&!isset($areas[$a['id']]),'Choose a unique supported area.');
                 self::ensure(is_bool($a['active']??true),'Invalid area availability.');
-                $areas[$a['id']]=['active'=>$a['active']??true,'id'=>$a['id'],'name'=>$name,'lat'=>self::coordinate($a['lat']??null,90),
-                    'lng'=>self::coordinate($a['lng']??null,180),'radius'=>self::integer($a['radius']??null,1),
-                    'feePaise'=>self::integer($a['feePaise']??null),'minimumPaise'=>self::integer($a['minimumPaise']??null),
+                $areas[$a['id']]=['active'=>$a['active']??true,'id'=>$a['id'],'name'=>$name,
+                    'feePaise'=>isset($a['feePaise'])?self::integer($a['feePaise']):null,
+                    'minimumPaise'=>isset($a['minimumPaise'])?self::integer($a['minimumPaise']):null,
                     'freeAbovePaise'=>isset($a['freeAbovePaise'])?self::integer($a['freeAbovePaise'],1):null];
+                foreach ($areas as $other) if ($other['id']!==$a['id']&&strcasecmp($other['name'],$name)===0)
+                    throw new HttpError(400,'Area names must be unique.');
+            }
+            foreach ($old['areas'] as $previous) if (!isset($areas[$previous['id']])) {
+                $areas[$previous['id']]=['active'=>false,'archived'=>true]+$previous;
             }
             foreach ($body['windows'] as $w) {
                 self::ensure(is_array($w)&&in_array($w['meal']??null,['Lunch','Dinner'],true)&&in_array($w['lead']??null,[0,1],true),'Select meal and booking day.');
@@ -115,7 +124,8 @@ final class WebsiteCheckout {
         if (!$status['configured']||($body['version']??null)!==$config['version']) throw new HttpError(409,'Delivery settings unavailable or changed.');
         $day=$body['orderDate']??'';
         $lead=array_search($day,[$status['today'],$status['tomorrow']],true);
-        self::ensure($lead!==false&&!in_array($day,$config['holidays'],true),'Select a service day today or tomorrow.');
+        self::ensure($lead!==false,'Select today or tomorrow.');
+        self::ensure(!in_array($day,$config['holidays'],true),'Closed for this holiday.');
         self::ensure(is_string($body['area']??null),'Select an area.');
         $area=array_column($config['areas'],null,'id')[$body['area']??'']??null;
         self::ensure($area!==null&&($area['active']??true)&&is_string($body['deliveryAddress']??null)&&strlen(trim($body['deliveryAddress']))>=8
@@ -126,9 +136,7 @@ final class WebsiteCheckout {
         self::ensure(is_int($gps['timestamp']??null),'Retry location.');
         $age=$this->now()->getTimestamp()-($gps['timestamp']??0);
         $accuracy=$gps['accuracy']??null;
-        $h=sin(deg2rad($lat-$area['lat'])/2)**2+cos(deg2rad($lat))*cos(deg2rad($area['lat']))*sin(deg2rad($lng-$area['lng'])/2)**2;
-        $distance=12742000*asin(sqrt(min(1,max(0,$h))));
-        self::ensure($age>=0&&$age<=300&&is_numeric($accuracy)&&$accuracy>0&&$distance+$accuracy<=$area['radius'],'Retry GPS inside the delivery area.');
+        self::ensure((is_float($accuracy)||is_int($accuracy))&&is_finite($accuracy)&&$accuracy>0&&$age>=0&&$age<=300,'Capture a fresh GPS location and retry.');
         $seen=[];$lines=[];$quantity=$subtotal=0;$meal=null;
         self::ensure(is_array($body['items']??null)&&count($body['items'])<=50,'Check cart items.');
         foreach($body['items'] as $item){
@@ -136,7 +144,7 @@ final class WebsiteCheckout {
             self::ensure(is_string($id)&&preg_match('/^[a-f0-9]{24}$/D',$id)===1,'Invalid item.');
             $menu=$this->store->get('websitemenus',$id);
             $meal??=$item['mealType']??null;
-            self::ensure(!empty($menu['isAvailable'])&&in_array($meal,['Lunch','Dinner'],true)&&($item['mealType']??null)===$meal
+            self::ensure(($menu['active']??true)&&!empty($menu['isAvailable'])&&in_array($meal,['Lunch','Dinner'],true)&&($item['mealType']??null)===$meal
                 &&in_array($menu['mealType'],[$meal,'Both'],true),'Choose available items for one meal.');
             $qty=self::integer($item['quantity']??null,1);
             self::ensure(!isset($seen[$id]) && $qty>=($menu['minQty']??1) && $qty<=($menu['maxQty']??100000000),'Check item quantity limits.');
@@ -148,10 +156,13 @@ final class WebsiteCheckout {
             $subtotal+=$price*$qty;
             $lines[]=['revision'=>$menu['revision']??0,'unit'=>$menu['unit']??'','extra'=>$extra,'mealType'=>$meal,'id'=>$id,'name'=>$menu['name'],'quantity'=>$qty,'unitPaise'=>$price,'linePaise'=>$price*$qty];
         }
-        self::ensure($quantity>0&&$subtotal>=$area['minimumPaise'],'Item subtotal below minimum.');
+        self::ensure($quantity>0,'Choose a tiffin before adding extras.');
+        self::ensure($subtotal>=$area['minimumPaise'],'Minimum item subtotal is INR '.number_format($area['minimumPaise']/100,2).'.');
         $time=$this->now()->format('H:i');
         foreach($config['windows'] as $w) {
-            if ($w['lead']!==$lead||$w['meal']!==$meal||$time<$w['open']||$time>=$w['cutoff']) continue;
+            if ($w['lead']!==$lead||$w['meal']!==$meal) continue;
+            if ($time<$w['open']) throw new HttpError(409,'Booking opens at '.$w['open'].' IST.');
+            if ($time>=$w['cutoff']) throw new HttpError(409,'Booking cutoff reached for this meal.');
             foreach ($config['exceptions']??[] as $row) {
                 if ($row['date']===$day&&$row['meal']===$meal) $w['capacity']=$row['capacity'];
             }
@@ -164,7 +175,7 @@ final class WebsiteCheckout {
                 if (($order['serviceDate']??substr($order['orderDate']??'',0,10))!==$day||($order['orderStatus']??'')==='Cancelled') continue;
                 foreach($order['items']??[] as $line) if (empty($line['extra']) && ($line['mealType']??'')===$meal) $used+=(int)$line['quantity'];
             }
-            self::ensure($used+$quantity<=$w['capacity'],'Insufficient meal capacity.');
+            self::ensure($used+$quantity<=$w['capacity'],$used>=$w['capacity']?'Sold out for this meal.':'Insufficient meal capacity.');
             $fee=$area['freeAbovePaise']!==null&&$subtotal>=$area['freeAbovePaise']?0:$area['feePaise'];
             self::ensure($subtotal+$fee<=100000000,'Order amount exceeds the supported range.');
             $quote=['destination'=>hash('sha256',json_encode([$body['deliveryAddress'],$lat,$lng],JSON_THROW_ON_ERROR)),'cutoff'=>$w['cutoff'],'areaName'=>$area['name'],'version'=>$config['version'],'items'=>$lines,'quantity'=>$quantity,'subtotalPaise'=>$subtotal,'feePaise'=>$fee,

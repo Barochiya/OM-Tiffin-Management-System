@@ -105,6 +105,29 @@ function ExpenseDialog({entry,mode,month,categories,catalog,onClose,onSaved}){
   </form>
  </dialog>;
 }
+function DailySalary({report}){
+ const [count,setCount]=useState(6);
+ const rows=report.entries.filter(e=>e.source==='payroll'&&e.date&&e.payroll?.states);
+ const days=new Map(report.daily.map(d=>[d.date,d]));
+ const accrued=rows.reduce((sum,row)=>sum+row.amountPaise,0);
+ const delta=(report.summary.salaryExpensePaise??0)-accrued;
+ return <section aria-label="Operating expenses by employee" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+  <header className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+   <div><h2 className="text-lg font-bold">Operating Expenses &middot; Daily salary</h2>
+    <p className="text-sm text-slate-600">From attendance. Included once in expenses. Salary payments appear separately in cash flow.</p></div>
+   <div><p className="text-xs font-semibold uppercase text-slate-500">Earned in selected dates</p><strong className="text-xl text-blue-900">{money(accrued)}</strong></div>
+  </header>
+  {!rows.length&&<p className="p-4">No eligible salary entries for these dates and filters.</p>}
+  {rows.slice(0,count).map(row=><div key={row._id} className="grid gap-2 border-b px-4 py-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
+   <div><strong>{dayLabel(row.date)}</strong><p>{row.title}</p></div>
+   <div>{Object.entries(row.payroll.states).map(([shift,state])=><p key={shift}>{shift} &middot; {state}</p>)}</div>
+   <div>Earned salary <strong>{money(row.amountPaise)}</strong><p className="text-xs text-slate-600">Absence deduction {money(row.payroll.absencePaise)}</p></div>
+   <div>Day expenses {money(days.get(row.date)?.expensePaise)}<p>Day profit {money(days.get(row.date)?.operatingResultPaise)}</p></div>
+  </div>)}
+  {rows.length>6&&<button type="button" className="p-4 font-semibold text-blue-800" onClick={()=>setCount(count===6?rows.length:6)}>{count===6?'Show all '+rows.length+' salary entries':'Show latest six'}</button>}
+  {!!delta&&<p className="p-4">Separate payroll cycle adjustments {money(delta)}</p>}
+ </section>;
+}
 export default function DailyExpenses(){
  const [month,setMonth]=useState(()=>getBusinessDate().slice(0,7)),[report,setReport]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[exporting,setExporting]=useState(false),[selected,setSelected]=useState(null),[search,setSearch]=useState(''),[cycle,setCycle]=useState('all');
  const version=useRef(0),foreground=useRef(false);
@@ -194,12 +217,12 @@ export default function DailyExpenses(){
    </div>
   </header>
   {managing&&catalog&&<CategoryManager catalog={catalog} onSaved={next=>{updateCatalog(next);load();}} onReload={loadCatalog}/>}
-  <section aria-label="Expense report controls" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="mr-auto text-sm font-semibold">Report month<input type="month" value={month} max={getBusinessDate().slice(0,7)} min="2000-01" onChange={event=>{if(event.target.value)setMonth(event.target.value);}} className={field}/></label><label className="text-sm font-semibold">Billing cycle<select aria-label="Billing cycle" value={cycle} onChange={event=>setCycle(event.target.value)} className={field}><option value="all">Both cycles</option><option value="1">Cycle 1 · 1st–15th</option><option value="2">Cycle 2 · 16th–month end</option></select></label><button type="button" disabled={loading} onClick={load} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50"><RefreshCw size={16}/>{loading?'Loading…':'Refresh'}</button><button type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download('pdf')} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/>{exporting?'Preparing…':'Download PDF'}</button>{['xlsx','csv'].map(format=><button key={format} type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download(format)} className="rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Download {format==='xlsx'?'Excel':'CSV'}</button>)}</section>
+  <section aria-label="Expense report controls" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="mr-auto text-sm font-semibold">Report month<input type="month" value={month} max={getBusinessDate().slice(0,7)} min="2000-01" onChange={event=>{if(event.target.value){setMonth(event.target.value);setRange(null);setScope('month');}}} className={field}/></label><label className="text-sm font-semibold">Billing cycle<select aria-label="Billing cycle" value={cycle} onChange={event=>{setCycle(event.target.value);if(range){setRange(null);setScope('month');}}} className={field}><option value="all">Both cycles</option><option value="1">Cycle 1 · 1st–15th</option><option value="2">Cycle 2 · 16th–month end</option></select></label><button type="button" disabled={loading} onClick={load} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50"><RefreshCw size={16}/>{loading?'Loading…':'Refresh'}</button><button type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download('pdf')} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/>{exporting?'Preparing…':'Download PDF'}</button>{['xlsx','csv'].map(format=><button key={format} type="button" disabled={exporting||loading||!!error||!report} onClick={()=>download(format)} className="rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Download {format==='xlsx'?'Excel':'CSV'}</button>)}</section>
   {error&&<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
   <form className="expense-activity-controls flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4" onSubmit={event=>{
     event.preventDefault();
     const values=new FormData(event.currentTarget);
-    setScope('range');setRange({from:values.get('from'),to:values.get('to')||values.get('from')});
+    setCycle('all');setScope('range');setRange({from:values.get('from'),to:values.get('to')||values.get('from')});
   }}>
     <label className="text-sm font-semibold">Activity from<input type="date" name="from" className={field} required /></label>
     <label className="text-sm font-semibold">Activity through<input type="date" name="to" className={field} /></label>
@@ -210,6 +233,7 @@ export default function DailyExpenses(){
     </select></label>
   </form>
   {report?.dateRange&&<p className="text-sm text-slate-700">Activity dates {report.dateRange.from} through {report.dateRange.to} (IST). Invoices and linked receipts use {report.label}. Outstanding receivables reflect current balances. Operating profit uses recorded costs.</p>}
+  {report?.entries&&report.daily&&<DailySalary report={report} key={report.snapshot}/>}
   <section aria-label="Finance overview">
     <MetricCards items={metrics}/>
     {report&&<section className="mt-3 rounded-xl bg-white p-4 text-sm">

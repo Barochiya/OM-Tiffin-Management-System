@@ -44,6 +44,7 @@ export default function OrderDetails() {
           if(response.data.onlineOrdersEnabled===true){
             const {data}=await api.get('/website-orders/public/options');
             setOptions(data.data);
+            setOrderForm(prev=>({...prev,orderDate:data.data.today||prev.orderDate}));
           }
           setOnlineOrdersEnabled(
             response.data.onlineOrdersEnabled === true
@@ -135,7 +136,7 @@ export default function OrderDetails() {
           <div className="flex items-center gap-3 rounded-2xl bg-white px-6 py-4 shadow-sm">
             <Loader2
               size={20}
-              className="animate-spin text-blue-600"
+              className="animate-spin text-emerald-800"
             />
             <span className="font-bold text-slate-700">
               Loading order settings...
@@ -165,7 +166,7 @@ export default function OrderDetails() {
             </p>
             <Link
               to="/cart"
-              className="mt-7 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 font-black text-white shadow-lg transition hover:bg-blue-700"
+              className="mt-7 inline-flex items-center gap-2 rounded-xl bg-emerald-800 px-6 py-3 font-black text-white shadow-lg transition hover:bg-emerald-900"
             >
               <ArrowLeft size={18} />
               Back to Cart
@@ -181,20 +182,23 @@ export default function OrderDetails() {
         <div className="mb-6">
           <Link
             to="/cart"
-            className="inline-flex items-center gap-2 text-sm font-bold text-blue-600 hover:text-blue-700"
+            className="inline-flex items-center gap-2 text-sm font-bold text-emerald-800 hover:text-blue-700"
           >
             <ArrowLeft size={17} />
             Back to Cart
           </Link>
         </div>
-        <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
             <div>
-              <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-blue-600">
+              <ol className="mb-5 flex flex-wrap gap-2 text-xs font-semibold text-emerald-900">
+                {['1 Cart','2 Delivery','3 Review and pay'].map((step,index)=><li key={step} className={'rounded-full px-3 py-2 '+(index===(orderMessage?2:1)?'bg-emerald-900 text-white':'bg-emerald-50')}>{step}</li>)}
+              </ol>
+              <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-emerald-800">
                 Order Details
               </p>
               <h1 className="mt-2 text-3xl font-black text-slate-900 sm:text-4xl">
-                Review delivery availability
+                {orderMessage?'Review your order':'Review delivery availability'}
               </h1>
               <p className="mt-3 text-slate-600">
                 {options?.accepting?'Verify delivery before paying.':'Quotes only. Prepaid orders are currently unavailable.'}
@@ -206,8 +210,11 @@ export default function OrderDetails() {
                   size={22}
                   className="mt-0.5 shrink-0"
                 />
-                <div className="font-semibold">
-                  {orderMessage}<button type="button" className="block underline" onClick={()=>setOrderMessage("")}>Edit details</button>
+                <div className="min-w-0 break-words font-semibold">
+                  {orderMessage}
+                  <p className="mt-2">{options.areas.find(a=>a.id===area)?.name} &middot; {request.deliveryAddress}</p>
+                  <p>GPS captured for delivery &middot; {placedOrderItems.reduce((n,i)=>n+(i.extra?0:i.quantity),0)} tiffins</p>
+                  <button type="button" className="block underline" onClick={()=>setOrderMessage("")}>Edit details</button>
                 </div>
               </div>
             )}
@@ -304,8 +311,8 @@ export default function OrderDetails() {
                       className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
-                  <label className="md:col-span-2 font-bold">Delivery Area *
-                    <select className="mt-2 w-full rounded-xl border p-3" value={area} onChange={event=>{setArea(event.target.value);setGps(null);setOrderForm(prev=>({...prev,deliveryAddress:''}));}}>
+                  <label className="md:col-span-2 font-bold">Select Delivery Area *
+                    <select required className="mt-2 w-full rounded-xl border p-3" value={area} onChange={event=>{setArea(event.target.value);setGps(null);setOrderForm(prev=>({...prev,deliveryAddress:''}));}}>
                       <option value="">Choose area</option>
                       {options?.areas?.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
                       <option value="other">Other Area</option>
@@ -329,7 +336,7 @@ export default function OrderDetails() {
                       placeholder="Flat, building, road, society and landmark"
                       className="w-full resize-y rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     />
-                    <p className="my-2 text-sm">Fetch your location at the delivery address to verify coverage.</p>
+                    <p className="my-2 text-sm">Capture your current position for delivery. Staff will review it with your address.</p>
                     <button type="button" disabled={!orderForm.deliveryAddress.trim()} onClick={fetchLocation} className="rounded-xl border p-3 font-bold disabled:opacity-50">Fetch Current Location *</button>
                     {located&&<p>Location captured · accuracy {Math.ceil(gps.accuracy)} m</p>}
                   </div>}
@@ -360,7 +367,7 @@ export default function OrderDetails() {
                     type="button"
                     onClick={handleOrderSubmit}
                     disabled={orderSubmitting||!located}
-                    className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-7 py-3.5 font-black text-white shadow-lg transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-800 px-7 py-3.5 font-black text-white shadow-lg transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {orderSubmitting && (
                       <Loader2
@@ -380,7 +387,7 @@ export default function OrderDetails() {
             <div className="flex items-center gap-3">
               <ShoppingCart
                 size={22}
-                className="text-blue-600"
+                className="text-emerald-800"
               />
               <h2 className="text-xl font-black text-slate-900">
                 Order Summary

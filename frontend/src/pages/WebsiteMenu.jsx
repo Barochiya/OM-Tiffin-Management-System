@@ -1,9 +1,7 @@
-import { confirmAction } from "../services/notifications";
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Edit,
   Plus,
-  Trash2,
   Utensils,
   X,
 } from "lucide-react";
@@ -11,17 +9,35 @@ import {
   getMenuItems,
   createMenuItem,
   updateMenuItem,
-  deleteMenuItem,
 } from "../services/websiteMenuService";
 const emptyForm = {
   name: "",
   description: "",
-  price: "", unit:"",photo:"",validFrom:"",validUntil:"",minQty:"",maxQty:"",revision:0,
+  active:true, price: "", unit:"",photo:"",validFrom:"",validUntil:"",minQty:"",maxQty:"",revision:0,
   itemKind: "tiffin", mealType: "Lunch",
   isAvailable: true,
   sortOrder: 0,
 };
 export default function WebsiteMenu() {
+  const [uploading,setUploading]=useState(false);
+  async function upload(file){
+    if(!file)return;
+    setUploading(true);setError('');
+    try{
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8*1024*1024)throw Error();
+      const bitmap=await createImageBitmap(file);
+      const canvas=document.createElement('canvas');
+      const scale=Math.min(1,720/Math.max(bitmap.width,bitmap.height));
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+      let photo=canvas.toDataURL('image/jpeg',0.82);
+      if(photo.length>210000)photo=canvas.toDataURL('image/jpeg',0.55);
+      if(photo.length>210000)throw Error();
+      setForm(old=>({...old,photo}));
+    }catch{setError('Choose a smaller JPEG, PNG or WebP image up to 8 MB.');}
+    finally{setUploading(false);}
+  }
   const [items, setItems] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
@@ -65,6 +81,7 @@ export default function WebsiteMenu() {
   };
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if(uploading||saving)return;
     setError("");
     setSuccess("");
     const name = form.name.trim();
@@ -77,7 +94,7 @@ export default function WebsiteMenu() {
     if (
       form.price === "" ||
       Number.isNaN(price) ||
-      price < 0
+      price <= 0
     ) {
       setError("Please enter a valid price.");
       return;
@@ -89,7 +106,7 @@ export default function WebsiteMenu() {
     const payload = {
       name,
       description: form.description.trim(),
-      price, unit:form.unit, photo:form.photo, validFrom:form.validFrom, validUntil:form.validUntil,
+      price, active:form.active, unit:form.unit, photo:form.photo, validFrom:form.validFrom, validUntil:form.validUntil,
       minQty:form.minQty?Number(form.minQty):null, maxQty:form.maxQty?Number(form.maxQty):null,revision:form.revision,
       itemKind: form.itemKind, mealType: form.mealType,
       isAvailable: Boolean(form.isAvailable),
@@ -122,7 +139,7 @@ export default function WebsiteMenu() {
     setEditingId(item._id);
     setForm({
       name: item.name || "",
-      unit:item.unit||"",photo:item.photo||"",validFrom:item.validFrom||"",validUntil:item.validUntil||"",
+      active:item.active??true, unit:item.unit||"",photo:item.photo||"",validFrom:item.validFrom||"",validUntil:item.validUntil||"",
       minQty:item.minQty??"",maxQty:item.maxQty??"",revision:item.revision??0,
       description: item.description || "",
       price:
@@ -136,32 +153,7 @@ export default function WebsiteMenu() {
           ? item.sortOrder
           : 0,
     });
-    window.scrollTo({
-      top: 0,
-      behavior: "smooth",
-    });
-  };
-  const handleDelete = async (id) => {
-    const confirmed = await confirmAction(
-      "Are you sure you want to delete this menu item?"
-    );
-    if (!confirmed) return;
-    try {
-      setError("");
-      setSuccess("");
-      await deleteMenuItem(id);
-      setSuccess("Menu item deleted successfully.");
-      if (editingId === id) {
-        resetForm();
-      }
-      await loadItems();
-    } catch (err) {
-      console.error("Website Menu Delete Error:", err);
-      setError(
-        err?.response?.data?.message ||
-          "Failed to delete menu item."
-      );
-    }
+    document.getElementById("menu-editor")?.scrollIntoView();
   };
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
@@ -178,7 +170,7 @@ export default function WebsiteMenu() {
                   Website Menu
                 </h1>
                 <p className="mt-1 text-sm text-slate-500">
-                  Manage menu items displayed on the public website.
+                  Edit prices and availability. Deactivate to remove an item from sale while keeping order history.
                 </p>
               </div>
             </div>
@@ -187,10 +179,7 @@ export default function WebsiteMenu() {
             type="button"
             onClick={() => {
               resetForm();
-              window.scrollTo({
-                top: 0,
-                behavior: "smooth",
-              });
+              document.getElementById("menu-editor")?.scrollIntoView();
             }}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 font-bold text-white shadow-sm transition hover:bg-blue-700"
           >
@@ -231,23 +220,31 @@ export default function WebsiteMenu() {
               </button>
             )}
           </div>
-          <form
+          <form id="menu-editor"
             onSubmit={handleSubmit}
-            className="grid grid-cols-1 gap-5 md:grid-cols-2"
+            className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-2"
           >
             {/* Name */}
             <div>
-              <label className="mb-2 block text-sm font-bold text-slate-700">
-                Menu Item Name *
+              <label htmlFor="menu-name" className="mb-2 block text-sm font-bold text-slate-700">
+                Item name *
               </label>
               <input
                 type="text"
-                name="name"
+                id="menu-name" name="name"
                 value={form.name}
                 onChange={handleChange}
                 placeholder="e.g. Gujarati Special Tiffin"
                 className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
+            </div>
+            <label className="flex items-center gap-2 font-semibold"><input name="active" type="checkbox" checked={form.active} onChange={handleChange}/> Active item</label>
+            <div className="flex flex-wrap items-center gap-3 md:col-span-2">
+              {form.photo&&<img className="h-20 w-24 rounded-xl object-cover" src={form.photo} alt="Product preview"/>}
+              <label className="min-w-0 text-sm font-bold">Product photo
+                <input className="mt-2 block w-full font-normal file:rounded-lg file:border-0 file:bg-blue-50 file:p-2 file:text-blue-800" type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading||saving} onChange={e=>{upload(e.target.files[0]);e.target.value='';}}/>
+              </label>
+              {form.photo&&<button type="button" onClick={()=>setForm({...form,photo:''})}>Remove photo</button>}
             </div>
             {/* Price */}
             <div>
@@ -259,23 +256,26 @@ export default function WebsiteMenu() {
                 name="price"
                 value={form.price}
                 onChange={handleChange}
-                min="0"
+                min="0.01"
                 step="0.01"
                 placeholder="e.g. 90"
                 className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
             </div>
-            <label className="text-sm font-bold">Item type
+            <label className="text-sm font-bold">Category
               <select name="itemKind" value={form.itemKind} onChange={handleChange} className="block w-full rounded-xl border px-4 py-3">
-                <option value="tiffin">Tiffin</option><option value="extra">Extra</option>
+                <option value="tiffin">Tiffin</option><option value="extra">Extra Item</option>
               </select>
             </label>
-            {Object.entries({unit:"Unit",photo:"Existing site photo path",minQty:"Minimum quantity",maxQty:"Maximum quantity",validFrom:"Available from",validUntil:"Available through"}).map(([key,label])=>(
+            <details className="col-span-full rounded-xl border p-3"><summary className="cursor-pointer text-sm font-bold">Units, quantity limits and dates</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {Object.entries({unit:"Unit",minQty:"Minimum quantity",maxQty:"Maximum quantity",validFrom:"Available from",validUntil:"Available through"}).map(([key,label])=>(
               <label key={key} className="text-sm font-bold">{label} (optional)
                 <input name={key} type={key.startsWith("valid")?"date":key.endsWith("Qty")?"number":"text"}
                   min={key.endsWith("Qty")?1:undefined} value={form[key]} onChange={handleChange} className="block w-full rounded-xl border px-4 py-3"/>
               </label>
             ))}
+            </div></details>
             {/* Meal Type */}
             <div>
               <label className="mb-2 block text-sm font-bold text-slate-700">
@@ -345,7 +345,7 @@ export default function WebsiteMenu() {
             <div className="md:col-span-2">
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving||uploading}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 font-bold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
               >
                 {editingId ? (
@@ -396,7 +396,9 @@ export default function WebsiteMenu() {
                   key={item._id}
                   className="flex flex-col gap-4 px-5 py-5 sm:px-6 lg:flex-row lg:items-center lg:justify-between"
                 >
+                  {item.photo&&<img src={item.photo} alt="" className="h-20 w-24 rounded-xl object-cover"/>}
                   <div className="min-w-0">
+                    <p className="text-sm">{item.itemKind==='extra'?'Extra item':'Tiffin'} &middot; {item.active===false?'Inactive':'Active'}</p>
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-black text-slate-900">
                         {item.name}
@@ -439,14 +441,7 @@ export default function WebsiteMenu() {
                       <Edit size={16} />
                       Edit
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(item._id)}
-                      className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-4 py-2 text-sm font-bold text-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 size={16} />
-                      Delete
-                    </button>
+
                   </div>
                 </div>
               ))}

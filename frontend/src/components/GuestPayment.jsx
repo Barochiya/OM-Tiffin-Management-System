@@ -21,6 +21,17 @@ export function OrderTracker(){
   const [order,setOrder]=useState(null);
   const [message,setMessage]=useState('');
   const [busy,setBusy]=useState(false);
+  async function resume(){
+    if(busy)return;
+    setBusy(true);
+    try{
+      const Razorpay=await loadPayment();
+      const {data:{data:s}}=await api.post(path+'/resume',{tracking:tracking.trim()});
+      const check=()=>setMessage('Refresh status to confirm payment before retrying.');
+      new Razorpay({key:s.keyId,amount:s.amount,currency:'INR',order_id:s.orderId,name:'OM Tiffin Service',handler:check,modal:{ondismiss:check}}).open();
+    }catch{setMessage('Unable to resume. Check the latest payment status.');}
+    finally{setBusy(false);}
+  }
   async function read(pdf){
     if(busy)return;
     setBusy(true);setMessage('');
@@ -39,9 +50,11 @@ export function OrderTracker(){
     <h2 className="text-lg font-bold">Track a prepaid order</h2>
     <label>Private tracking code<input className={field} value={tracking} disabled={busy} autoComplete="off" onChange={e=>{setTracking(e.target.value);setOrder(null);}}/></label>
     <button className={action} disabled={!tracking||busy} onClick={()=>read(false)}>Check order status</button>
-    {order&&<div className="break-words" aria-live="polite"><b>{order.orderStatus}</b> ? Payment {order.paymentStatus}
-      <p>{order.serviceDate} ? {order.meal} ? {order.from}?{order.by} IST</p>
-      <p>{order.items.map(i=>i.quantity+' ? '+i.name).join(', ')} ? ?{(order.totalPaise/100).toFixed(2)}</p>
+    {order&&<div className="break-words" aria-live="polite"><b>{order.orderStatus}</b> &middot; Payment {order.paymentStatus}
+      {order.refundStatus&&<p>Refund {order.refundStatus} &middot; INR {((order.refundedPaise||0)/100).toFixed(2)} returned</p>}
+      {order.orderStatus==='Pending'&&<button disabled={busy} className={action} onClick={resume}>Resume existing payment</button>}
+      <p>{order.serviceDate} &middot; {order.meal} &middot; {order.from} to {order.by} IST</p>
+      <p>{order.items.map(i=>i.quantity+' x '+i.name).join(', ')} &middot; INR {(order.totalPaise/100).toFixed(2)}</p>
       {order.paymentStatus==='Paid'&&<button className="mt-2 underline" disabled={busy} onClick={()=>read(true)}>Download receipt PDF</button>}
     </div>}
     <p role="status">{message}</p>

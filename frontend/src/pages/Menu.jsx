@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from "react";
 import { useCart } from "../context/CartContext";
+import {getWebsiteSettings} from "../services/websiteSettingsService";
 import { getPublicMenuItems } from "../services/websiteMenuService";
 import useVisibleRefresh from "../hooks/useVisibleRefresh";
 export default function Menu() {
   const { addToCart, cartItems } = useCart();
+  const [enabled,setEnabled]=useState(false);
   const [menuItems, setMenuItems] = useState([]);
   const [selectedMealType, setSelectedMealType] = useState("All");
   const [loading, setLoading] = useState(true);
@@ -12,7 +14,8 @@ export default function Menu() {
     try {
       setLoading(true);
       setError("");
-      const response = await getPublicMenuItems();
+      const [response,settings]=await Promise.all([getPublicMenuItems(),getWebsiteSettings().catch(()=>null)]);
+      setEnabled(settings?.data?.onlineOrdersEnabled===true);
       if (response?.success) {
         setMenuItems(Array.isArray(response.data) ? response.data : []);
       } else {
@@ -45,7 +48,7 @@ export default function Menu() {
     }
     return menuItems.filter(
       (item) =>
-        String(item?.mealType || "").toLowerCase() ===
+        item.mealType==="Both" || String(item?.mealType || "").toLowerCase() ===
         selectedMealType.toLowerCase()
     );
   }, [menuItems, selectedMealType]);
@@ -139,7 +142,7 @@ export default function Menu() {
                     </h2>
                     {item.mealType && (
                       <span className="mt-2 inline-block rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
-                        {item.mealType}
+                        {item.mealType} &middot; {item.itemKind==='extra'?'Extra':'Tiffin'}
                       </span>
                     )}
                   </div>
@@ -159,19 +162,19 @@ export default function Menu() {
                     {item.description}
                   </p>
                 )}
-                <div className="mt-6 flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => addToCart(item, item.mealType)}
+                {enabled?<div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+                  {(item.mealType==="Both"?["Lunch","Dinner"]:[item.mealType]).map(meal=><button
+                    key={meal} type="button"
+                    onClick={() => addToCart(item, meal)}
                     className="inline-flex flex-1 items-center justify-center rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.98]"
                   >
-                    Add to Cart
-                  </button>
+                    Add to Cart {item.mealType==="Both"?meal:""}
+                  </button>)}
                   {(() => {
                     const cartItem = cartItems.find(
                       (cartEntry) =>
                         String(cartEntry.menuItemId) === String(item._id) &&
-                        cartEntry.mealType === item.mealType
+                        (item.mealType==='Both'||cartEntry.mealType === item.mealType)
                     );
                     return cartItem ? (
                       <span className="shrink-0 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700">
@@ -179,7 +182,7 @@ export default function Menu() {
                       </span>
                     ) : null;
                   })()}
-                </div>
+                </div>:<p className="mt-4 text-sm text-slate-600">Online ordering is closed.</p>}
               </article>
             ))}
           </div>

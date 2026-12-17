@@ -33,6 +33,7 @@ final class HttpApplication {
                 $limit=str_starts_with($path,'/api/document-design')?1200*1024:100*1024;
                 if (in_array($path,['/api/announcements/preview','/api/announcements/send'],true)) $limit=10*1024*1024;
                 if ($method==='POST' && preg_match('~^/api/expenses/[a-f0-9]{24}/receipts$~D',$path) && $type==='application/json') $limit=3*1024*1024;
+                if (in_array($method,['POST','PUT'],true)&&preg_match('~^/api/website-menu(?:/[a-f0-9]{24})?$~D',$path)) $limit=256*1024;
                 if(strlen($raw)>$limit)throw new HttpError(413,'Request body is too large.');
                 if($type==='application/json'){
                     try{$value=json_decode($raw,false,64,JSON_THROW_ON_ERROR);}catch(\JsonException){throw new HttpError(400,'Invalid JSON request.');}

@@ -145,7 +145,7 @@ export default function Cart() {
                             updateCartQuantity(
                               item.menuItemId,
                               item.mealType,
-                              Number(item.quantity) - 1
+                              item.quantity<=(item.minQty||1)?0:Number(item.quantity)-1
                             )
                           }
                           className="flex h-10 w-10 items-center justify-center text-slate-700 transition hover:bg-slate-200"
@@ -166,6 +166,7 @@ export default function Cart() {
                             )
                           }
                           className="flex h-10 w-10 items-center justify-center text-slate-700 transition hover:bg-slate-200"
+                          disabled={item.maxQty!=null&&item.quantity>=item.maxQty}
                           aria-label={`Increase ${item.name} quantity`}
                         >
                           <Plus size={16} />

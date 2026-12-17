@@ -1,81 +1,108 @@
-import {useEffect,useState} from 'react';
+import {useState,useEffect} from 'react';
 import api from '../services/api';
-
 const path='/website-orders/configuration';
-const style='w-full min-w-0 rounded-lg border border-slate-300 p-2 font-normal';
-const fields={
-  areas:{name:'Area',lat:'Latitude',lng:'Longitude',radius:'Radius (m)',minimumPaise:'Minimum items subtotal (₹)',feePaise:'Fee (₹)',freeAbovePaise:'Free at (₹, optional)'},
-  exceptions:{date:'Service date',meal:'Meal',capacity:'Capacity (0 closes this meal)'},
-  windows:{meal:'Meal',lead:'Booking for',open:'Opens',cutoff:'Cutoff',from:'Delivery from',by:'Delivery by',capacity:'Meal capacity'},
-};
-const choices={meal:['Lunch','Dinner'],lead:['Today','Tomorrow']};
-function display(config){
-  return {exceptions:[],...config,ownerConfirmed:false,areas:config.areas.map(area=>Object.fromEntries(Object.entries(area).map(([k,v])=>[k,k.endsWith('Paise')?(v==null?'':(v/100).toFixed(2)):v])))};
+const meals=['Lunch','Dinner'];
+const times={open:'Booking opens',cutoff:'Booking closes',from:'Delivery from',by:'Delivery by'};
+const charges={feePaise:'Delivery fee',minimumPaise:'Minimum subtotal',freeAbovePaise:'Free from (optional)'};
+const input='mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 font-normal text-slate-900 focus:ring-2 focus:ring-blue-200';
+const card='min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5';
+const button='rounded-lg bg-blue-50 px-3 py-2 font-semibold text-blue-800 disabled:opacity-50';
+function display(c){
+ const areas=c.areas.map(a=>({id:a.id,name:a.name,active:a.active??true,...Object.fromEntries(Object.keys(charges).map(k=>[k,a[k]==null?'':(a[k]/100).toFixed(2)]))}));
+ const slots=meals.map(meal=>c.windows.find(w=>w.meal===meal)||{meal});
+ const exceptions=[...c.holidays.map(date=>({date,meal:'Full day',capacity:0})),...(c.exceptions||[])];
+ return {...c,slots,areas,exceptions};
+}
+function serialize(d){
+ const {slots,areas,exceptions,...config}=d;
+ const windows=slots.flatMap(s=>{
+  if(!Object.keys(times).some(k=>s[k])&&!s.capacity)return [];
+  if(!Object.keys(times).every(k=>s[k])||!Number(s.capacity))throw Error('Complete '+s.meal+' times and daily capacity.');
+  return [0,1].map(lead=>({...s,lead,capacity:Number(s.capacity)}));
+ });
+ return {...config,windows,areas:areas.map(a=>({...a,...Object.fromEntries(Object.keys(charges).map(k=>[k,a[k]===''?null:Math.round(Number(a[k])*100)]))})),
+  holidays:exceptions.filter(e=>e.meal==='Full day').map(e=>e.date),
+  exceptions:exceptions.filter(e=>e.meal!=='Full day').map(e=>({...e,capacity:Number(e.capacity)}))};
 }
 export default function WebsiteDeliverySettings(){
-  const [status,setStatus]=useState(null),[draft,setDraft]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
-  useEffect(()=>{
-    let active=true;
-    api.get(path).then(({data})=>{
-      if(active&&data.data?.config){setStatus(data.data);setDraft(display(data.data.config));}
-    }).catch(()=>{if(active)setMessage('Cannot verify delivery settings.');});
-    return ()=>{active=false;};
-  },[]);
-  const update=(list,index,key,value)=>setDraft(old=>({...old,[list]:old[list].map((row,i)=>i===index?{...row,[key]:value}:row)}));
-  async function save(event){
-    event.preventDefault();
-    if(busy)return;
-    setBusy(true);setMessage('');
-    try{
-      const areas=draft.areas.map(area=>Object.fromEntries(Object.entries(area).map(([k,v])=>[k,
-        ['id','name','active'].includes(k)?v:k.endsWith('Paise')?(v===''?null:Math.round(Number(v)*100)):Number(v)])));
-      const exceptions=draft.exceptions.map(row=>({...row,capacity:Number(row.capacity)}));
-      const windows=draft.windows.map(row=>({...row,lead:Number(row.lead),capacity:Number(row.capacity)}));
-      const {data}=await api.put(path,{...draft,areas,windows,exceptions,holidays:draft.holidays.map(d=>d.trim()).filter(Boolean)});
-      setStatus(data.data);setDraft(display(data.data.config));setMessage('Delivery settings saved.');
-    }catch(error){setMessage(error.response?.data?.message||'Save failed. Check your settings.');}
-    finally{setBusy(false);}
-  }
-  return <details className="mb-5 rounded-xl border bg-white p-4">
-    <summary className="cursor-pointer font-semibold">Delivery areas, ordering hours and policies</summary>
-    <p role="status">{message}</p>
-    {draft&&<form onSubmit={save}>
-      <p className="my-3">Online Orders {status.enabled?'ON':'OFF'} · Delivery settings {status.configured?'present':'incomplete'} · Public checkout {status.accepting?'open':'closed'}</p>
-      <p className="text-sm">Use verified coverage centres and radii. Windows follow IST. Use a separate window for each meal and booking day. Saving does not change the website switch.</p>
-      <ul className="my-3 text-sm">{Object.entries(status.checks||{}).map(([label,pass])=><li key={label} className={pass?'text-green-800':'text-amber-800'}>{pass?'Verified':'Pending'} &middot; {label}</li>)}</ul>
-      <fieldset disabled={busy} onChangeCapture={event=>{if(event.target.name!=='confirm')setDraft(old=>({...old,ownerConfirmed:false}));}}>
-        {Object.entries(fields).map(([list,schema])=><section key={list} className="my-4">
-          <h3 className="font-semibold">{{areas:'Delivery areas',exceptions:'Date and meal overrides',windows:'Regular booking windows'}[list]}</h3>
-          {draft[list].map((row,i)=><div key={row.id||i} className="my-2 grid gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-3">
-            {Object.entries(schema).map(([key,label])=><label className="min-w-0 text-sm font-semibold" key={key}>{label}
-              {choices[key]?<select className={style} value={row[key]??''} required onChange={e=>update(list,i,key,e.target.value)}>
-                <option value="">Select</option>{choices[key].map((name,n)=><option key={name} value={key==='lead'?n:name}>{name}</option>)}
-              </select>:<input className={style} required={key!=='freeAbovePaise'} value={row[key]??''}
-                type={key==='date'?'date':key==='name'?'text':list==='windows'&&key!=='capacity'?'time':'number'}
-                step={key.endsWith('Paise')?'0.01':['lat','lng'].includes(key)?'any':undefined} onChange={e=>update(list,i,key,e.target.value)}/>}
-            </label>)}
-            {list==='areas'&&<>
-              <label><input type="checkbox" checked={row.active??true} onChange={e=>update(list,i,'active',e.target.checked)}/> Active</label>
-              {[-1,1].map(delta=><button type="button" key={delta} disabled={!draft.areas[i+delta]} onClick={()=>{
-                const areas=[...draft.areas];
-                [areas[i],areas[i+delta]]=[areas[i+delta],areas[i]];
-                setDraft({...draft,areas,ownerConfirmed:false});
-              }}>Move {delta===1?'down':'up'}</button>)}
-            </>}
-            <button type="button" onClick={()=>setDraft({...draft,ownerConfirmed:false,[list]:draft[list].filter((_,j)=>j!==i)})}>Remove from draft</button>
-          </div>)}
-          <button type="button" className="font-semibold text-blue-700" onClick={()=>setDraft({...draft,ownerConfirmed:false,[list]:[...draft[list],list==='areas'?{id:crypto.randomUUID()}:{}]})}>+ Add {list==='areas'?'area':list==='exceptions'?'override':'window'}</button>
-        </section>)}
-        <label>Holidays (comma-separated YYYY-MM-DD)<input className={style} value={draft.holidays.join(',')} onChange={e=>setDraft({...draft,ownerConfirmed:false,holidays:e.target.value?e.target.value.split(','):[]})}/></label>
-        <p className="mt-4 text-sm">Enter final prices and fees including any applicable tax. No tax is added at checkout. These terms are shown before guest verification.</p>
-        {Object.entries({pricing:'Pricing and tax terms',cancellation:'Cancellation policy',refund:'Refund policy'}).map(([key,label])=>
-          <label key={key} className="mt-3 block font-semibold">{label}
-            <textarea rows={3} className={style} value={draft[key]||''} onChange={e=>setDraft({...draft,ownerConfirmed:false,[key]:e.target.value})}/>
-          </label>)}
-        <label className="block"><input name="confirm" type="checkbox" checked={draft.ownerConfirmed}
-          onChange={e=>setDraft({...draft,ownerConfirmed:e.target.checked})}/> I confirm the menu, delivery rules, holidays and policies for this save. Saving unchecked keeps checkout closed.</label>
-        <button type="submit" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-white">Save delivery settings</button>
-      </fieldset>
-    </form>}
-  </details>;
+ const [status,setStatus]=useState(),[draft,setDraft]=useState(),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const [name,setName]=useState(''),[day,setDay]=useState(''),[meal,setMeal]=useState('Full day'),[limit,setLimit]=useState('');
+ useEffect(()=>{let active=true;api.get(path).then(({data})=>{if(active){setStatus(data.data);setDraft(display(data.data.config));}}).catch(()=>setMessage('Unable to load settings. Refresh to retry.'));return()=>{active=false;};},[]);
+ if(!draft)return <p role="status">{message||'Loading settings...'}</p>;
+ function change(values){setMessage('Unsaved changes');setDraft(d=>({...d,ownerConfirmed:false,...values}));}
+ function update(list,i,values){change({[list]:draft[list].map((row,n)=>i===n?{...row,...values}:row)});}
+ function remove(list,i){change({[list]:draft[list].filter((_,n)=>n!==i)});}
+ function addArea(){
+  if(!name.trim())return;
+  change({areas:[...draft.areas,{id:crypto.randomUUID(),name:name.trim(),active:true,feePaise:'',minimumPaise:'',freeAbovePaise:''}]});setName('');
+ }
+ function addClosure(){
+  if(!day)return;
+  if(draft.exceptions.some(e=>e.date===day&&(e.meal===meal||e.meal==='Full day'||meal==='Full day'))){setMessage('Remove the overlapping closure first.');return;}
+  change({exceptions:[...draft.exceptions,{date:day,meal,capacity:meal==='Full day'?0:Number(limit)}]});setDay('');setLimit('');
+ }
+ async function save(e){
+  e.preventDefault();if(busy)return;
+  if(name.trim()||day){setMessage('Add or clear the pending area or date before saving.');return;}
+  setBusy(true);
+  try{
+   const {data}=await api.put(path,serialize(draft));
+   setStatus(data.data);setDraft(display(data.data.config));setMessage('Settings saved.');
+  }catch(err){setMessage(err.response?.data?.message||err.message||'Check settings and retry.');}
+  finally{setBusy(false);}
+ }
+ return <form onSubmit={save} className="mb-6 text-sm text-slate-800">
+  <fieldset disabled={busy} className="grid min-w-0 gap-4">
+   <div className="flex flex-wrap items-center justify-between gap-3">
+    <h3 className="text-lg font-bold">Ordering settings</h3>
+    <div className="flex flex-wrap gap-3 font-semibold text-blue-800"><a href="/website-menu">Manage menu &amp; prices</a><a href="#order-list">View orders</a></div>
+   </div>
+   <section id="booking" className={card}>
+    <h3 className="font-bold">Booking and delivery times</h3>
+    <p className="mt-1 text-slate-600">IST &middot; One schedule per meal for today and tomorrow only. Leave an unused meal blank.</p>
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+     {draft.slots.map((s,i)=><section aria-label={s.meal} key={s.meal} className="min-w-0 rounded-xl bg-slate-50 p-3">
+      <h4 className="mb-3 font-bold text-blue-900">{s.meal} timings</h4>
+      <div className="grid grid-cols-2 gap-3">{Object.entries(times).map(([k,label])=><label key={k} className="min-w-0 font-medium">{label}
+       <input className={input} type="time" value={s[k]||''} onChange={e=>update('slots',i,{[k]:e.target.value})}/></label>)}</div>
+     </section>)}
+    </div>
+   </section>
+   <section id="areas" className={card}>
+    <h3 className="mb-3 font-bold">Delivery areas</h3>
+    <div className="flex flex-wrap gap-2"><input aria-label="New area name" placeholder="Area name" className={input+' mt-0 flex-1'} value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addArea();}}}/>
+     <button type="button" className={button} onClick={addArea} disabled={!name.trim()}>Add area</button></div>
+    {draft.areas.map((a,i)=><div key={a.id} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3">
+     <input aria-label="Area name" className={input+' sm:flex-1'} required value={a.name} onChange={e=>update('areas',i,{name:e.target.value})}/>
+     <label><input type="checkbox" checked={a.active} onChange={e=>update('areas',i,{active:e.target.checked})}/> {a.active?'Active':'Inactive'}</label>
+     {i>0&&<button className={button} type="button" onClick={()=>{const areas=[...draft.areas];[areas[i-1],areas[i]]=[areas[i],areas[i-1]];change({areas});}}>Move up</button>}
+     <button type="button" className="text-red-700" onClick={()=>remove('areas',i)}>Remove</button>
+    </div>)}
+   </section>
+   <section className={card}>
+    <h3 className="font-bold">Daily capacity and delivery charges</h3>
+    <div className="my-3 grid gap-3 sm:grid-cols-2">{draft.slots.map((s,i)=><label key={s.meal}>{s.meal} tiffins per day<input type="number" min="1" className={input} value={s.capacity??''} onChange={e=>update('slots',i,{capacity:e.target.value})}/></label>)}</div>
+    <p className="text-slate-600">Set charges in rupees for each area. Minimums apply to items only. Enter 0 for free delivery.</p>
+    {draft.areas.map((a,i)=><div key={a.id} className="mt-3 border-t pt-3"><b>{a.name}</b><div className="mt-2 grid gap-3 sm:grid-cols-3">{Object.entries(charges).map(([k,label])=><label key={k}>{label}<input type="number" min={k==='freeAbovePaise'?0.01:0} step="0.01" className={input} value={a[k]} onChange={e=>update('areas',i,{[k]:e.target.value})}/></label>)}</div></div>)}
+   </section>
+   <section className={card}>
+    <h3 className="font-bold">Holidays and meal closures</h3>
+    <div className="my-3 flex flex-wrap items-end gap-3"><label>Date<input type="date" className={input} value={day} onChange={e=>setDay(e.target.value)}/></label>
+     <label>Close for<select className={input} value={meal} onChange={e=>setMeal(e.target.value)}>{['Full day',...meals].map(m=><option key={m}>{m}</option>)}</select></label>
+     {meal!=='Full day'&&<label>Capacity override (blank closes)<input type="number" min="0" className={input} value={limit} onChange={e=>setLimit(e.target.value)}/></label>}
+     <button type="button" className={button} disabled={!day} onClick={addClosure}>Add date</button>
+    </div>
+    {draft.exceptions.map((e,i)=><div key={e.date+e.meal} className="flex justify-between gap-2 border-t py-2"><span>{new Date(e.date+'T12:00:00').toLocaleDateString('en-IN',{dateStyle:'medium'})} &middot; {e.meal} &middot; {e.capacity?'Limit '+e.capacity:'Closed'}</span><button type="button" className="text-red-700" onClick={()=>remove('exceptions',i)}>Remove</button></div>)}
+   </section>
+   <section className={card}>
+    <h3 className="font-bold">Order policies</h3>
+    <p className="text-slate-600">Use final prices including any applicable tax. Customers review these terms before payment.</p>
+    {Object.entries({pricing:'Pricing and tax terms',cancellation:'Cancellation policy',refund:'Refund policy'}).map(([key,label])=><label className="mt-3 block" key={key}>{label}<textarea rows={2} className={input} value={draft[key]||''} onChange={e=>change({[key]:e.target.value})}/></label>)}
+    <label className="mt-3 block"><input name="confirm" type="checkbox" checked={!!draft.ownerConfirmed} onChange={e=>change({ownerConfirmed:e.target.checked})}/> I confirm the menu, schedules, charges and policies. Unchecked saves keep checkout closed.</label>
+   </section>
+   <details className={card}><summary className="cursor-pointer font-semibold">Launch checks &middot; Online Orders {status.enabled?'ON':'OFF'} &middot; Checkout {status.accepting?'open':'closed'}</summary>
+    {Object.entries(status.checks||{}).map(([k,v])=><p key={k} className="mt-2">{v?'Verified':'Pending'} &middot; {k}</p>)}</details>
+   <div className="flex flex-wrap items-center justify-between gap-2"><p role="status">{message}</p><button className="rounded-xl bg-blue-700 px-5 py-3 font-semibold text-white" type="submit">{busy?'Saving...':'Save settings'}</button></div>
+  </fieldset>
+ </form>;
 }

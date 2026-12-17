@@ -6,7 +6,7 @@ export function financeSheets(report){
  const names=report.customers || {};
  const moneyFields=[
   ['Regular tiffin earnings','liveRevenuePaise'],['Walk-in earnings','walkInRevenuePaise'],
-  ['Website earnings','websiteRevenuePaise'],['Website collections','websiteReceiptsPaise'],['Change in website advances','websiteAdvanceChangePaise'],
+  ['Website refunds','websiteRefundPaise'],['Website earnings','websiteRevenuePaise'],['Website collections','websiteReceiptsPaise'],['Change in website advances','websiteAdvanceChangePaise'],
   ['PG earnings','pgRevenuePaise'],['Total business earnings','businessRevenuePaise'],
   ['Total operating expenses','expensePaise'],['Operating profit or loss','operatingResultPaise'],
   ['Verified payments received','paymentReceivedPaise'],['Actual cash outflow','cashOutflowPaise'],
@@ -38,8 +38,8 @@ export function financeSheets(report){
    ...(report.monthlyAdjustments??[]).map(row=>[row._id,row.expensePeriod,row.categoryName,row.title,row.payroll?.periodStart,row.payroll?.periodEnd,rupees(row.amountPaise)])],
   Budgets:[['Month','Category','Plan INR','Actual INR','Estimate INR','Remaining INR','Utilization %'],...(report.budgets||[]).map(r=>[r.month,r.name,r.budgetPaise==null?'N/A':rupees(r.budgetPaise),rupees(r.actualPaise),rupees(r.estimatePaise),r.remainingPaise==null?'N/A':rupees(r.remainingPaise),r.utilization??'N/A'])],
   Suppliers:[['Supplier','Expense','Date','Reference','Bill INR','Paid INR','Outstanding INR'],...(report.suppliers||[]).map(r=>[r.name,r.id,r.date,r.reference,rupees(r.amountPaise),r.paidPaise==null?'Unknown':rupees(r.paidPaise),r.outstandingPaise==null?'Unknown':rupees(r.outstandingPaise)])],
-  'Website orders':[['Order','Service date','Meal','Area','Status','Tiffins','Items','Delivery INR','Payment date','Delivered','Collected INR','Earned INR'],
-   ...(report.websiteActivity||[]).map(r=>[r.id,r.date,r.meal,r.area,r.status,r.quantity,r.items.map(i=>i.quantity+' x '+i.name).join(', '),rupees(r.feePaise),r.paid,r.served,rupees(r.collectionPaise),rupees(r.earnedPaise)])],
+  'Website orders':[['Order','Service date','Meal','Area','Status','Tiffins','Items','Delivery INR','Payment date','Delivered','Collected INR','Earned INR','Refunded INR'],
+   ...(report.websiteActivity||[]).map(r=>[r.id,r.date,r.meal,r.area,r.status,r.quantity,r.items.map(i=>i.quantity+' x '+i.name).join(', '),rupees(r.feePaise),r.paid,r.served,rupees(r.collectionPaise),rupees(r.earnedPaise),rupees(r.refundPaise||0)])],
   'Gateway fees':[['Date','Payment','Gross INR','Base INR','GST INR','Deduction INR','Settled INR','Settlement','UTR'],...(report.gatewayCosts||[]).map(r=>[r.date,r.payment,...[r.grossPaise,r.basePaise,r.gstPaise,r.feePaise,r.netPaise].map(v=>v==null?'Pending':rupees(v)),r.settlement,r.utr])],
   'Tiffin economics':[['Metric','Value'],...['marginPercent','tiffinMarginPercent','tiffinProfitPaise','averageRevenuePaise','averageCostPaise','averageProfitPaise','unallocatedPaise','estimatedPaise'].map(key=>[key,summary[key]??'N/A'])],
   'Fixed allocations':[['ID','Date','Basis','Allocated INR'],...report.entries.flatMap(row=>Object.entries(row.allocations??{}).map(([date,value])=>[row._id,date,row.provisional?'Estimate':'Actual',rupees(value)]))],

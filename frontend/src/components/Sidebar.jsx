@@ -115,6 +115,7 @@ const closeSidebar = () => {
           <FaUserPlus className="text-green-300" />
           Add Customer
         </Link>
+        <Link to="/legal-recovery" onClick={closeSidebar} className="flex items-center gap-3 rounded-lg px-4 py-3 hover:bg-blue-600"><FaFileInvoice/>Legal Payment Recovery</Link>
         <Link to="/customers?view=walk-ins" onClick={closeSidebar} aria-current={walkInsActive ? "page" : undefined} className={`flex items-center gap-3 rounded-lg px-4 py-3 ${walkInsActive ? "bg-white text-blue-700 font-semibold shadow" : "hover:bg-blue-600"}`}><FaWalking aria-hidden="true" />Walk-in Customers</Link>
           </div>
         </section>

@@ -1,4 +1,5 @@
 import '../styles/order-mobile.css';
+import RecommendedExtras from "../components/RecommendedExtras";
 import React, { useMemo, useState } from "react";
 import { useCart } from "../context/CartContext";
 import {getWebsiteSettings} from "../services/websiteSettingsService";
@@ -64,6 +65,7 @@ export default function Menu() {
             Explore the available OM Tiffin Service menu.
           </p>
         </div>
+        {enabled && <RecommendedExtras menu={menuItems}/>}
         {/* Meal Type Filter */}
         {!loading && !error && menuItems.length > 0 && (
           <div className="mt-10 flex flex-wrap justify-center gap-3">

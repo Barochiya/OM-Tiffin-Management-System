@@ -1,3 +1,4 @@
+import '../styles/order-mobile.css';
 import { useEffect, useState } from "react";
 import {
   Edit,
@@ -156,7 +157,7 @@ export default function WebsiteMenu() {
     document.getElementById("menu-editor")?.scrollIntoView();
   };
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
+    <div className="om-order-form min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
       <div className="mx-auto max-w-7xl">
         {/* Header */}
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -200,7 +201,7 @@ export default function WebsiteMenu() {
         )}
         {/* Form */}
         <div className="mb-8 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 sm:p-6">
-          <div className="mb-5 flex items-center justify-between">
+          <div className="mb-5 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center sm:gap-0">
             <div>
               <h2 className="text-lg font-black text-slate-900">
                 {editingId ? "Edit Menu Item" : "Add Menu Item"}

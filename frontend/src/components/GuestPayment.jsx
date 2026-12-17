@@ -46,7 +46,7 @@ export function OrderTracker(){
     }catch{setMessage('Check your private code or try again later.');}
     finally{setBusy(false);}
   }
-  return <section className="mx-auto my-6 grid max-w-xl gap-3 rounded-2xl border bg-white p-5 text-slate-900">
+  return <section className="om-order-form mx-auto my-6 grid max-w-xl gap-3 rounded-2xl border bg-white p-5 text-slate-900">
     <h2 className="text-lg font-bold">Track a prepaid order</h2>
     <label>Private tracking code<input className={field} value={tracking} disabled={busy} autoComplete="off" onChange={e=>{setTracking(e.target.value);setOrder(null);}}/></label>
     <button className={action} disabled={!tracking||busy} onClick={()=>read(false)}>Check order status</button>

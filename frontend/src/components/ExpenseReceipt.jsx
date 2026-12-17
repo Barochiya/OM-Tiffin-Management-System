@@ -36,16 +36,22 @@ export default function ExpenseReceipt({row,reload}){
     }catch{setError('Unable to load this receipt.');}
     finally{setBusy(false);}
   }
-  return <details className="mt-2 text-sm">
-    <summary className="cursor-pointer">Receipts ({row.receipts?.length||0})</summary>
-    {row.receipts?.map(item=><div className="flex flex-wrap gap-3 py-1" key={item.id}>
-      Version {item.version} · {item.at.slice(0,10)}
-      <button disabled={busy} className="underline" onClick={()=>view(item,false)}>Preview</button>
-      <button disabled={busy} className="underline" onClick={()=>view(item,true)}>Download</button>
-    </div>)}
-    {row.status==='active'&&row.revision!=null&&<label className="block py-2">Attach a new version · JPG, PNG or PDF up to 2 MiB
-      <input type="file" className="block max-w-full" disabled={busy} accept="image/jpeg,image/png,application/pdf" onChange={attach}/>
-    </label>}
+  const receipts=row.receipts??[];
+  const upload=row.status==='active'&&row.revision!=null&&<label className="inline-flex cursor-pointer items-center rounded-lg py-2 font-medium text-blue-700 focus-within:ring-2">
+    {busy?'Working...':receipts.length?'Attach a new version':'Attach Receipt'}
+    <input type="file" className="sr-only" disabled={busy} accept="image/jpeg,image/png,application/pdf" onChange={attach} aria-label="Attach Receipt (JPG, PNG or PDF up to 2 MiB)"/>
+  </label>;
+  if(!receipts.length&&!upload)return null;
+  return <div className="mt-2 text-sm">
+    {receipts.length?<details>
+      <summary className="cursor-pointer">Receipts ({receipts.length})</summary>
+      {receipts.map(item=><div className="flex flex-wrap gap-3 py-1" key={item.id}>
+        Version {item.version} &middot; {item.at.slice(0,10)}
+        <button disabled={busy} className="underline" onClick={()=>view(item,false)}>View</button>
+        <button disabled={busy} className="underline" onClick={()=>view(item,true)}>Download</button>
+      </div>)}
+      {upload}
+    </details>:upload}
     {error&&<p role="alert">{error}</p>}
-  </details>;
+  </div>;
 }

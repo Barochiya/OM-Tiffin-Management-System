@@ -120,7 +120,7 @@ export default function RecoveryPreview({data,close,issue,busy}){
           <button disabled={!data.canIssue||busy} onClick={issue}>Approve and Issue</button>
           <button disabled>Send via WhatsApp</button>
         </>}
-        <p>Policy Blocked · Check provider language and approval in WhatsApp Template Status.</p>
+        <p>Policy Blocked · Meta restricts debt collection. WhatsApp recovery notices and owner samples are disabled.</p>
       </aside>
     </div>
   </dialog>,document.body)

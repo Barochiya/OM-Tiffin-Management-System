@@ -109,6 +109,13 @@ final class WebsiteCheckout {
             }
             $terms['ownerConfirmed']=($body['ownerConfirmed']??false)===true;
             self::ensure(!$terms['ownerConfirmed']||($terms['cancellation']&&$terms['refund']&&$terms['pricing']),'Complete all policies before confirming.');
+            // Never turn an empty editor or a truncated request into a settings reset.
+            self::ensure($body['areas'] || $windows || $holidays || $exceptions ||
+                $terms['pricing']!=='' || $terms['refund']!=='' || $terms['cancellation']!=='',
+                'Empty settings cannot be saved. Add your settings first.');
+            foreach (['pricing','refund','cancellation','exceptions','ownerConfirmed'] as $field) {
+                self::ensure(empty($old[$field]) || array_key_exists($field,$body),'Incomplete settings. Reload before saving.');
+            }
             $doc=$terms+['exceptions'=>array_values($exceptions),'_id'=>self::ID,'areas'=>array_values($areas),'windows'=>array_values($windows),'holidays'=>$holidays,
                 'version'=>$old['version']+1,'actor'=>$actor];
             $this->store->prepareCollections(['websiteorderconfig','websiteorderconfigaudit']);

@@ -209,7 +209,7 @@ $state=$writeRouter->dispatch('PUT','/api/website-orders/configuration',[],['exc
 check(!$state['accepting']&&$state['checks']['Owner confirmation and policies']&&str_contains($checkout->policy(),'Fixture B'));
 $line=['menuItemId'=>$created['_id'],'quantity'=>2,'mealType'=>'Lunch'];
 rejected(fn()=>$checkout->quote(['version'=>3,'items'=>[$line]]+$body),400);
-$checkout->save(['version'=>3,'areas'=>[['active'=>false]+$area]]+$terms,$id);
+$checkout->save(['version'=>3,'exceptions'=>[],'areas'=>[['active'=>false]+$area]]+$terms,$id);
 check(!$checkout->settings(false)[1]['data']['configured']&&!$checkout->settings(false)[1]['data']['areas']);
 $checkout->save(['version'=>4]+$terms,$id);
 $probe=['version'=>5,'items'=>[$line]]+$body;
@@ -261,6 +261,25 @@ foreach(['Lunch','Dinner'] as $meal){
 }
 $simple->save(['version'=>1,'areas'=>[]]+$config,$id);
 check(!$simple->settings(true)[1]['data']['config']['areas']&&$plain->all('websiteorderconfig')[0]['areas'][0]['archived']);
+$settingsPath='/api/website-orders/configuration';
+$fixture=new RouterMemoryStore();
+$fixture->put('admins',$s->get('admins',$id));
+$ordersRouter=new OMT\Router($fixture,['migration'=>['writesEnabled'=>true]]+$settings);
+$full=['version'=>0,'windows'=>$slots,'holidays'=>['2026-12-24'],'exceptions'=>[$blocked],
+    'areas'=>[['feePaise'=>0]+$businessArea],'ownerConfirmed'=>false]+$terms;
+$savedSettings=$ordersRouter->dispatch('PUT',$settingsPath,[],$full,$admin)[1]['data'];
+check(!$savedSettings['enabled']&&!$savedSettings['accepting']);
+foreach (['windows','areas','exceptions','holidays','pricing','refund','cancellation','ownerConfirmed'] as $field) {
+    check($savedSettings['config'][$field]==($field==='areas'?[['active'=>true]+$full['areas'][0]]:$full[$field]));
+}
+$blank=['version'=>1,'areas'=>[],'windows'=>[],'holidays'=>[],'exceptions'=>[],'pricing'=>'','refund'=>'','cancellation'=>'','ownerConfirmed'=>false];
+rejected(fn()=>$ordersRouter->dispatch('PUT',$settingsPath,[],$blank,$admin),400);
+$partial=['version'=>1]+$full;
+unset($partial['refund']);
+rejected(fn()=>$ordersRouter->dispatch('PUT',$settingsPath,[],$partial,$admin),400);
+check(count($fixture->all('websiteorderconfigaudit'))===1);
+check((new OMT\Router($fixture,$settings))->dispatch('GET',$settingsPath,[],[],$admin)[1]['data']===$savedSettings);
+echo "PASS verified order settings read-back and blank/partial write protection.",PHP_EOL;
 echo "PASS area names only, required GPS, both meals, both days, opening and cutoff enforcement and archival.",PHP_EOL;
 
 $recoveryStore=new RouterMemoryStore();

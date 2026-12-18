@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import api from '../services/api'
+import {selectedImages,watermark} from './recoveryImages'
 
-const watermark='SAMPLE — NOT A LEGAL NOTICE'
 const roles={gu:'માલિક',hi:'स्वामिनी',en_US:'Proprietor',en:'Proprietor'}
 
 export default function RecoveryPlacement({language,settings}){
@@ -15,16 +15,7 @@ export default function RecoveryPlacement({language,settings}){
     fail(false)
     async function paint(){
       const data=settings||(await api.get('/legal-recovery/assets')).data.data
-      const images=await Promise.all(['signature','stamp'].map(async key=>{
-        const source=data.sources[key]
-        if(source==='none')return null
-        const url=(source==='invoice'?data.invoice:data.uploads)[key]
-        if(!/^data:image\/(png|jpeg);base64,/.test(url))throw Error()
-        const image=new Image()
-        image.src=url
-        await image.decode()
-        return image
-      }))
+      const images=await selectedImages(data)
       if(cancelled)return
       ctx.fillStyle='#fff'
       ctx.fillRect(0,0,270,162)
@@ -45,8 +36,6 @@ export default function RecoveryPlacement({language,settings}){
       ctx.font='bold 12px Arial'
       ctx.fillStyle='#9b352f'
       for(const y of [17,152])ctx.fillText(watermark,135,y)
-      ctx.fillStyle='rgba(155,53,47,.55)'
-      ctx.fillText(watermark,135,59,242)
       ctx.textAlign='start'
     }
     paint().catch(()=>{if(!cancelled)fail(true)})

@@ -1,12 +1,16 @@
-import RecoveryPlacement from './RecoveryPlacement'
+import api from '../services/api'
+import {selectedImages,markPrivatePage,paintPlacement,watermark} from './recoveryImages'
 import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {Download,Printer,X} from 'lucide-react'
 
-function PdfView({pdf}){
+function PdfView({pdf,allowPlacement}){
   const canvas=useRef(null)
   const [document,setDocument]=useState(null)
   const [number,setNumber]=useState(1)
+  const [show,setShow]=useState(false)
+  const [images,setImages]=useState(null)
+  const [warning,warn]=useState('')
   const [error,setError]=useState(false)
   useEffect(()=>{
     let task,closed=false
@@ -22,27 +26,63 @@ function PdfView({pdf}){
     return ()=>{closed=true;task?.destroy()}
   },[pdf])
   useEffect(()=>{
-    if(!document)return
+    if(!show)return
+    let closed=false
+    api.get('/legal-recovery/assets').then(r=>selectedImages(r.data.data)).then(result=>{
+      if(closed)return
+      if(!result.some(Boolean))throw Error()
+      setImages(result)
+    }).catch(()=>{if(!closed)warn('No usable signing images. Check Signature & Stamp Settings.')})
+    return ()=>{closed=true}
+  },[show])
+  useEffect(()=>{
+    if(!document||(show&&!images))return
     let rendering,closed=false
-    document.getPage(number).then(page=>{
+    document.getPage(number).then(async page=>{
       if(closed)return
       const viewport=page.getViewport({scale:2})
+      // Compose off screen so an unmarked signed frame is never visible.
+      const buffer=window.document.createElement('canvas')
+      buffer.width=Math.ceil(viewport.width)
+      buffer.height=Math.ceil(viewport.height)
+      const ctx=buffer.getContext('2d')
+      rendering=page.render({canvasContext:ctx,viewport})
+      await rendering.promise
+      if(closed)return
+      if(show){
+        if(number===document.numPages)await paintPlacement(page,viewport,ctx,images)
+        markPrivatePage(ctx,viewport)
+      }
+      if(closed)return
       const target=canvas.current
-      target.width=viewport.width
-      target.height=viewport.height
-      rendering=page.render({canvasContext:target.getContext('2d'),viewport})
-      return rendering.promise
-    }).catch(()=>{if(!closed)setError(true)})
+      target.width=buffer.width
+      target.height=buffer.height
+      target.getContext('2d').drawImage(buffer,0,0)
+    }).catch(()=>{
+      if(closed)return
+      if(show)warn('Cannot verify the signing position. Turn off placement to view the unsigned PDF.')
+      else setError(true)
+    })
     return ()=>{closed=true;rendering?.cancel()}
-  },[document,number])
+  },[document,number,show,images])
   return <div className="lr-pages">
     {error?<p>Preview unavailable. Download the PDF to review it.</p>:!document?<p>Rendering PDF…</p>:<>
+      {allowPlacement&&<div className="lr-sign-toggle">
+        <label><input type="checkbox" checked={show} onChange={e=>{
+          setShow(e.target.checked);warn('');setImages(null)
+          if(e.target.checked)setNumber(document.numPages)
+        }}/> Show Signature &amp; Stamp</label>
+        <small>Private preview only · Downloads and prints stay unsigned</small>
+        {show&&<small role="status">{warning||(!images?'Loading saved images…':
+          !images[0]?'Stamp only · No signature selected':!images[1]?'Signature only · No stamp selected':
+          watermark)}</small>}
+      </div>}
       {document.numPages>1&&<div className="lr-row">
         <button disabled={number===1} onClick={()=>setNumber(number-1)}>Previous</button>
         {number} / {document.numPages}
         <button disabled={number===document.numPages} onClick={()=>setNumber(number+1)}>Next</button>
       </div>}
-      <canvas aria-label="Notice PDF" ref={canvas}/>
+      <canvas key={number+String(show)} aria-label="Notice PDF" className={show?'lr-private-page':undefined} hidden={!!warning||(show&&!images)} onContextMenu={e=>{if(show)e.preventDefault()}} ref={canvas}/>
     </>}
   </div>
 }
@@ -68,7 +108,7 @@ export default function RecoveryPreview({data,close,issue,busy}){
       </div>
     </header>
     <div className="lr-proof">
-      <PdfView pdf={data.pdf}/>
+      <PdfView pdf={data.pdf} allowPlacement={data.sample||data.draft?.status==='Draft'}/>
       {url&&<iframe hidden ref={frame} title="Notice PDF" src={url+'#view=FitH'}/>}
       <aside>
         <span className="lr-tag">Sending blocked</span>
@@ -81,7 +121,6 @@ export default function RecoveryPreview({data,close,issue,busy}){
           <button disabled>Send via WhatsApp</button>
         </>}
         <p>Policy Blocked · Check provider language and approval in WhatsApp Template Status.</p>
-        {(data.sample||data.draft?.status==='Draft')&&<RecoveryPlacement language={data.language}/>}
       </aside>
     </div>
   </dialog>,document.body)

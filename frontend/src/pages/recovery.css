@@ -72,3 +72,9 @@
 .lr-placement { margin:16px 0; min-width:0 }
 .lr-placement canvas { width:100%; max-width:460px; height:auto; display:block; border:1px solid #cbd5e1; user-select:none }
 @media print { .lr-placement,.lr-asset { display:none!important } }
+
+.lr-sign-toggle { padding:6px 4px 12px; text-align:left }
+.lr-sign-toggle label { display:flex; align-items:center; gap:8px; cursor:pointer }
+.lr-sign-toggle input { width:18px; height:18px; accent-color:var(--blue) }
+.lr-pages canvas[hidden] { display:none }
+@media print { .lr-sign-toggle,.lr-private-page { display:none!important } }

@@ -6,33 +6,41 @@ final class WebsiteGuest {
     public function __construct(private Store $store, private array $settings, private RazorpayWallet $gateway,
         private WebsiteCheckout $checkout, private WebsiteFulfillment $orders) {}
 
-    public function ready():bool {
+    private function prerequisites():array {
         $w=$this->settings['websiteCheckout']??[];
         $flags=$this->settings['migration']??[];
         $secret=$w['webhookSecret']??'';
-        try { $provider=$this->gateway->credentials(); } catch (HttpError) { return false; }
-        return ($w['templatesVerified']??false)===true && ($w['paymentVerified']??false)===true
-            && ($w['policiesApproved']??false)===true && $this->checkout->policy()!=='' && $this->checkout->catalogReady() && ($w['guestVerified']??false)===true && ($w['launchApproved']??false)===true
-            && ($provider['environment']??'')==='live' && ($provider['liveVerified']??false)===true
-            && ($w['accountId']??'')===$provider['accountId'] && strlen($secret)>=32
-            && $secret!==$provider['webhookSecret'] && $secret!==($this->settings['razorpayBills']['webhookSecret']??'')
-            && !empty($flags['workersEnabled']) && !empty($flags['externalMessagesEnabled']) && !empty($flags['writesEnabled'])
-            && !empty($this->settings['WHATSAPP_PHONE_NUMBER_ID']) && !empty($this->settings['WHATSAPP_ACCESS_TOKEN'])
-            && strlen($this->settings['META_APP_SECRET']??'')>=16 && strlen($this->settings['JWT_SECRET']??'')>=32
-            && preg_match('/^91[6-9][0-9]{9}$/D',$w['adminPhone']??'');
+        try { $provider=$this->gateway->credentials(); } catch (HttpError) { $provider=[]; }
+        // Only booleans reach the admin panel. Configuration is separate from provider proof.
+        return [
+            'Available tiffins for scheduled meals'=>$this->checkout->catalogReady(),
+            'Owner confirmation and policies'=>$this->checkout->policy()!=='',
+            'Guest verification'=>($w['guestVerified']??false)===true,
+            'Payment verification'=>($w['paymentVerified']??false)===true,
+            'WhatsApp verification'=>($w['templatesVerified']??false)===true,
+            'Razorpay live credential configuration'=>($provider['environment']??'')==='live' && ($provider['liveVerified']??false)===true,
+            'Website Razorpay merchant match'=>!empty($provider['accountId']) && ($w['accountId']??'')===$provider['accountId'],
+            'Dedicated website webhook secret'=>is_string($secret) && strlen($secret)>=32
+                && $secret!==($this->settings['razorpayWallet']['webhookSecret']??'') && $secret!==($this->settings['razorpayBills']['webhookSecret']??''),
+            'Messaging and order workers'=>!empty($flags['workersEnabled']) && !empty($flags['externalMessagesEnabled']) && !empty($flags['writesEnabled']),
+            'WhatsApp credential configuration'=>!empty($this->settings['WHATSAPP_PHONE_NUMBER_ID']) && !empty($this->settings['WHATSAPP_ACCESS_TOKEN'])
+                && strlen($this->settings['META_APP_SECRET']??'')>=16,
+            'Guest signing key configured'=>strlen($this->settings['JWT_SECRET']??'')>=32,
+            'Order notification recipient'=>(bool)preg_match('/^91[6-9][0-9]{9}$/D',$w['adminPhone']??''),
+            'Server policy approval'=>($w['policiesApproved']??false)===true,
+            'Final launch approval'=>($w['launchApproved']??false)===true,
+        ];
+    }
+    public function ready():bool {
+        return !in_array(false,$this->prerequisites(),true);
     }
     public function options(bool $admin):array {
         $data=$this->checkout->settings($admin)[1]['data'];
-        if ($admin) $data['checks']=[
-            'Delivery areas and hours'=>$data['configured'],
-            'Available tiffins for scheduled meals'=>$this->checkout->catalogReady(),
-            'Owner confirmation and policies'=>$this->checkout->policy()!=='',
-            'Guest verification'=>($this->settings['websiteCheckout']['guestVerified']??false)===true,
-            'Payment verification'=>($this->settings['websiteCheckout']['paymentVerified']??false)===true,
-            'WhatsApp verification'=>($this->settings['websiteCheckout']['templatesVerified']??false)===true,
-            'All checks including provider credentials and launch approval'=>$data['configured']&&$this->ready()
-        ];
-        $data['accepting']=$data['enabled']&&$data['configured']&&$this->ready();
+        $checks=$admin||$data['enabled']?$this->prerequisites():[];
+        $ready=$data['configured'] && !in_array(false,$checks,true);
+        if ($admin) $data['checks']=['Delivery areas and hours'=>$data['configured']]+$checks+
+            ['All checks including provider credentials and launch approval'=>$ready];
+        $data['accepting']=$data['enabled'] && $ready;
         if ($data['accepting']) $data['policyText']=$this->checkout->policy();
         return success($data);
     }
@@ -49,7 +57,7 @@ final class WebsiteGuest {
             throw new HttpError(400,'Enter a valid mobile number and confirm consent.');
         return $this->store->transaction(function()use($phone,$ip,$body){
             $this->guard();
-            $q=$this->checkout->quote($body)[1]['data'];
+            $q=$this->checkout->quote($body,'91'.$phone,$pending)[1]['data'];
             if ($q['digest']!==($body['digest']??null)) throw new HttpError(409,'Refresh the quote.');
             $now=time();
             $to='91'.$phone;
@@ -68,7 +76,7 @@ final class WebsiteGuest {
                 $nonce=bin2hex(random_bytes(16));
                 $challenge=$id.$nonce;
                 $doc+=['nonce'=>$nonce,'phone'=>$to,'digest'=>$q['digest'],'expires'=>$now+300,'attempts'=>0,
-                    'proof'=>$this->digest($challenge.$code),'policy'=>$this->digest($this->checkout->policy())];
+                    'pendingId'=>$pending['_id']??null,'proof'=>$this->digest($challenge.$code),'policy'=>$this->digest($this->checkout->policy())];
                 $this->store->put('websitechallenges',$doc,!$row);
                 $this->store->queue('web-otp:'.$nonce,['kind'=>'website-otp','documentId'=>$id,'nonce'=>$nonce,'to'=>$to,
                     'templateName'=>'om_tiffin_customer_otp','languageCode'=>'en_GB','components'=>[
@@ -96,12 +104,18 @@ final class WebsiteGuest {
             if ($row['digest']!==($body['digest']??null)||$row['policy']!==$this->digest($this->checkout->policy()))
                 throw new HttpError(409,'Review the latest terms and quote.');
             $order=$this->orders->reserve($body,['phone'=>$row['phone'],'verifiedUntil'=>$row['expires']],$row['nonce']);
+            if (isset($row['pendingId']) && $order['_id']!==$row['pendingId'])
+                throw new HttpError(409,'Previous reservation closed. Check your order before starting again.');
             $row['usedAt']=time();
             unset($row['proof']);
             $this->store->put('websitechallenges',$row);
             $token=bin2hex(random_bytes(32));
+            if (isset($order['trackingHash'])) {
+                // Keep earlier tabs usable, without renewing their access or the capacity hold.
+                $order['previousTracking']=array_slice(array_merge($order['previousTracking']??[],[$order['trackingHash']]),-10);
+            }
             $order['trackingHash']=hash('sha256',$token);
-            $order['trackingExpires']=time()+30*86400;
+            $order['trackingExpires']??=time()+30*86400;
             $order['policyText']=$this->checkout->policy();
             $order['policyHash']=$row['policy'];
             $this->store->put('websiteorders',$order);
@@ -110,6 +124,10 @@ final class WebsiteGuest {
         if (!$result) throw new HttpError(403,'Invalid, expired or already used code.');
         [$o,$token]=$result;
         $this->guard();
+        if (isset($o['gatewayOrder'])) {
+            $tracking=$o['_id'].'.'.$token;
+            return success(['tracking'=>$tracking]+$this->track(['tracking'=>$tracking],false,true)[1]['data']);
+        }
         $config=$this->gateway->credentials();
         $gateway=$this->gateway->api($config,'/orders',['receipt'=>$o['_id'],'amount'=>$o['quote']['totalPaise'],
             'currency'=>'INR','notes'=>['purpose'=>'website-order']]);
@@ -121,16 +139,16 @@ final class WebsiteGuest {
         $token=$body['tracking']??'';
         if (!is_string($token)||!preg_match('/^([a-f0-9]{24})\.([a-f0-9]{64})$/D',$token,$m)) throw new HttpError(403,'Invalid order access.');
         $o=$this->store->get('websiteorders',$m[1]);
-        if (($o['channel']??'')!=='web-prepaid'||($o['trackingExpires']??0)<=time()||!hash_equals($o['trackingHash']??'',hash('sha256',$m[2])))
+        if (($o['channel']??'')!=='web-prepaid'||($o['trackingExpires']??0)<=time()||(!hash_equals($o['trackingHash']??'',hash('sha256',$m[2])) && !in_array(hash('sha256',$m[2]),$o['previousTracking']??[],true)))
             throw new HttpError(403,'Invalid order access.');
         if ($resume) {
             $this->guard();
-            if ($o['orderStatus']!=='Pending'||isset($o['capture'])||empty($o['gatewayOrder'])||$o['expires']<=time())
+            if ($o['orderStatus']!=='Pending'||isset($o['capture'])||empty($o['gatewayOrder'])||$this->orders->expired($o))
                 throw new HttpError(409,'This payment cannot be resumed.');
             return success(['keyId'=>$this->gateway->credentials()['keyId'],'amount'=>$o['quote']['totalPaise'],'orderId'=>$o['gatewayOrder']]);
         }
         $view=only($o,['refundStatus','refundedPaise','orderStatus','paymentStatus','serviceDate','items'])+only($o['quote'],['meal','from','by','totalPaise','feePaise']);
-        if ($o['orderStatus']==='Pending'&&$o['expires']<=time()) $view['orderStatus']='Reservation expired';
+        if ($o['orderStatus']==='Pending'&&$this->orders->expired($o)) $view['orderStatus']='Reservation expired';
         if (!$receipt) return success($view);
         if (empty($o['capture']['id'])||$o['paymentStatus']!=='Paid') throw new HttpError(409,'Verified payment required.');
         $view['paidAt']=$o['capture']['at'];

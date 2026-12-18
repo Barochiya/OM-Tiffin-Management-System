@@ -115,7 +115,7 @@ export default function OrderDetails() {
     try {
       setOrderSubmitting(true);
       if(!located||area==='other')throw new Error('Missing location');
-      const {data}=await api.post('/website-orders/public/quote',{area,gps,deliveryAddress,orderDate,items:cartItems,version:options.version});
+      const {data}=await api.post('/website-orders/public/quote',{area,gps,mobileNumber,specialInstructions:orderForm.specialInstructions,deliveryAddress,orderDate,items:cartItems,version:options.version});
       const quote=data.data;
       setRequest({...orderForm,customerName,mobileNumber,area,gps,deliveryAddress,orderDate,items:cartItems,version:options.version,digest:quote.digest});
       setPlacedOrderItems(quote.items.map(item=>({...item,menuItemId:item.id,price:item.unitPaise/100,mealType:quote.meal})));

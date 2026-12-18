@@ -124,7 +124,16 @@ final class WebsiteCheckout {
             return $this->settings(true);
         });
     }
-    public function quote(array $body):array {
+    // A retry may have a fresh GPS fix, OTP or item ordering. Only the verified
+    // phone can claim the reservation. Public quotes never return its identity.
+    private static function cart(array $lines):array {
+        $items=[];
+        foreach ($lines as $line) $items[$line['id']]=$line['quantity'];
+        ksort($items);
+        return $items;
+    }
+    public function quote(array $body,?string $verifiedPhone=null,?array &$pending=null):array {
+        $pending=null;
         $config=$this->config();
         $status=$this->settings(false)[1]['data'];
         if (!$status['enabled']) throw new HttpError(403,'Online orders are disabled.');
@@ -174,12 +183,27 @@ final class WebsiteCheckout {
                 if ($row['date']===$day&&$row['meal']===$meal) $w['capacity']=$row['capacity'];
             }
             self::ensure($w['capacity']>0,'Meal closed for this date.');
+            $phone=$verifiedPhone??(is_string($body['mobileNumber']??null)?'91'.$body['mobileNumber']:'');
+            $normalize=static fn($s)=>is_string($s)?strtolower(trim(preg_replace('/\s+/',' ',$s))):null;
             $used=0;
             foreach($this->store->all('websiteorders') as $order) {
                 if (($order['channel']??'')==='web-prepaid' && $order['orderStatus']==='Payment Review') continue;
                 if (($order['channel']??'')==='web-prepaid' && ($order['paymentStatus']??'')!=='Paid'
                     && (($order['expires']??0)<=$this->now()->getTimestamp() || $order['orderStatus']!=='Pending')) continue;
                 if (($order['serviceDate']??substr($order['orderDate']??'',0,10))!==$day||($order['orderStatus']??'')==='Cancelled') continue;
+                $prior=$order['quote']??[];
+                if (!$pending && ($order['channel']??'')==='web-prepaid' && $order['orderStatus']==='Pending'
+                    && !isset($order['capture']) && ($order['paymentStatus']??'')!=='Paid'
+                    && $order['expires']>$this->now()->getTimestamp() && $order['mobileNumber']===$phone
+                    && ($prior['meal']??null)===$meal && $prior['area']===$area['id']
+                    && $normalize($order['deliveryAddress'])===$normalize($body['deliveryAddress'])
+                    && self::cart($prior['items'])===self::cart($lines)) {
+                    if ($prior['version']!==$config['version'] || $prior['subtotalPaise']!==$subtotal
+                        || $normalize($order['specialInstructions']??'')!==$normalize($body['specialInstructions']??''))
+                        throw new HttpError(409,'Check your pending payment or wait for the reservation to expire.');
+                    $pending=$order;
+                    continue;
+                }
                 foreach($order['items']??[] as $line) if (empty($line['extra']) && ($line['mealType']??'')===$meal) $used+=(int)$line['quantity'];
             }
             self::ensure($used+$quantity<=$w['capacity'],$used>=$w['capacity']?'Sold out for this meal.':'Insufficient meal capacity.');

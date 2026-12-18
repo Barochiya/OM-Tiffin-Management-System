@@ -9,6 +9,9 @@ final class WebsiteFulfillment {
     private function now():\DateTimeImmutable {
         return ($this->clock??new \DateTimeImmutable())->setTimezone(new \DateTimeZone('Asia/Kolkata'));
     }
+    public function expired(array $order):bool {
+        return $order['expires']<=$this->now()->getTimestamp();
+    }
     private function admin():string {
         $phone=$this->settings['websiteCheckout']['adminPhone']??'';
         return is_string($phone)&&preg_match('/^91[6-9]\d{9}$/D',$phone)?$phone:'';
@@ -28,10 +31,16 @@ final class WebsiteFulfillment {
             $prior=$this->store->get('websiteorders',$id);
             if ($prior) {
                 if (($prior['quote']['digest']??null)!==($body['digest']??'')) throw new HttpError(409,'Attempt already used.');
+                if ($prior['orderStatus']!=='Pending'||isset($prior['capture'])||$prior['expires']<=$this->now()->getTimestamp())
+                    throw new HttpError(409,'Reservation closed. Check your payment status.');
                 return $prior;
             }
-            $q=$checkout->quote($body)[1]['data'];
+            $q=$checkout->quote($body,$identity['phone'],$pending)[1]['data'];
             if ($q['digest']!==($body['digest']??null)) throw new HttpError(409,'Refresh price and delivery details.');
+            if ($pending) {
+                if (empty($pending['gatewayOrder'])) throw new HttpError(409,'Payment setup in progress. Please retry shortly.');
+                return $pending;
+            }
             $expires=min($this->now()->getTimestamp()+600,(new \DateTimeImmutable($this->now()->format('Y-m-d').' '.$q['cutoff'],new \DateTimeZone('Asia/Kolkata')))->getTimestamp());
             $order=['_id'=>$id,'channel'=>'web-prepaid','quote'=>$q,'items'=>$q['items'],'orderDate'=>$q['date'],'serviceDate'=>$q['date'],
                 'customerName'=>trim($body['customerName']),'mobileNumber'=>$identity['phone'],'consent'=>true,'deliveryAddress'=>$body['deliveryAddress'],

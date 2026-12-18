@@ -5,6 +5,11 @@ namespace OMT;
 final class RecoveryDocuments {
     private const OWNER='919409380470';
     private const LANG=['gu'=>'gu','hi'=>'hi','en'=>'en_US'];
+    private const TEMPLATES=[
+        'gu'=>['name'=>'om_payment_recovery_notice_gujarati','id'=>'1174597102103674'],
+        'hi'=>['name'=>'_om_payment_recovery_notice_hindi','id'=>'1044579791288716'],
+        'en'=>['name'=>'om_payment_recovery_notice_english','id'=>'2339404223502508']
+    ];
     private const SETTINGS='recoveryassets';
     private const ARCHIVE='recoverypdfs';
     private const MESSAGES=[
@@ -13,6 +18,31 @@ final class RecoveryDocuments {
         'en'=>"Dear {{1}},\n\nAs per our records, an amount of ₹{{2}} is outstanding for your OM Tiffin Service account.\n\nNotice No.: {{3}}\nPayment Deadline: {{4}}\n\nPlease review the attached notice and clear the outstanding amount by the specified date.\n\nIf you have already paid or dispute the amount, please contact us.\n\nOM TIFFIN SERVICE"
     ];
     public function __construct(private Store $store,private LegalRecovery $legal,private array $approval=[],private PdfRenderer $renderer=new PdfRenderer()){}
+
+    public function templateStatus(string $language,callable $read):array {
+        $target=self::TEMPLATES[$language]??throw new HttpError(400,'Unsupported language.');
+        $result=$read($target['name']);
+        $status=is_array($result['data']??null)&&empty($result['paging']['next'])?'Not Found':'Unverified';
+        $locale=null;
+        $matches=false;
+        foreach($result['data']??[] as $row){
+            if(($row['id']??null)!==$target['id']||($row['name']??null)!==$target['name'])continue;
+            $locale=$row['language']??null;
+            $status=match($row['status']??null){
+                'APPROVED'=>'Approved','PENDING','IN_APPEAL'=>'In Review','PAUSED'=>'Paused',
+                'REJECTED'=>'Rejected','DISABLED'=>'Disabled',default=>'Unverified'
+            };
+            $parts=array_column($row['components']??[],null,'type');
+            $normalize=static fn($text)=>preg_replace('/\s+/u',' ',trim($text));
+            $matches=$locale===self::LANG[$language]&&($row['category']??null)==='UTILITY'
+                &&($row['parameter_format']??null)==='POSITIONAL'
+                &&count($row['components']??[])===3&&($parts['HEADER']['format']??null)==='DOCUMENT'
+                &&($parts['FOOTER']['text']??null)==='OM TIFFIN SERVICE'
+                &&$normalize(($parts['BODY']['text']??'').' OM TIFFIN SERVICE')===$normalize(self::MESSAGES[$language]);
+            break;
+        }
+        return success($target+compact('locale','status','matches')+['expected'=>self::LANG[$language],'sendEnabled'=>false]);
+    }
 
     private function bill():array {
         return (new Documents($this->store))->settings()[1]['data']['bill'];
@@ -56,10 +86,10 @@ final class RecoveryDocuments {
 
     private function sample(string $language):array {
         if(!isset(self::LANG[$language]))throw new HttpError(400,'Unsupported language.');
-        $today=new \DateTimeImmutable('today',new \DateTimeZone('Asia/Kolkata'));
-        $date=$today->format('Y-m-d');
-        return ['sample'=>true,'language'=>$language,'date'=>$date,'deadline'=>$today->modify('+7 days')->format('Y-m-d'),
-            'amount'=>125050,'status'=>'Sample','snapshot'=>['name'=>['gu'=>'નમૂના ગ્રાહક','hi'=>'नमूना ग्राहक','en'=>'Sample Customer'][$language],
+        $sampleDate=new \DateTimeImmutable('2026-12-17',new \DateTimeZone('Asia/Kolkata'));
+        $date=$sampleDate->format('Y-m-d');
+        return ['sample'=>true,'language'=>$language,'date'=>$date,'deadline'=>$sampleDate->modify('+7 days')->format('Y-m-d'),
+            'amount'=>125050,'status'=>'Sample','snapshot'=>['name'=>'Sample Customer',
             'bills'=>[['invoice'=>'SAMPLE-01','period'=>$date,'issued'=>$date,'total'=>150050,'paid'=>25000,'balance'=>125050,'due'=>null]]]];
     }
 
@@ -72,16 +102,16 @@ final class RecoveryDocuments {
         $design=$this->store->first('documentdesigns',fn($v)=>($v['key']??'')==='documents');
         if(empty($design['bill']['contact']))$bill['contact']='+91 9409380470';
         return ['type'=>'recovery','data'=>['brand'=>['name'=>mb_substr($bill['businessName'],0,32),'contact'=>mb_substr($bill['contact'],0,50)],
-            ...array_intersect_key($d,array_flip(['snapshot','language','status','date','deadline','amount','sample','number','assets']))]];
+            ...array_intersect_key($d,array_flip(['snapshot','language','status','date','deadline','amount','sample','number','assets','reference']))]];
     }
 
     private function response(array $d,string $bytes,bool $canIssue=false):array {
         $lang=$d['language'];
-        $number=$d['number']??(!empty($d['sample'])?'SAMPLE':'DRAFT');
+        $number=$d['number']??(!empty($d['sample'])?'SAMPLE-001':($d['reference']??'DRAFT'));
         $message=strtr(self::MESSAGES[$lang],['{{1}}'=>$d['snapshot']['name'],'{{2}}'=>number_format($d['amount']/100,2,'.',''),
-            '{{3}}'=>$number,'{{4}}'=>$d['deadline']]);
+            '{{3}}'=>$number,'{{4}}'=>implode('/',array_reverse(explode('-',$d['deadline'])))]);
         return success(['pdf'=>base64_encode($bytes),'reference'=>$d['number']??$d['reference']??$number,
-            'canIssue'=>$canIssue,'language'=>self::LANG[$lang],'message'=>(!empty($d['sample'])?"SAMPLE / NOT A LEGAL NOTICE\n\n":'').$message]);
+            'template'=>self::TEMPLATES[$lang],'canIssue'=>$canIssue,'language'=>self::LANG[$lang],'message'=>(!empty($d['sample'])?"SAMPLE — NOT A LEGAL NOTICE\n\n":'').$message]);
     }
 
     private function signingAssets():array {
@@ -96,7 +126,7 @@ final class RecoveryDocuments {
     // Private, per-draft clearance. Never trust flags, wording or images in a browser request.
     private function cleared(array $d,string $actor,array $images):bool {
         $gate=$this->approval[$d['_id']]??[];
-        if(empty($gate['legalReview'])||empty($gate['ownerAuthorization'])||($gate['admin']??null)!==$actor
+        if(empty($gate['policyClearance'])||empty($gate['assetsVerified'])||empty($gate['legalReview'])||empty($gate['ownerAuthorization'])||($gate['admin']??null)!==$actor
             ||empty($images['signature'])||empty($images['stamp'])||empty($d['snapshot']['address'])||empty($d['snapshot']['phone']))return false;
         foreach($d['snapshot']['bills'] as $b)if(!$b['due']||!$b['issued'])return false;
         $script=dirname(__DIR__).'/render/backend/utils/recoveryPdf.js';
@@ -121,7 +151,7 @@ final class RecoveryDocuments {
         $d=$this->verified($b,$actor);
         // Only authenticated, revalidated drafts are retained. Samples never reach storage.
         $payload=$this->payload($d);
-        $cacheId=substr(hash('sha256',json_encode([$d['_id'],$d['revision'],$payload,2],JSON_THROW_ON_ERROR)),0,24);
+        $cacheId=substr(hash('sha256',json_encode([$d['_id'],$d['revision'],$payload,3],JSON_THROW_ON_ERROR)),0,24);
         $saved=$this->store->get('recoverydraftpdfs',$cacheId);
         if($saved){
             $bytes=base64_decode($saved['pdf'],true);

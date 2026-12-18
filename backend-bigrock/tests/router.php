@@ -318,3 +318,28 @@ rejected(fn()=>$recoveryRouter->dispatch('POST',$endpoint.'/preview',[],['sample
 rejected(fn()=>$recoveryRouter->dispatch('POST',$endpoint.'/issue',[],['confirm'=>true,'id'=>$draft['_id'],'legalReview'=>true],$admin),403);
 check(!$recoveryStore->all('recoverypdfs')&&!$recoveryStore->events&&!isset($draft['number']));
 echo "PASS private assets, missing invoice source, audit, blocked sample overrides and duplicate attempts, language and issuance gates.",PHP_EOL;
+
+rejected(fn()=>$recoveryRouter->dispatch('GET',$endpoint.'/templates/hi',[],[],$customer),401);
+rejected(fn()=>$recoveryRouter->dispatch('GET',$endpoint.'/templates/fr',[],[],$admin),400);
+$notices=new OMT\RecoveryDocuments($recoveryStore,new OMT\LegalRecovery($recoveryStore));
+foreach(['gu'=>['1174597102103674','om_payment_recovery_notice_gujarati'],
+         'hi'=>['1044579791288716','_om_payment_recovery_notice_hindi'],
+         'en'=>['2339404223502508','om_payment_recovery_notice_english']] as $lang=>[$templateId,$templateName]){
+    $template=['id'=>$templateId,'name'=>$templateName,'language'=>'en_US','status'=>'APPROVED',
+        'category'=>'UTILITY','parameter_format'=>'POSITIONAL','components'=>[
+            ['type'=>'HEADER','format'=>'DOCUMENT'],['type'=>'BODY','text'=>'Wrong body'],['type'=>'FOOTER','text'=>'OM TIFFIN SERVICE']]];
+    $read=fn($row)=>$notices->templateStatus($lang,fn($name)=>['data'=>[$row]])[1]['data'];
+    $info=$read($template);
+    check($info['status']==='Approved'&&!$info['matches']&&!$info['sendEnabled']&&$info['locale']==='en_US');
+    check($info['expected']===($lang==='en'?'en_US':$lang));
+    check($read(['id'=>'0']+$template)['status']==='Not Found');
+    check($read(['status'=>'PENDING']+$template)['status']==='In Review');
+    check($notices->templateStatus($lang,fn()=>null)[1]['data']['status']==='Unverified');
+    $template['language']=$info['expected'];
+    $template['components'][1]['text']=explode("\n\nOM TIFFIN SERVICE",(new ReflectionClass($notices))->getConstant('MESSAGES')[$lang])[0];
+    check($read($template)['matches']&&!$read($template)['sendEnabled']);
+    $template['language']='en_US';
+    check($read($template)['matches']===($lang==='en'));
+}
+check(!$recoveryStore->events);
+echo "PASS provider identity, language, body, status and no dispatch.",PHP_EOL;

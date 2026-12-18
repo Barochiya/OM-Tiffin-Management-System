@@ -247,6 +247,12 @@ final class WhatsAppTransport {
         foreach ($result['data']??[] as $row) if (($row['name']??null)===$name && ($row['language']??null)==='en_GB') return $row;
         return [];
     }
+    public function recoveryDefinition(string $name):?array {
+        $account=$this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450';
+        if((string)$account!=='1377779504456450')return null;
+        return $this->templateDefinition($account,'id,name,language,status,category,parameter_format,components',
+            '/message_templates','&name='.rawurlencode($name));
+    }
     private function templateDefinition(mixed $id, string $fields,string $path='',string $filter=''): ?array {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';
         $version=$this->settings['WHATSAPP_API_VERSION']??'v26.0';

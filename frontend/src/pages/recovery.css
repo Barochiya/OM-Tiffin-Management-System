@@ -66,3 +66,7 @@
  .lr nav svg{display:none}
  .lr .lr-summary .primary{width:100%}
 }
+.lr-provider { display:block; overflow-wrap:anywhere; min-width:0 }
+.lr-placement { margin:16px 0; min-width:0 }
+.lr-placement canvas { width:100%; max-width:460px; height:auto; display:block; border:1px solid #cbd5e1; user-select:none }
+@media print { .lr-placement,.lr-asset { display:none!important } }

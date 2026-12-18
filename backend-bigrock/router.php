@@ -42,6 +42,8 @@ final class Router {
     public function __construct(private readonly Store $store,private readonly array $settings){
         $legal=new LegalRecovery($store);
         $notices=new RecoveryDocuments($store,$legal,$settings['recoveryApproval']??[]);
+        $this->route('GET','/legal-recovery/templates/:language','admin',fn($p)=>
+            $notices->templateStatus($p['language'],(new WhatsAppTransport($settings))->recoveryDefinition(...)));
         $this->route('GET','/legal-recovery/assets','admin',fn()=>$notices->assets());
         $this->route('POST','/legal-recovery/assets','admin',fn($p,$q,$b,$u)=>$notices->saveAssets($b,$u['_id']));
         $this->route('POST','/legal-recovery/preview','admin',fn($p,$q,$b,$u)=>$notices->preview($b,$u['_id']));

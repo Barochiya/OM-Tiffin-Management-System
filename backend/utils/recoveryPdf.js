@@ -1,8 +1,23 @@
 const copy={
-  en:['FINAL PAYMENT RECOVERY NOTICE','Draft','Date','Customer','Invoice','Period','Billed','Paid / credited','Balance','Due date','Total outstanding','Please pay the outstanding balance by','If you have paid or dispute the balance, please contact us with the details so we can check our records. We reserve the right to pursue lawful recovery.','Proprietor','Carried forward','Unverified','For'],
-  hi:['बकाया राशि की वसूली हेतु अंतिम नोटिस','मसौदा','दिनांक','ग्राहक','बिल','अवधि','कुल राशि','भुगतान / जमा','बकाया','देय तिथि','कुल बकाया','कृपया इस तारीख तक बकाया राशि का भुगतान करें','यदि आप भुगतान कर चुके हैं या राशि से असहमत हैं, तो कृपया जाँच के लिए विवरण सहित हमसे संपर्क करें। हम कानून के अनुसार वसूली करने का अधिकार सुरक्षित रखते हैं।','स्वामिनी','पिछला बकाया','अपुष्ट','की ओर से'],
-  gu:['બાકી રકમની વસૂલાત અંગે અંતિમ નોટિસ','મુસદ્દો','તારીખ','ગ્રાહક','બિલ','સમયગાળો','કુલ રકમ','ચૂકવેલ / જમા','બાકી','નિયત તારીખ','કુલ બાકી રકમ','કૃપા કરીને આ તારીખ સુધીમાં બાકી રકમ ચૂકવો','જો તમે ચુકવણી કરી હોય અથવા રકમ અંગે વાંધો હોય તો ચકાસણી માટે વિગતો સાથે અમારો સંપર્ક કરો. અમે કાયદા મુજબ વસૂલાત કરવાનો અધિકાર અનામત રાખીએ છીએ.','માલિક','અગાઉની બાકી','અચકાસેલ','વતી']
+  en:['Final Notice for Outstanding Payment','Draft','Date','Dear','Invoice','Period','Billed','Paid / credited','Balance','Due date','Total outstanding','Proprietor','Carried forward','Unverified'],
+  hi:['बकाया राशि की वसूली हेतु अंतिम नोटिस','मसौदा','दिनांक','आदरणीय','बिल','अवधि','कुल राशि','भुगतान / जमा','बकाया','देय तिथि','कुल बकाया','स्वामिनी','पिछला बकाया','अपुष्ट'],
+  gu:['બાકી રકમની વસૂલાત અંગે અંતિમ નોટિસ','મુસદ્દો','તારીખ','આદરણીય','બિલ','સમયગાળો','કુલ રકમ','ચૂકવેલ / જમા','બાકી','નિયત તારીખ','કુલ બાકી રકમ','માલિક','અગાઉની બાકી','અચકાસેલ']
 }
+const formal={
+  en:['Notice No.','Our records show that payment remains outstanding for tiffin services we provided to you. The invoices and payments recorded against them are listed below.',
+    'Please pay the full outstanding amount by %.',
+    'If you have already paid, please send proof of payment to OM TIFFIN SERVICE. If you believe the balance is incorrect, please contact us with the relevant invoice details so we can review your account.',
+    'If the balance remains unpaid after the deadline, OM TIFFIN SERVICE may consider recovery options available under applicable law.','Yours faithfully,'],
+  gu:['નોટિસ ક્રમાંક','અમારા રેકોર્ડ મુજબ આપને અગાઉ પૂરી પાડેલી ટિફિન સેવાની રકમ બાકી છે. બિલવાર વિગતો નીચે આપેલી છે.',
+    'કૃપા કરીને % સુધીમાં સંપૂર્ણ બાકી રકમ ચૂકવશો.',
+    'જો આપે ચુકવણી કરી દીધી હોય તો તેનો પુરાવો OM TIFFIN SERVICE ને મોકલશો. હિસાબમાં કોઈ તફાવત જણાય તો ચકાસણી માટે સંબંધિત બિલની વિગતો સાથે અમારો સંપર્ક કરશો.',
+    'નિયત તારીખ પછી પણ રકમ બાકી રહેશે તો OM TIFFIN SERVICE વસૂલાત માટે લાગુ કાયદા હેઠળ ઉપલબ્ધ વિકલ્પો પર વિચાર કરી શકે છે.','આપની વિશ્વાસુ,'],
+  hi:['नोटिस संख्या','हमारे रिकॉर्ड के अनुसार आपको पहले दी गई टिफिन सेवा का भुगतान अभी बकाया है। बिलवार विवरण नीचे है।',
+    'कृपया % तक पूरी बकाया राशि का भुगतान करें।',
+    'यदि आप भुगतान कर चुके हैं, तो कृपया भुगतान का प्रमाण OM TIFFIN SERVICE को भेजें। यदि आपको हिसाब में कोई अंतर दिखे, तो जाँच के लिए संबंधित बिल के विवरण के साथ हमसे संपर्क करें।',
+    'निर्धारित तारीख के बाद भी राशि बकाया रहने पर OM TIFFIN SERVICE वसूली के लिए लागू कानून के तहत उपलब्ध विकल्पों पर विचार कर सकती है।','भवदीया,']
+}
+const date=s=>s.replace(/(\d{4})-(\d{2})-(\d{2})/g,'$3/$2/$1')
 const numbers={
   en:'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand lakh crore rupees paise and',
   hi:'शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस इकतालीस बयालीस तैंतालीस चवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उनासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी सतासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे सौ हज़ार लाख करोड़ रुपये पैसे और',
@@ -18,7 +33,9 @@ function words(amount,language){
     if(language==='en'&&n>=20)return list[18+Math.floor(n/10)]+(n%10?' '+list[n%10]:'')
     return list[n]
   }
-  return say(Math.floor(amount/100))+' '+rupee+(amount%100?' '+and+' '+say(amount%100)+' '+paisa:'')
+  const whole=Math.floor(amount/100),fraction=amount%100
+  const [unit,subunit]={en:['rupee','paisa'],hi:['रुपया','पैसा'],gu:['રૂપિયો','પૈસો']}[language]
+  return say(whole)+' '+(whole===1?unit:rupee)+(fraction?' '+and+' '+say(fraction)+' '+(fraction===1?subunit:paisa):'')
 }
 
 const PDFDocument=require('pdfkit')
@@ -29,7 +46,8 @@ module.exports=function render(d,hb){
   const p=d.snapshot,t=copy[d.language]
   if(!t||!p.bills.length||p.bills.reduce((a,b)=>a+b.balance,0)!==d.amount)throw Error('Invalid notice')
   const signed=d.status==='Issued'&&/^OMTS-LN-\d{6}-\d{4,}$/.test(d.number)&&!d.sample
-  const mark=d.sample?'SAMPLE / NOT A LEGAL NOTICE':signed?d.number:'DRAFT / '+t[1]
+  const f=formal[d.language]
+  const mark=d.sample?'SAMPLE — NOT A LEGAL NOTICE':signed?d.number:'DRAFT / '+t[1]
   const doc=new PDFDocument({size:'A4',margin:0,bufferPages:true,info:{Title:mark}})
   const chunks=[]
   const result=new Promise((resolve,reject)=>{
@@ -102,9 +120,11 @@ module.exports=function render(d,hb){
     draw('Gandhinagar, Gujarat   •   www.omtiffinservices.com',106,78,9)
     bar(40,94,515,2,gold)
     draw(mark,40,117,11,blue)
-    draw(t[2]+'   '+d.date,422,117,10)
+    draw(t[2]+'   '+date(d.date),422,117,10)
     draw(t[0],40,149,17)
     y=165
+    para(f[0]+'  '+(signed?d.number:d.sample?'SAMPLE-001':d.reference||'DRAFT'),10,blue)
+    y+=6
   }
   function space(h){
     if(y+h>785){doc.addPage();head();return true}
@@ -114,14 +134,14 @@ module.exports=function render(d,hb){
     for(const row of lines(s,510,size)){space(size+7);draw(row,40,y+size+1,size,color);y+=size+7}
   }
   head()
-  para(t[3]+'   '+p.name+(p.code?'  ·  '+p.code:''),12,blue)
-  para([p.phone,p.address].filter(Boolean).join('   ·   '))
-  y+=12
+  para(t[3]+'   '+p.name+','+(p.code?'  ·  '+p.code:''),12,blue)
+  if(p.phone||p.address)para([p.phone,p.address].filter(Boolean).join('   ·   '))
+  y+=5;para(f[1]);y+=10
   const widths=[110,142,85,91,87]
   function cells(values,header=false){
     const rows=values.map((v,i)=>v.flatMap(s=>lines(s,widths[i]-14,9)))
     const h=14*Math.max(...rows.map(r=>r.length))+14
-    if(h>570)throw Error('Invoice row too long')
+    if(h>548)throw Error('Invoice row too long')
     if(!header&&space(h))columns()
     bar(40,y,515,h,header?navy:'#F2F6FC')
     let x=40
@@ -133,27 +153,28 @@ module.exports=function render(d,hb){
   }
   function columns(){cells(t.slice(4,9).map(s=>[s]),true)}
   space(110);columns()
-  for(const b of p.bills)cells([[b.invoice,b.issued?.slice(0,10)||t[15]],[b.period,t[9]+' '+(b.due||t[15])],
-    [money(b.total),...(b.carry?[t[14],money(b.carry)]:[])],[money(b.paid)],[money(b.balance)]])
-  space(230);y+=8
+  for(const b of p.bills)cells([[b.invoice,date(b.issued?.slice(0,10)||t[13])],[date(b.period),t[9]+' '+date(b.due||t[13])],
+    [money(b.total),...(b.carry?[t[12],money(b.carry)]:[])],[money(b.paid)],[money(b.balance)]])
+  space(354);y+=8
   bar(40,y,515,36,'#E7EFFC');bar(40,y,4,36,gold)
   draw(t[10],54,y+23,12,blue)
   draw(money(d.amount),541-width(money(d.amount),14),y+23,14,blue)
   y+=45
   para(words(d.amount,d.language));y+=12
-  para(t[11]+'  '+d.deadline,11,blue);para(t[12])
-  space(126);y+=15
-  para(d.language==='en'?'For '+d.brand.name:d.brand.name+' '+t[16])
+  para(f[2].replace('%',date(d.deadline)),11,blue)
+  y+=6;para(f[3]);y+=6;para(f[4])
+  space(148);y+=10
+  para(f[5]);y+=4
   if(signed){
     for(const [key,x] of [['signature',40],['stamp',214]]){
       if(!d.assets[key])throw Error('Authorization asset missing')
-      validate(d.assets[key]);doc.image(decode(d.assets[key]),x,y,{fit:[148,52]})
+      validate(d.assets[key]);doc.image(decode(d.assets[key]),x,y,{fit:[key==='stamp'?52:148,52],valign:'center'})
     }
   }else{
     draw('UNSIGNED',40,y+30,9,'#65758B')
   }
   y+=56
-  para('Barochiya Daxaben Sanjaybhai',11);para(t[13])
+  para('Barochiya Daxaben Sanjaybhai',11);para(t[11]);para('OM TIFFIN SERVICE')
   const count=doc.bufferedPageRange().count
   for(let i=0;i<count;i++){
     doc.switchToPage(i);bar(40,799,515,1,gold)

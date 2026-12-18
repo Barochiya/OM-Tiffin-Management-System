@@ -3,6 +3,25 @@ import {FileText,History,PenLine,MessageCircle,Search,ShieldCheck,Eye,ChevronLef
 import api from '../services/api'
 import RecoveryPreview from './RecoveryPreview'
 import './recovery.css'
+import RecoveryPlacement from './RecoveryPlacement'
+
+function TemplateStatus({code,label}){
+  const [row,set]=useState(null)
+  useEffect(()=>{
+    let active=true
+    api.get(root+'/templates/'+code).then(r=>{if(active)set(r.data.data)})
+      .catch(()=>{if(active)set({status:'Unverified'})})
+    return ()=>{active=false}
+  },[code])
+  return <div className="lr-summary lr-provider">
+    <strong>{label} · {row?.status||'Checking Meta…'}</strong>
+    {row?.name&&<>
+      <div>{row.name} · {row.id}</div>
+      <div>Provider {row.locale||'unknown'} · Required {row.expected}</div>
+      <small>{row.matches?'Configuration matches':row.locale&&row.locale!==row.expected?'Language mismatch':'Configuration unverified or different'}</small>
+    </>}
+  </div>
+}
 
 const root='/legal-recovery'
 const tabs=[['Prepare Notice',FileText],['Notice History',History],['Signature & Stamp Settings',PenLine],['WhatsApp Template Status',MessageCircle]]
@@ -11,11 +30,11 @@ const days=[3,7,10,15]
 const initial={ids:[],days:7,language:'gu'}
 const money=n=>'₹'+(n/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})
 const total=rows=>money(rows.reduce((a,b)=>a+b.balance,0))
-const date=value=>value?new Date(value).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}):'Unverified'
+const date=value=>value?new Date(value).toLocaleDateString('en-IN',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Asia/Kolkata'}):'Unverified'
 const identity=d=>({id:d._id,revision:d.revision})
 const post=async(path,body)=>(await api.post(root+path,body,{timeout:45000})).data.data
 
-function Assets({run,busy}){
+function Assets({run,busy,language}){
   const [settings,set]=useState(null)
   const [error,setError]=useState('')
   useEffect(()=>{api.get(root+'/assets').then(r=>set(r.data.data)).catch(()=>setError('Could not load private assets.'))},[])
@@ -55,7 +74,7 @@ function Assets({run,busy}){
         {settings.uploads[key]&&<button onClick={()=>upload(key,'')}>Remove notice upload</button>}
       </div>
     })}</div>
-    <strong>Barochiya Daxaben Sanjaybhai · Proprietor</strong>
+    <RecoveryPlacement settings={settings} language={language}/>
     {error&&<p role="alert">{error}</p>}
     <div><button className="primary" disabled={busy} onClick={()=>run(async()=>{
       const {revision}=await post('/assets',{revision:settings.revision,sources:settings.sources,uploads:settings.uploads})
@@ -140,7 +159,7 @@ export default function LegalRecovery(){
           <table><thead><tr><th>Invoice</th><th>Billed</th><th>Received</th><th>Outstanding</th></tr></thead>
             <tbody>{rows.map(b=><tr key={b.id}>
               <td><label><input type="checkbox" checked={form.ids.includes(b.id)} onChange={e=>change({ids:e.target.checked?[...form.ids,b.id]:form.ids.filter(id=>id!==b.id)})}/> {b.invoice}</label>
-                <small>{b.period}</small><small>Due {b.due?date(b.due)+' · Verified':'date unverified'}</small></td>
+                <small>{b.period.replace(/\d{4}-\d{2}-\d{2}/g,date)}</small><small>Due {b.due?date(b.due)+' · Verified':'date unverified'}</small></td>
               <td data-label="Billed">{money(b.total)}</td><td data-label="Received">{money(b.paid)}</td><td data-label="Outstanding"><strong>{money(b.balance)}</strong></td>
             </tr>)}</tbody></table>
         </>}
@@ -173,12 +192,12 @@ export default function LegalRecovery(){
             </>}</div></td>
         </tr>)}</tbody></table>}
     </section>}
-    {tab===2&&<Assets run={run} busy={busy}/>}
+    {tab===2&&<>{selector}<Assets run={run} busy={busy} language={form.language}/></>}
     {tab===3&&<section className="lr-card"><h2>WhatsApp Template Status</h2>
-      <p>om_payment_recovery_notice · Proposed Utility template · PDF header</p>
+      <p>Policy Blocked · Formal issuance requires separate review and authorization.</p>
       <p>Meta policy clearance for formal recovery notices is unverified. No customer or sample messages can be sent.</p>
       {selector}
-      {Object.entries(languages).map(([key,label])=><div key={key} className="lr-row lr-summary"><strong>{label} · {key==='en'?'en_US':key}</strong><span>Approval unverified</span></div>)}
+      {Object.entries(languages).map(([key,label])=><TemplateStatus key={key} code={key} label={label}/>)}
       <div className="lr-actions"><button disabled={busy} className="primary" onClick={()=>run(()=>open(null))}>Preview sample</button><button disabled>Send Sample to Owner</button></div>
       <p>Fixed recipient +91 9409380470 · Sample data only · No messages sent</p>
     </section>}

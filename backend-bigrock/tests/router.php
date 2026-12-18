@@ -205,13 +205,15 @@ $mockGateway=new OMT\RazorpayWallet($gs,$gwallet,new OMT\WalletTopUps($gs,$gwall
 $guestFlow=new OMT\WebsiteGuest($gs,$mock,$mockGateway,$gc,new OMT\WebsiteFulfillment($gs,$mock,$now));
 $input=['mobileNumber'=>'9000000002','version'=>1]+$cart;
 $input['digest']=$gc->quote($input)[1]['data']['digest'];
-$challenge=$guestFlow->request($input,'192.0.2.1')[1]['data']['challenge'];
+$issued=$guestFlow->request($input,'192.0.2.1')[1]['data'];
+check($issued['expiresInSeconds']===600);
+$challenge=$issued['challenge'];
 rejected(fn()=>$guestFlow->request($input,'192.0.2.1'),429);
 $code=current($gs->events)['components'][0]['parameters'][0]['text'];
 $input['challenge']=$challenge;
 $challengeId=substr($challenge,0,24);
 $original=$gs->get('websitechallenges',$challengeId);
-check(abs($original['expires']-time()-300)<5);
+check(abs($original['expires']-time()-600)<5);
 $gs->put('websitechallenges',['expires'=>time()]+$original);
 rejected(fn()=>$guestFlow->start(['code'=>$code]+$input),403);
 $gs->put('websitechallenges',$original);

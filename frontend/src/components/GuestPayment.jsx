@@ -74,7 +74,9 @@ export default function GuestPayment({request,policy}){
     try{
       if(!pay){
         const {data}=await api.post(path+'/code',{...request,consent});
-        setChallenge(data.data.challenge);setCode('');setMessage('Code requested on WhatsApp. Enter it within five minutes.');
+        setChallenge(data.data.challenge);setCode('');
+        const minutes=data.data.expiresInSeconds/60;
+        setMessage(minutes ? 'Code requested on WhatsApp. Enter it within '+minutes+' minutes.' : 'Code requested on WhatsApp.');
         return;
       }
       const Razorpay=await loadPayment();

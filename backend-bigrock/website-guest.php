@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace OMT;
 
 final class WebsiteGuest {
+    private const OTP_SECONDS=600; // Matches the approved en_GB authentication template.
     public function __construct(private Store $store, private array $settings, private RazorpayWallet $gateway,
         private WebsiteCheckout $checkout, private WebsiteFulfillment $orders) {}
 
@@ -75,7 +76,7 @@ final class WebsiteGuest {
                 $code=(string)random_int(100000,999999);
                 $nonce=bin2hex(random_bytes(16));
                 $challenge=$id.$nonce;
-                $doc+=['nonce'=>$nonce,'phone'=>$to,'digest'=>$q['digest'],'expires'=>$now+300,'attempts'=>0,
+                $doc+=['nonce'=>$nonce,'phone'=>$to,'digest'=>$q['digest'],'expires'=>$now+self::OTP_SECONDS,'attempts'=>0,
                     'pendingId'=>$pending['_id']??null,'proof'=>$this->digest($challenge.$code),'policy'=>$this->digest($this->checkout->policy())];
                 $this->store->put('websitechallenges',$doc,!$row);
                 $this->store->queue('web-otp:'.$nonce,['kind'=>'website-otp','documentId'=>$id,'nonce'=>$nonce,'to'=>$to,
@@ -83,7 +84,7 @@ final class WebsiteGuest {
                         ['type'=>'body','parameters'=>[['type'=>'text','text'=>$code]]],
                         ['type'=>'button','sub_type'=>'url','index'=>'0','parameters'=>[['type'=>'text','text'=>$code]]]]]);
             }
-            return success(['challenge'=>$challenge]);
+            return success(['challenge'=>$challenge,'expiresInSeconds'=>self::OTP_SECONDS]);
         });
     }
     public function start(array $body):array {

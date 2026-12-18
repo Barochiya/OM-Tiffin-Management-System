@@ -43,6 +43,8 @@
 .lr :is(th,td){text-align:left;padding:12px 8px;font-size:13px;border-bottom:1px solid var(--line)}
 .lr th{background:#eef4fc;color:#3c5578}
 .lr-modal{max-width:1150px;width:96vw;max-height:94dvh;border-radius:18px;background:white;overflow:auto}
+/* Exclude the dialog toolbar from the global sticky mobile header rule. */
+.lr-modal > header { position:static!important }
 .lr-modal::backdrop{background:#091f40aa}
 .lr-proof{margin-top:16px;grid-template-columns:minmax(0,1fr) minmax(270px,32%)}
 .lr-pages{padding:8px;background:#e8eef6;border-radius:12px;text-align:center}

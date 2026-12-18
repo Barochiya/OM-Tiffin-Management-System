@@ -195,7 +195,7 @@ export default function LegalRecovery(){
     {tab===2&&<>{selector}<Assets run={run} busy={busy} language={form.language}/></>}
     {tab===3&&<section className="lr-card"><h2>WhatsApp Template Status</h2>
       <p>Policy Blocked · Formal issuance requires separate review and authorization.</p>
-      <p>Meta policy clearance for formal recovery notices is unverified. No customer or sample messages can be sent.</p>
+      <p>Meta restricts debt collection. Formal recovery notices and owner test messages are disabled on WhatsApp, even for approved templates.</p>
       {selector}
       {Object.entries(languages).map(([key,label])=><TemplateStatus key={key} code={key} label={label}/>)}
       <div className="lr-actions"><button disabled={busy} className="primary" onClick={()=>run(()=>open(null))}>Preview sample</button><button disabled>Send Sample to Owner</button></div>

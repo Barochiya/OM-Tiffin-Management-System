@@ -1,6 +1,6 @@
 import '../styles/order-mobile.css';
 import RecommendedExtras from "../components/RecommendedExtras";
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useCart } from "../context/CartContext";
 import {getWebsiteSettings} from "../services/websiteSettingsService";
 import { getPublicMenuItems } from "../services/websiteMenuService";
@@ -12,27 +12,30 @@ export default function Menu() {
   const [selectedMealType, setSelectedMealType] = useState("All");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const pending = useRef(false);
   const loadMenu = async () => {
+    if (pending.current) return;
+    pending.current = true;
     try {
-      setLoading(true);
-      setError("");
+      // Keep the last successful menu mounted during polling and focus refreshes.
+      if (error) setLoading(true);
       const [response,settings]=await Promise.all([getPublicMenuItems(),getWebsiteSettings().catch(()=>null)]);
-      setEnabled(settings?.data?.onlineOrdersEnabled===true);
-      if (response?.success) {
-        setMenuItems(Array.isArray(response.data) ? response.data : []);
-      } else {
-        setMenuItems([]);
-        setError(response?.message || "Unable to load menu.");
+      if (!response?.success || !Array.isArray(response.data)) {
+        throw new Error(response?.message || "Unable to load menu.");
       }
+      setEnabled(settings?.data?.onlineOrdersEnabled===true);
+      setMenuItems(response.data);
+      setError("");
     } catch (err) {
-      console.error("Public menu load error:", err);
-      setMenuItems([]);
+      setEnabled(false);
+      if (menuItems.length) return;
       setError(
         err?.response?.data?.message ||
           err?.message ||
           "Unable to load menu. Please try again."
       );
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   };

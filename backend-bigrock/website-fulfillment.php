@@ -65,6 +65,34 @@ final class WebsiteFulfillment {
             $this->store->put('websiteorders',$o+['gatewayOrder'=>$gateway['id']]);
         });
     }
+    // The signed merchant feed also includes wallet recharges and bill links.
+    // An unknown payment may be an early website callback. Keep it retryable.
+    private function otherIntegration(string $payment, int $amount, ?string $order=null): bool {
+        $gateway=$this->settings['razorpayWallet']??[];
+        $account=$this->settings['websiteCheckout']['accountId'];
+        $environment=$gateway['environment']??null;
+        if (($gateway['accountId']??null)!==$account || !in_array($environment,['live','test'],true)
+            || $amount<=0 || ($order!==null && !preg_match('/^order_[a-zA-Z0-9]+$/D',$order))) return false;
+        if ($this->store->first('websiteorders',fn($row)=>($row['channel']??null)==='web-prepaid'
+            && (($row['capture']['id']??null)===$payment || isset($row['captureExceptions'][$payment])))) return false;
+
+        $wallet=$this->store->first('wallettopups',fn($row)=>($row['gateway']??null)==='razorpay'
+            && ($row['gatewayAccountId']??null)===$account && ($row['gatewayEnvironment']??null)===$environment
+            && ($order===null ? ($row['gatewayPaymentId']??null)===$payment
+                : ($row['gatewayOrderId']??null)===$order && ($row['gatewayPaymentId']??$payment)===$payment));
+        if ($wallet) return $order===null ? $amount<=($wallet['amountPaise']??0) : $amount===($wallet['amountPaise']??null);
+
+        $matches=fn($row)=>($row['gatewayPaymentId']??null)===$payment;
+        $receipt=$this->store->first('payments',$matches)??$this->store->first(RazorpayPilotBill::RECEIPTS,$matches);
+        $linkId=$receipt['gatewayLinkId']??null;
+        if ($order===null && !$linkId) return false;
+        // A bill link may have multiple partial payments.
+        return (bool)$this->store->first('razorpaybilllinks',fn($link)=>($link['account']??null)===$account
+            && ($link['environment']??null)===$environment && !empty($link['linkId'])
+            && (!$linkId || $link['linkId']===$linkId)
+            && ($order===null || ($link['orderId']??null)===$order)
+            && $amount<=($link['amount']??0));
+    }
     public function webhook(string $raw,array $headers):array {
         $config=$this->settings['websiteCheckout']??[];
         $secret=$config['webhookSecret']??'';
@@ -92,9 +120,14 @@ final class WebsiteFulfillment {
         $p=$event['payload']['payment']['entity']??[];
         return $this->store->transaction(function()use($p,$event){
             $o=$this->store->first('websiteorders',fn($r)=>($r['channel']??'')==='web-prepaid'&&isset($r['gatewayOrder'])&&$r['gatewayOrder']===($p['order_id']??null));
-            if (!$o||($p['captured']??false)!==true
+            if (($p['captured']??false)!==true
                 || ($p['status']??'')!=='captured'||!preg_match('/^pay_[a-zA-Z0-9]+$/D',$p['id']??'')||!is_int($event['created_at']??null))
                 throw new HttpError(409,'Unmatched website capture.');
+            if (!$o) {
+                if (($p['currency']??null)==='INR' && is_int($p['amount']??null) && is_string($p['order_id']??null)
+                    && $this->otherIntegration($p['id'],$p['amount'],$p['order_id'])) return [204,[]];
+                throw new HttpError(409,'Unmatched website capture.');
+            }
             if (($p['currency']??'')!=='INR'||($p['amount']??null)!==$o['quote']['totalPaise']||
                 (isset($o['capture'])&&$o['capture']['id']!==$p['id'])) {
                 $o['captureExceptions'][$p['id']]=only($p,['id','amount','currency','order_id'])+['at'=>gmdate(DATE_ATOM,$event['created_at'])];
@@ -155,7 +188,10 @@ final class WebsiteFulfillment {
             throw new HttpError(409,'Invalid refund evidence.');
         return $this->store->transaction(function()use($r,$event,$id,$status){
             $o=$this->store->first('websiteorders',fn($x)=>($x['channel']??'')==='web-prepaid'&&($x['capture']['id']??null)===$r['payment_id']);
-            if (!$o) throw new HttpError(409,'Unmatched website refund.');
+            if (!$o) {
+                if ($this->otherIntegration($r['payment_id'],$r['amount'])) return [204,[]];
+                throw new HttpError(409,'Unmatched website refund.');
+            }
             $prior=$o['refunds'][$id]??null;
             if (($prior&&$prior['amount']!==$r['amount'])||$this->store->first('websiteorders',fn($x)=>isset($x['refunds'][$id])&&$x['_id']!==$o['_id']))
                 throw new HttpError(409,'Conflicting refund evidence.');

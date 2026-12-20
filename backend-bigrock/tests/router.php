@@ -139,6 +139,35 @@ rejected(fn()=>$engine->webhook('{}',[]),401);
 rejected(fn()=>$engine->webhook('{}',['x-razorpay-signature'=>str_repeat('0',64)]),401);
 rejected(fn()=>$capture($engine,['captured'=>false]),409);
 rejected(fn()=>$capture($engine,['status'=>'authorized']),409);
+$shared=clone $s;
+$sharedGateway=['accountId'=>'fixture','environment'=>'live'];
+$sharedEngine=new OMT\WebsiteFulfillment($shared,['razorpayWallet'=>$sharedGateway]+$opts,$now);
+$shared->put('wallettopups',['gateway'=>'razorpay','gatewayEnvironment'=>'live','gatewayAccountId'=>'fixture',
+    'gatewayOrderId'=>'order_wallet','gatewayPaymentId'=>'pay_wallet','amountPaise'=>27000]);
+$shared->put('razorpaybilllinks',['account'=>'fixture','environment'=>'live','orderId'=>'order_bill','linkId'=>'plink_bill','amount'=>30000]);
+$shared->put('payments',['gatewayPaymentId'=>'pay_bill','gatewayLinkId'=>'plink_bill','amount'=>270]);
+$shared->put('wallettopups',['gateway'=>'razorpay','gatewayEnvironment'=>'test','gatewayAccountId'=>'fixture',
+    'gatewayOrderId'=>'order_test','gatewayPaymentId'=>'pay_test','amountPaise'=>27000]);
+$beforeShared=[$shared->records,$shared->events];
+$otherRefund=function($kind,$status,$account='fixture')use($secret,$sharedEngine,$now){
+    $raw=json_encode(['account_id'=>$account,'created_at'=>$now->getTimestamp(),'event'=>'refund.'.$status,
+        'payload'=>['refund'=>['entity'=>['payment_id'=>'pay_'.$kind,'id'=>'rfnd_example','status'=>$status,'amount'=>1000,'currency'=>'INR']]]]);
+    return $sharedEngine->webhook($raw,['x-razorpay-signature'=>hash_hmac('sha256',$raw,$secret)]);
+};
+foreach(['wallet','bill'] as $kind) {
+    for($i=0;$i<2;$i++) {
+        check($capture($sharedEngine,['id'=>'pay_'.$kind,'order_id'=>'order_'.$kind])[0]===204);
+        foreach(['created','processed','failed'] as $status) check($otherRefund($kind,$status)[0]===204);
+    }
+}
+foreach(['unknown','test'] as $kind) {
+    rejected(fn()=>$capture($sharedEngine,['id'=>'pay_'.$kind,'order_id'=>'order_'.$kind]),409);
+    rejected(fn()=>$otherRefund($kind,'processed'),409);
+}
+rejected(fn()=>$capture($sharedEngine,['id'=>'pay_wallet','order_id'=>'order_wallet','amount'=>1]),409);
+rejected(fn()=>$otherRefund('bill','processed','different'),403);
+check($beforeShared===[$shared->records,$shared->events]);
+echo "PASS signed shared-merchant capture and refund isolation without writes.\n";
 $mismatch=clone $s;
 check($capture(new OMT\WebsiteFulfillment($mismatch,$opts,$now),['amount'=>100])[1]['data']['review']);
 check(isset($mismatch->get('websiteorders',$oid)['captureExceptions']['pay_mock'])&&!$mismatch->events);

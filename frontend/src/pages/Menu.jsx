@@ -42,7 +42,7 @@ export default function Menu() {
   useVisibleRefresh(loadMenu, 60000);
   const mealTypes = useMemo(() => {
     const types = menuItems
-      .map((item) => item?.mealType)
+      .flatMap((item) => item?.mealType==="Both"?["Lunch","Dinner"]:[item?.mealType])
       .filter(Boolean)
       .map((type) => String(type));
     return ["All", ...Array.from(new Set(types))];
@@ -160,8 +160,8 @@ export default function Menu() {
                     )}
                 </div>
                 {item.photo&&<img src={item.photo} loading="lazy" alt="" className="my-2 h-24 w-32 rounded-xl object-cover"/>}
-                  {(item.unit||item.minQty||item.maxQty||item.validFrom||item.validUntil)&&<p className="text-sm text-slate-600">
-                    {[item.unit,item.minQty&&('Min '+item.minQty),item.maxQty&&('Max '+item.maxQty),item.validFrom&&('From '+item.validFrom),item.validUntil&&('Through '+item.validUntil)].filter(Boolean).join(' / ')}
+                  {(item.category||item.unit||item.minQty||item.maxQty||item.validFrom||item.validUntil)&&<p className="text-sm text-slate-600">
+                    {[item.category,item.unit&&[item.servingQty,item.unit].filter(Boolean).join(' '),item.minQty&&('Min '+item.minQty),item.maxQty&&('Max '+item.maxQty),item.validFrom&&('From '+item.validFrom),item.validUntil&&('Through '+item.validUntil)].filter(Boolean).join(' / ')}
                   </p>}
                   {item.description && (
                   <p className="mt-5 leading-7 text-slate-600">

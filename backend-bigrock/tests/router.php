@@ -6,6 +6,7 @@ final class RouterMemoryStore extends OMT\Store {
     public function queue(string $key,array $payload):void{if(isset($this->events[$key]))throw new RuntimeException("Duplicate");$this->events[$key]=$payload;}
     public function __construct(){}
     public function prepareCollections(array $names):void{}
+    public function delete(string $collection,string $id):bool{unset($this->records[$collection][$id]);return true;}
     public function all(string $collection):array{return array_values($this->records[$collection]??[]);}
     public function get(string $collection,string $id):?array{return $this->records[$collection][$id]??null;}
     public function transaction(callable $fn):mixed{return $fn($this);}
@@ -398,7 +399,7 @@ $recoveryStore->records['bills'][$bill]=['status'=>'Paid','paidAmount'=>200,'pen
 rejected(fn()=>$change($verify),409);
 check($change(['action'=>'cancel']+$verify)['status']==='Cancelled Draft');
 check(!$recoveryStore->events);
-$extraInput=['recommended'=>true,'itemKind'=>'extra','photo'=>'/menu/item.jpg']+$menuInput;
+$extraInput=['name'=>'Additional side','recommended'=>true,'itemKind'=>'extra','photo'=>'/menu/item.jpg']+$menuInput;
 $extraItem=$writeRouter->dispatch('POST','/api/website-menu',[],$extraInput,$admin)[1]['data'];
 check($extraItem['recommended']===true);
 $extraPath='/api/website-menu/'.$extraItem['_id'];
@@ -407,6 +408,23 @@ check($updated['photo']==='/menu/replaced.webp');
 check($writeRouter->dispatch('PUT',$extraPath,[],['revision'=>2,'photo'=>'']+$extraInput,$admin)[1]['data']['photo']==='');
 rejected(fn()=>$writeRouter->dispatch('POST','/api/website-menu',[],['photo'=>'data:image/jpeg;base64,PHNjcmlwdD4=']+$extraInput,$admin),400);
 echo "PASS recovery drafts, access, carry exclusion, stale balances, send block, extra recommendations and photos.",PHP_EOL;
+$newSide=['name'=>'Side','category'=>'Extras','servingQty'=>1,'unit'=>'Piece','mealType'=>'Both','price'=>8,'itemKind'=>'extra'];
+$batch=$writeRouter->dispatch('POST','/api/website-menu',[],['items'=>[$newSide]],$admin)[1]['data'];
+$sideId=array_key_first($batch);
+$sideRoute='/api/website-menu/'.$sideId;
+check($s->get('websitemenus',$sideId)['category']==='Extras');
+rejected(fn()=>$writeRouter->dispatch('POST','/api/website-menu',[],['name'=>' SIDE ']+$newSide,$admin),409);
+rejected(fn()=>$writeRouter->dispatch('DELETE',$sideRoute,[],['revision'=>1]),401);
+rejected(fn()=>$writeRouter->dispatch('DELETE',$sideRoute,[],['revision'=>0],$admin),409);
+$writeRouter->dispatch('PUT',$sideRoute,[],['revision'=>1,'active'=>false]+$newSide,$admin);
+$visible=fn()=>array_column($writeRouter->dispatch('GET','/api/website-menu/public')[1]['data'],'_id');
+check(!in_array($sideId,$visible(),true));
+$writeRouter->dispatch('DELETE',$sideRoute,[],['revision'=>2],$admin);
+check(!$s->get('websitemenus',$sideId));
+$history=$s->all('websiteorders');
+check($writeRouter->dispatch('DELETE','/api/website-menu/'.$bill,[],['revision'=>0],$admin)[1]['data']['archived']);
+check($history===$s->all('websiteorders') && !in_array($bill,$visible(),true) && !$s->get('websitemenus',$bill)['active']);
+echo "PASS menu batch, duplicate, visibility, stale delete and historical order preservation.",PHP_EOL;
 
 foreach(['/assets','/sample','/issue','/preview'] as $route){
     $method=$route==='/assets'?'GET':'POST';

@@ -37,9 +37,46 @@ final class Catalog {
         });
     }
     public function menu(bool $public,array $query):array {
-        $items=$this->store->all('websitemenus');$meal=$query['mealType']??'';
+        $items=array_filter($this->store->all('websitemenus'),fn($i)=>empty($i['archivedAt']));$meal=$query['mealType']??'';
         if($public)$items=array_filter($items,fn($i)=>($i['active']??true)&&!empty($i['isAvailable'])&&(!in_array($meal,['Lunch','Dinner'],true)||in_array($i['mealType'],[$meal,'Both'],true)));
         return success(sorted(array_values($items),['sortOrder'=>1,'createdAt'=>1]));
+    }
+    public function deleteMenu(string $id,array $body,string $actor):array {
+        return $this->store->transaction(function()use($id,$body,$actor){
+            $old=$this->store->get('websitemenus',$id);
+            if (!$old || !empty($old['archivedAt'])) throw new HttpError(404,'Menu item not found.');
+            if (($body['revision']??null)!==($old['revision']??0)) throw new HttpError(409,'Reload before deleting this item.');
+            $used=$this->store->first('websiteorders',static function($order)use($id){
+                foreach ([$order['items']??[],$order['quote']['items']??[]] as $lines) {
+                    foreach ($lines as $line) {
+                        if (in_array($id,[$line['menuItemId']??null,$line['id']??null,$line['_id']??null],true)) return true;
+                    }
+                }
+                return false;
+            });
+            $after=null;
+            if ($used) {
+                $after=$this->store->put('websitemenus',['archivedAt'=>gmdate(DATE_ATOM),'active'=>false,
+                    'isAvailable'=>false,'revision'=>($old['revision']??0)+1]+$old);
+            } elseif (!$this->store->delete('websitemenus',$id)) throw new HttpError(409,'Reload the menu.');
+            $this->store->prepareCollections(['websiteorderconfigaudit']);
+            $this->store->put('websiteorderconfigaudit',['kind'=>$used?'menu-archive':'menu-delete','actor'=>$actor,'before'=>$old,'after'=>$after],true);
+            return success(['archived'=>(bool)$used],$used?'Item archived. Past orders are unchanged.':'Item deleted.');
+        });
+    }
+    public function saveMenuBatch(array $rows,string $actor):array {
+        if (!array_is_list($rows)||!$rows||count($rows)>30) throw new HttpError(400,'Choose 1 to 30 menu items.');
+        return $this->store->transaction(function()use($rows,$actor){
+            $ids=[];
+            foreach ($rows as $row) {
+                if (!is_array($row)||isset($row['_id'])&&(!is_string($row['_id'])||!preg_match('/^[a-f0-9]{24}$/D',$row['_id'])))
+                    throw new HttpError(400,'Invalid menu item.');
+                $saved=$this->saveMenu($row,$row['_id']??null,$actor)[1]['data'];
+                if (isset($ids[$saved['_id']])) throw new HttpError(400,'Repeated item in menu import.');
+                $ids[$saved['_id']]=$saved['revision'];
+            }
+            return success($ids);
+        });
     }
     public function saveMenu(array $body,?string $id,string $actor):array {
         if(empty(trim((string)($body['name']??'')))||!isset($body['price']))throw new HttpError(400,'Name and price are required.');
@@ -60,6 +97,14 @@ final class Catalog {
             $doc['recommended']=($body['itemKind']??'tiffin')==='extra' && $body['recommended'];
         }
         $doc['unit']=trim((string)($body['unit']??''));
+        if (isset($body['category'])) {
+            if (!is_string($body['category'])||mb_strlen($body['category'])>50) throw new HttpError(400,'Use a short category name.');
+            $doc['category']=trim($body['category']);
+        }
+        if (isset($body['servingQty'])) {
+            if (!is_int($body['servingQty'])||$body['servingQty']<1||$body['servingQty']>9999) throw new HttpError(400,'Invalid serving quantity.');
+            $doc['servingQty']=$body['servingQty'];
+        }
         if (!is_bool($body['active']??true)) throw new HttpError(400,'Invalid active status.');
         $doc['active']=$body['active']??true;
         $doc['photo']=trim((string)($body['photo']??''));
@@ -75,6 +120,14 @@ final class Catalog {
             $old=null;
             if($id){$old=$this->store->get('websitemenus',$id);if(!$old)throw new HttpError(404,'Menu item not found.');if (!array_key_exists('photo',$body)) $doc['photo']=$old['photo']??'';$doc=[...$old,...$doc];}
             if (($body['revision']??0)!==($old['revision']??0)) throw new HttpError(409,'Reload before editing this menu item.');
+            if (!empty($old['archivedAt'])) throw new HttpError(409,'This menu item was archived.');
+            $normalize=static fn($name)=>mb_strtolower(preg_replace('/\s+/u',' ',trim($name)));
+            foreach ($this->store->all('websitemenus') as $other) {
+                if ($other['_id']===$id || !empty($other['archivedAt'])) continue;
+                if ($normalize($other['name'])===$normalize($doc['name']) &&
+                    ($other['mealType']===$doc['mealType']||in_array('Both',[$other['mealType'],$doc['mealType']],true)))
+                    throw new HttpError(409,'An item with this name already exists for this meal. Edit it instead.');
+            }
             $doc['revision']=($old['revision']??0)+1;
             $this->store->prepareCollections(['websiteorderconfigaudit']);
             $saved=$this->store->put('websitemenus',$doc,$id===null);

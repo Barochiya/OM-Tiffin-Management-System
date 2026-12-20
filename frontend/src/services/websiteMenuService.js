@@ -17,8 +17,8 @@ export const updateMenuItem = async (id, item) => {
   const response = await api.put(`/website-menu/${id}`, item);
   return response.data;
 };
-export const deleteMenuItem = async (id) => {
-  const response = await api.delete(`/website-menu/${id}`);
+export const deleteMenuItem = async (id, revision) => {
+  const response = await api.delete(`/website-menu/${id}`, {data:{revision}});
   return response.data;
 };
 export default {

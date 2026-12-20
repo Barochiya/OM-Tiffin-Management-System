@@ -252,9 +252,9 @@ final class Router {
         $this->route('PUT','/prices','admin',fn($p,$q,$b)=>$c->updatePrices($b));
         $this->route('GET','/website-menu/public','public',fn($p,$q)=>$c->menu(true,$q));
         $this->route('GET','/website-menu','admin',fn($p,$q)=>$c->menu(false,$q));
-        $this->route('POST','/website-menu','admin',fn($p,$q,$b,$u)=>$c->saveMenu($b,null,$u['_id']));
+        $this->route('POST','/website-menu','admin',fn($p,$q,$b,$u)=>is_array($b['items']??null)?$c->saveMenuBatch($b['items'],$u['_id']):$c->saveMenu($b,null,$u['_id']));
         $this->route('PUT','/website-menu/:id','admin',fn($p,$q,$b,$u)=>$c->saveMenu($b,$p['id'],$u['_id']));
-        $this->route('DELETE','/website-menu/:id','admin',fn()=>throw new HttpError(409,'Disable menu availability to preserve order history.'));
+        $this->route('DELETE','/website-menu/:id','admin',fn($p,$q,$b,$u)=>$c->deleteMenu($p['id'],$b,$u['_id']));
         $this->route('GET','/website-reviews/public','public',fn()=>$c->reviews(true));
         $this->route('POST','/website-reviews/public','public',fn()=>throw new HttpError(403,'A personal review invitation link is required.'));
         $this->route('GET','/website-reviews','admin',fn()=>$c->reviews(false));

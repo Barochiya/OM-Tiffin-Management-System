@@ -108,3 +108,15 @@ check($risk['summary']['failed']===7 && $risk['summary']['successful']===0 && $r
     && array_sum(array_column($risk['transactions'],'amountPaise'))===3500,
     'Seven failed INR 5 attempts show INR 35 attempted and INR 0 captured');
 echo "PASS Online Payments: isolated provider state, GST, refunds, settlement attribution, reporting filters, write isolation, admin gates and sync throttling.\n";
+
+for ($index=7;$index<28;$index++) {
+    OMT\OnlinePayments::observe($failedStore,['environment'=>'live','accountId'=>$settings['razorpayWallet']['accountId']],
+        ['purpose'=>'wallet','reference'=>'synthetic-order','customer'=>$customer],
+        ['id'=>'pay_RiskFixture'.$index,'amount'=>500,'currency'=>'INR','status'=>'failed','captured'=>false]);
+}
+$pages=new OMT\OnlinePayments($failedStore,$settings);
+$query=['range'=>'all','purpose'=>'wallet','page'=>2];
+$second=$pages->report($query);
+$export=$pages->report($query,true);
+check(count($second['transactions'])===3&&count($export['transactions'])===28&&$second['summary']===$export['summary']
+    &&$export['summary']['failed']===28,'Paged results keep full totals and export every matching transaction');

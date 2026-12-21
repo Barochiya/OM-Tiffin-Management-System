@@ -63,7 +63,17 @@ const WebsiteOrders = lazy(() => import("./pages/WebsiteOrders"));
 const LegalRecovery = lazy(() => import("./pages/LegalRecovery"));
 const WebsiteMenu = lazy(() => import("./pages/WebsiteMenu"));
 const VisitorAnalytics = lazy(() => import("./pages/VisitorAnalytics"));
-const OnlinePayments = lazy(() => import("./pages/OnlinePayments"));
+const OnlinePayments = lazy(async () => {
+  let timer
+  try {
+    return await Promise.race([
+      import("./pages/OnlinePayments"),
+      new Promise((_, reject) => {timer = setTimeout(() => reject(new Error("Page timeout")), 12000)})
+    ])
+  } catch {
+    return {default: () => <div role="alert">Online Payments could not load. <button onClick={() => window.location.reload()}>Retry page</button></div>}
+  } finally {clearTimeout(timer)}
+});
 import ProtectedRoute from "./components/ProtectedRoute";
 import CustomerProtectedRoute from "./components/CustomerProtectedRoute";
 function LoginEntry(){const location=useLocation();return new URLSearchParams(location.search).get('portal')==='employee'?<EmployeePortal/>:<Login/>;}

@@ -1,4 +1,5 @@
 .om-admin-shell .online-payments .online-payments-hero {
+  position: static !important;
   background: linear-gradient(112deg, #142c4c, #20456a) !important;
 }
 

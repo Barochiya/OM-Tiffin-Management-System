@@ -26,3 +26,13 @@
   .om-order-form textarea { min-height: 6rem; resize: vertical; }
   .om-order-form button { min-height: 44px; max-width: 100%; overflow-wrap: normal; }
 }
+
+/* Keep the final item reachable above the cart link and phone safe area. */
+.om-menu button, .om-menu a {
+  touch-action: manipulation;
+  scroll-margin-block: 6rem;
+}
+.om-menu article { scroll-margin-block: 6rem; }
+@media (max-width: 1024px) {
+  .om-website-shell:has(.om-menu) > header { position: fixed !important; }
+}

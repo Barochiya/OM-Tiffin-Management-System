@@ -34,6 +34,7 @@ export default function OrderDetails() {
   });
   const [orderSubmitting, setOrderSubmitting] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
+  const [paid, setPaid] = useState(false);
   const [orderError, setOrderError] = useState("");
   const [placedOrderItems, setPlacedOrderItems] = useState([]);
   const [placedOrderTotal, setPlacedOrderTotal] = useState(0);
@@ -120,7 +121,7 @@ export default function OrderDetails() {
       setRequest({...orderForm,customerName,mobileNumber,area,gps,deliveryAddress,orderDate,items:cartItems,version:options.version,digest:quote.digest});
       setPlacedOrderItems(quote.items.map(item=>({...item,menuItemId:item.id,price:item.unitPaise/100,mealType:quote.meal})));
       setPlacedOrderTotal(quote.totalPaise/100);
-      setOrderMessage(quote.date+' · '+quote.meal+' '+quote.from+'–'+quote.by+' · Items ₹'+(quote.subtotalPaise/100).toFixed(2)+' · Delivery ₹'+(quote.feePaise/100).toFixed(2)+' · Total ₹'+(quote.totalPaise/100).toFixed(2)+(options.accepting?'. Verify your mobile to continue.':'. Quote only. Checkout is unavailable. No order or payment was created.'));
+      setOrderMessage(quote.date+' · '+quote.meal+' '+quote.from+'–'+quote.by+' · Items ₹'+(quote.subtotalPaise/100).toFixed(2)+' · Delivery ₹'+(quote.feePaise/100).toFixed(2)+' · Total ₹'+(quote.totalPaise/100).toFixed(2)+'.');
     } catch (error) {
       setOrderError(
         error?.response?.data?.message ||
@@ -202,7 +203,7 @@ export default function OrderDetails() {
                 {orderMessage?'Review your order':'Review delivery availability'}
               </h1>
               <p className="mt-3 text-slate-600">
-                {options?.accepting?'Verify delivery before paying.':'Quotes only. Prepaid orders are currently unavailable.'}
+                {paid?'Payment received.':options?.accepting?'Verify delivery before paying.':'Quotes only. Prepaid orders are currently unavailable.'}
               </p>
             </div>
             {orderMessage && (
@@ -213,13 +214,14 @@ export default function OrderDetails() {
                 />
                 <div className="min-w-0 break-words font-semibold">
                   {orderMessage}
+                  {!paid && (options.accepting?' Verify your mobile to continue.':' Quote only. Checkout is unavailable. No order or payment was created.')}
                   <p className="mt-2">{options.areas.find(a=>a.id===area)?.name} &middot; {request.deliveryAddress}</p>
                   <p>GPS captured for delivery &middot; {placedOrderItems.reduce((n,i)=>n+(i.extra?0:i.quantity),0)} tiffins</p>
-                  <button type="button" className="block underline" onClick={()=>setOrderMessage("")}>Edit details</button>
+                  <button type="button" className="block underline" onClick={()=>{setPaid(false);setOrderMessage("");}}>Edit details</button>
                 </div>
               </div>
             )}
-            {orderMessage&&options?.accepting&&request&&<GuestPayment request={request} policy={options.policyText}/>}
+            {orderMessage&&options?.accepting&&request&&<GuestPayment request={request} policy={options.policyText} paid={paid} onPaidChange={setPaid}/>}
             {orderError && (
               <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-4 font-semibold text-red-700">
                 {orderError}

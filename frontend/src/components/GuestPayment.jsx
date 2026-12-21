@@ -16,7 +16,7 @@ function loadPayment(){
   });
 }
 
-export function OrderTracker(){
+export function OrderTracker({onStatus}){
   const [tracking,setTracking]=useState(()=>sessionStorage.getItem(savedKey)||'');
   const [order,setOrder]=useState(null);
   const [message,setMessage]=useState('');
@@ -42,7 +42,10 @@ export function OrderTracker(){
         const link=document.createElement('a');
         link.href=url;link.download='OM-Tiffin-'+order._id+'.pdf';link.click();
         setTimeout(()=>URL.revokeObjectURL(url),30000);
-      }else setOrder(data.data);
+      }else{
+        setOrder(data.data);
+        onStatus?.(tracking.trim(),data.data.paymentStatus);
+      }
     }catch{setMessage('Check your private code or try again later.');}
     finally{setBusy(false);}
   }
@@ -61,7 +64,7 @@ export function OrderTracker(){
   </section>;
 }
 
-export default function GuestPayment({request,policy}){
+export default function GuestPayment({request,policy,paid,onPaidChange}){
   const [consent,setConsent]=useState(false);
   const [challenge,setChallenge]=useState('');
   const [code,setCode]=useState('');
@@ -91,13 +94,16 @@ export default function GuestPayment({request,policy}){
     finally{setBusy(false);}
   }
   return <section className="mt-5 grid min-w-0 gap-3">
-    {tracking?<><p>Save this private code for /order-details. Anyone with the code can access this receipt.</p><code className="break-all">{tracking}</code><OrderTracker/></>:<>
+    {tracking?<><p>Save this private code for /order-details. Anyone with the code can access this receipt.</p><code className="break-all">{tracking}</code>
+      <OrderTracker onStatus={(code,status)=>{
+        if(code===tracking)onPaidChange(status==='Paid');
+      }}/></>:<>
       <p className="whitespace-pre-wrap">{policy}</p>
       <label><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/> I agree to the order terms and WhatsApp verification and order updates.</label>
       <button className={action} disabled={busy||!consent} onClick={()=>submit(false)}>{challenge?'Request another code':'Verify mobile on WhatsApp'}</button>
       {challenge&&<><label>Verification code<input className={field} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e=>setCode(e.target.value)}/></label>
         <button className={action} disabled={busy||!consent||!/^\d{6}$/.test(code)} onClick={()=>submit(true)}>Continue to Razorpay</button></>}
     </>}
-    <p role="status">{message}</p>
+    <p role="status">{paid?'':message}</p>
   </section>;
 }

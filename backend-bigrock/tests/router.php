@@ -2,7 +2,21 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/router.php';
 final class RouterMemoryStore extends OMT\Store {
-    public array $records=[],$events=[];
+    public array $records=[],$events=[],$outcomes=[],$attempts=[];
+    public function claimOutbox(string $key):?array {
+        if (($this->outcomes[$key]??'pending')!=='pending') return null;
+        $this->outcomes[$key]='processing';
+        $this->attempts[$key]=($this->attempts[$key]??0)+1;
+        return ['id'=>$key,'payload'=>$this->events[$key]];
+    }
+    public function deferModificationOutbox(array $event):bool {
+        if ($this->attempts[$event['id']]>=3) return false;
+        $this->outcomes[$event['id']]='pending';
+        return true;
+    }
+    public function finishOutbox(array $event,array $notification):void {
+        $this->outcomes[$event['id']]=$notification['status'];
+    }
     public function queue(string $key,array $payload):void{if(isset($this->events[$key]))throw new RuntimeException("Duplicate");$this->events[$key]=$payload;}
     public function __construct(){}
     public function prepareCollections(array $names):void{}
@@ -175,6 +189,109 @@ check(isset($mismatch->get('websiteorders',$oid)['captureExceptions']['pay_mock'
 $capture($engine,['status'=>'failed','captured'=>false],'payment.failed');
 check($s->get('websiteorders',$oid)['paymentStatus']==='Attempt failed');
 check(!$s->events);
+// Keep three individually captured website orders live in the same isolated store.
+(function()use($s,$opts,$admin,$capture,$oid,$now){
+    $db=clone $s;
+    $today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+    $api=new OMT\Router($db,$opts);
+    $hook=new OMT\Webhook($db,$opts);
+    $engine=new OMT\WebsiteFulfillment($db,$opts,$now);
+    $read=fn($id)=>$db->get('websiteorders',$id);
+    $base=$read($oid);
+    foreach ([1,2,3] as $n) {
+        $id=$ids[$n]=bin2hex(random_bytes(12));
+        $token=bin2hex(random_bytes(32));
+        $tracks[$id]=$id.'.'.$token;
+        $db->put('websiteorders',['_id'=>$id,'gatewayOrder'=>'order_'.$n,'customerName'=>'Guest '.$n,
+            'mobileNumber'=>'91900000001'.$n,'serviceDate'=>$today,'trackingHash'=>hash('sha256',$token),
+            'trackingExpires'=>time()+600]+$base);
+        $capture($engine,['order_id'=>'order_'.$n,'id'=>'pay_'.$n]);
+        $p=$db->events["web:$id:admin"];
+        check($p['to']==='919000000001'&&$p['components'][0]['parameters'][0]['text']===$id);
+        foreach ([1,2] as $i) $buttons[$id][$i]=$p['components'][$i]['parameters'][0]['payload'];
+        $o=$read($id);
+        $o['notices']['admin']=['status'=>'accepted','messageId'=>'wamid.'.$id];
+        $db->put('websiteorders',$o);
+    }
+    [1=>$a,2=>$b,3=>$c]=$ids;
+    $click=function($id,$action,$event,$override=[])use($buttons,$hook,$opts){
+        $m=$override+['id'=>$event,'timestamp'=>time(),'from'=>'919000000001','type'=>'button',
+            'context'=>['id'=>'wamid.'.$id],'button'=>['payload'=>$buttons[$id][$action]]];
+        $value=['metadata'=>['phone_number_id'=>'123'],'messages'=>[$m]];
+        $body=['object'=>'whatsapp_business_account','entry'=>[['changes'=>[['value'=>$value]]]]];
+        $raw=json_encode($body);
+        $hook->authenticate($raw,'sha256='.hash_hmac('sha256',$raw,$opts['META_APP_SECRET']));
+        check($hook->receive($body)[0]===200);
+    };
+    $put=fn($id,$state)=>$api->dispatch('PUT','/api/website-orders/'.$id,[],['orderStatus'=>$state],$admin);
+    $track=fn($id)=>$api->dispatch('POST','/api/website-orders/public/status',[],['tracking'=>$tracks[$id]])[1]['data'];
+    $initial=$db->records['websiteorders'];
+    $db->events=[];
+    foreach ([['from'=>'919000000011'],['context'=>[]],['context'=>['id'=>'wamid.'.$b]],
+        ['button'=>['payload'=>$buttons[$b][1]]],['button'=>['text'=>$buttons[$a][1]]],
+        ['button'=>['payload'=>'qa-130-no-action-1']],['button'=>['text'=>'Out for Delivery']],
+        ['timestamp'=>time()-1800]] as $i=>$bad) $click($a,1,'bad'.$i,$bad);
+    check(!$db->events&&$initial===$db->records['websiteorders']);
+    $click($a,2,'early');
+    check($read($a)['orderStatus']==='Confirmed'&&str_contains(end($db->events)['message'],'No change'));
+    $click($a,1,'dispatch');
+    check($track($a)['orderStatus']==='Out for Delivery'&&$initial[$b]===$read($b)&&$initial[$c]===$read($c));
+    $saved=$db->events;
+    $click($a,2,'early');
+    $click($a,1,'dispatch');
+    check($db->events===$saved&&$read($a)['orderStatus']==='Out for Delivery');
+    $click($a,1,'again');
+    rejected(fn()=>$put($b,'Delivered'),409);
+    $put($b,'Out for Delivery');
+    $click($a,2,'done',['type'=>'interactive','interactive'=>['button_reply'=>['id'=>$buttons[$a][2]]]]);
+    $click($a,2,'done-again');
+    check($track($b)['orderStatus']==='Out for Delivery'&&$initial[$c]===$read($c));
+    $put($b,'Delivered');
+    rejected(fn()=>$put($b,'Delivered'),409);
+    $click($c,1,'third');
+    $put($c,'Delivered');
+    $customers=$replies=0;
+    foreach ($db->events as $p) {
+        $id=$p['documentId'];
+        $o=$read($id);
+        if ($p['kind']==='website-action-reply') {
+            check($engine->replyEligible($p)&&$p['to']==='919000000001'&&str_contains($p['message'],$id));
+            $replies++;
+            continue;
+        }
+        check($engine->eligible($p)&&$p['to']===$o['mobileNumber']&&$p['languageCode']==='en_GB');
+        check($p['templateName']===($p['notice']==='out'?'om_tiffin_out_for_delivery':'om_tiffin_delivered'));
+        check(array_column($p['components'][0]['parameters'],'text')===[$o['customerName'],$o['quote']['meal'],$today]);
+        $customers++;
+    }
+    check($customers===6&&$replies===6);
+    foreach ($ids as $id) {
+        $o=$api->dispatch('GET','/api/website-orders/'.$id,[],[],$admin)[1]['data'];
+        check($o['orderStatus']==='Delivered'&&$track($id)['orderStatus']==='Delivered');
+        check(abs(time()-strtotime($o['deliveredAt']))<10&&end($o['history'])['at']===$o['deliveredAt']);
+        check(isset($db->events["web:$id:out"],$db->events["web:$id:delivered"]));
+    }
+    require_once dirname(__DIR__).'/outbox.php';
+    $opts['migration']+=['workersEnabled'=>true,'externalMessagesEnabled'=>true];
+    $calls=[];
+    $worker=new OMT\OutboxWorker($db,$opts,function($p)use(&$calls,$a,$b,$c){
+        $key=$p['documentId'].':'.($p['notice']??'reply');
+        $calls[$key]=($calls[$key]??0)+1;
+        if ($key==="$a:delivered"&&$calls[$key]===1) return ['status'=>'failed','httpStatus'=>429];
+        if ($key==="$b:delivered") return ['status'=>'failed','httpStatus'=>400];
+        if ($key==="$c:delivered") throw new RuntimeException('Ambiguous network result');
+        return ['status'=>'accepted','messageId'=>'mock-'.$key];
+    });
+    $keys=array_keys($db->events);
+    $results=$worker->runApproved($keys);
+    check($results["web:$a:delivered"]==='retry_pending'&&$results["web:$b:delivered"]==='failed');
+    check($results["web:$c:delivered"]==='unknown'&&$results["web:$a:out"]==='accepted');
+    check($worker->runApproved($keys)["web:$a:delivered"]==='accepted');
+    check(array_unique(array_values($worker->runApproved($keys)))===['not-claimed']);
+    check($calls["$a:delivered"]===2&&$calls["$b:delivered"]===1&&$calls["$c:delivered"]===1);
+    echo "PASS isolated worker acceptance, throttling retry, terminal failure and ambiguous outcome without resend.\n";
+    echo "PASS three concurrent website orders, signed replies, replay, strict transitions, isolated targets, admin and guest tracking.\n";
+})();
 $late=clone $s;
 check($capture(new OMT\WebsiteFulfillment($late,$opts,$now->modify('+11 minutes')))[1]['data']['review']&&!$late->events);
 $capture($engine);
@@ -198,14 +315,14 @@ $tomorrow->assign($oid,['employee'=>$cid],'fixture');
 check(count($tomorrow->assigned($cid)[1]['data'])===1&&!$tomorrow->assigned($id)[1]['data']);
 rejected(fn()=>$writeRouter->dispatch('PUT','/api/website-orders/'.$oid.'/assignment'),401);
 $reply=fn($i)=>$adminPayload['components'][$i]['parameters'][0]['payload'];
-$tomorrow->button($guest['phone'],'wamid.fixture',$reply(2));
-$tomorrow->button('919000000001','wrong',$reply(2));
+$tomorrow->button($guest['phone'],'wamid.fixture',$reply(2),'event0',$now->modify('+1 day')->getTimestamp());
+$tomorrow->button('919000000001','wrong',$reply(2),'event1',$now->modify('+1 day')->getTimestamp());
 check($read()['orderStatus']==='Confirmed');
-$tomorrow->button('919000000001','wamid.fixture',$reply(1));
+$tomorrow->button('919000000001','wamid.fixture',$reply(1),'event2',$now->modify('+1 day')->getTimestamp());
 check($read()['orderStatus']==='Out for Delivery');
-$tomorrow->button('919000000001','wamid.fixture',$reply(2));
-$tomorrow->button('919000000001','wamid.fixture',$reply(2));
-check($read()['orderStatus']==='Delivered'&&count($s->events)===4&&$s->events["web:$oid:delivered"]['templateName']==='om_tiffin_delivered');
+$tomorrow->button('919000000001','wamid.fixture',$reply(2),'event3',$now->modify('+1 day')->getTimestamp());
+$tomorrow->button('919000000001','wamid.fixture',$reply(2),'event3',$now->modify('+1 day')->getTimestamp());
+check($read()['orderStatus']==='Delivered'&&count($s->events)===6&&$s->events["web:$oid:delivered"]['templateName']==='om_tiffin_delivered');
 rejected(fn()=>$writeRouter->dispatch('DELETE','/api/website-orders/'.$oid,[],[],$admin),409);
 check(!$tomorrow->assigned($cid)[1]['data']);
 $clean=new RouterMemoryStore();

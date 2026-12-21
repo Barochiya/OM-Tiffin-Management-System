@@ -243,7 +243,7 @@ final class WebsiteFulfillment {
         $payload=$this->payload($o,$kind);
         $o['notices'][$kind]=['status'=>'pending'];
         if ($kind==='admin') foreach (array_slice($payload['components'],1) as $button) {
-            $o['actions'][]=hash('sha256',$button['parameters'][0]['payload']);
+            $o['actions'][$button['index']]=hash('sha256',$button['parameters'][0]['payload']);
         }
         $this->store->queue('web:'.$o['_id'].':'.$kind,$payload);
     }
@@ -253,12 +253,33 @@ final class WebsiteFulfillment {
             &&$o['orderStatus']!=='Cancelled'&&($o['notices'][$payload['notice']]['status']??null)==='pending'
             && !empty($payload['to']) && ($payload['notice']==='admin'?$this->admin()=== $payload['to']:($o['consent']&&$o['mobileNumber']===$payload['to']));
     }
-    public function button(string $sender,string $context,string $button):void {
+    public function button(string $sender,string $context,string $button,string $provider,int $sent):void {
         if (!$this->admin()||$sender!==$this->admin()||!preg_match('/^web:([0-9a-f]{24}):(out|delivered):[a-f0-9]{32}$/D',$button,$m)) return;
-        $o=$this->store->get('websiteorders',$m[1]);
-        if (!$context||($o['notices']['admin']['messageId']??null)!==$context||!in_array(hash('sha256',$button),$o['actions']??[],true)) return;
-        try { $this->transition($m[1],$m[2]==='out'?'Out for Delivery':'Delivered','whatsapp'); }
-        catch (HttpError $e) { if ($e->status!==409) throw $e; }
+        // Webhook::receive holds the same business lock as the admin route.
+        $id=$m[1];
+        $o=$this->store->get('websiteorders',$id);
+        $index=$m[2]==='out'?0:1;
+        $key=hash('sha256',$provider);
+        $age=$this->now()->getTimestamp()-$sent;
+        if (!$context || !$provider || $age>900 || $age< -60 || ($o['channel']??'')!=='web-prepaid'
+            || ($o['notices']['admin']['messageId']??null)!==$context
+            || ($o['actions'][$index]??null)!==hash('sha256',$button) || isset($o['deliveryReplies'][$key])) return;
+        $next=$index===0?'Out for Delivery':'Delivered';
+        $error=$this->deliveryError($o,$next);
+        if (!$error) $o=$this->transition($id,$next,'whatsapp')[1]['data'];
+        $message='Order '.$id.' - '.($error?'No change. '.$error:'Updated to '.$next.'.');
+        $o['deliveryReplies'][$key]=$sent;
+        $this->store->put('websiteorders',$o);
+        $this->store->queue('web:'.$id.':reply:'.$key,[
+            'kind'=>'website-action-reply','documentId'=>$id,'to'=>$sender,'message'=>$message,
+            'context'=>$context,'callback'=>$key,'expires'=>$sent+900
+        ]);
+    }
+    public function replyEligible(array $payload):bool {
+        $o=$this->store->get('websiteorders',$payload['documentId']);
+        return $payload['to']!=='' && $payload['to']===$this->admin() && $payload['expires']>$this->now()->getTimestamp()
+            && ($o['notices']['admin']['messageId']??null)===$payload['context']
+            && isset($o['deliveryReplies'][$payload['callback']]);
     }
     public function staff(string $date):array {
         return success(array_values(array_map(fn($e)=>only($e,['name']),$this->store->find('employees',
@@ -290,16 +311,22 @@ final class WebsiteFulfillment {
         }
         return success($rows);
     }
+    private function deliveryError(?array $o,string $next):?string {
+        if (($o['channel']??'')!=='web-prepaid'||$o['paymentStatus']!=='Paid'||empty($o['capture']['id'])
+            ||!empty($o['captureExceptions'])||in_array($o['refundStatus']??'',['Pending','Approved','Refunded'],true))
+            return 'Check payment or refund status.';
+        if ($o['serviceDate']!==$this->now()->format('Y-m-d')) return 'Delivery is only allowed on '.$o['serviceDate'].' IST.';
+        $allowed=['Confirmed'=>'Out for Delivery','Out for Delivery'=>'Delivered'][$o['orderStatus']]??null;
+        return $allowed===$next?null:'Current status is '.$o['orderStatus'].'.'.($allowed?' Next status is '.$allowed.'.':'');
+    }
     public function transition(string $id,string $next,string $actor):array {
         return $this->store->transaction(function()use($id,$next,$actor){
             $o=$this->store->get('websiteorders',$id);
-            if (($o['channel']??'')!=='web-prepaid'||$o['paymentStatus']!=='Paid'||empty($o['capture']['id'])
-                ||$o['serviceDate']!==$this->now()->format('Y-m-d')||!in_array($o['orderStatus'],['Confirmed','Out for Delivery'],true)
-                ||!in_array($next,['Out for Delivery','Delivered'],true)||$o['orderStatus']===$next)
-                throw new HttpError(409,'Order is not eligible for this delivery action.');
+            if ($error=$this->deliveryError($o,$next)) throw new HttpError(409,$error);
+            $at=$this->now()->format(DATE_ATOM);
             $o['orderStatus']=$next;
-            $o['history'][]=['status'=>$next,'at'=>$this->now()->format(DATE_ATOM),'source'=>$actor];
-            if ($next==='Delivered') $o['deliveredAt']=$this->now()->format(DATE_ATOM);
+            $o['history'][]=['status'=>$next,'at'=>$at,'source'=>$actor];
+            if ($next==='Delivered') $o['deliveredAt']=$at;
             if ($o['consent']) $this->enqueue($o,$next==='Delivered'?'delivered':'out');
             return success($this->store->put('websiteorders',$o));
         });

@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import api from '../services/api';
 
 const path='/website-orders/public';
@@ -21,6 +21,20 @@ export function OrderTracker({onStatus}){
   const [order,setOrder]=useState(null);
   const [message,setMessage]=useState('');
   const [busy,setBusy]=useState(false);
+  useEffect(()=>{
+    if(busy||!['Confirmed','Out for Delivery'].includes(order?.orderStatus))return;
+    let active=true,reading=false;
+    const timer=setInterval(async()=>{
+      if(document.hidden||reading)return;
+      reading=true;
+      try{
+        const {data}=await api.post(path+'/status',{tracking:tracking.trim()});
+        if(active&&data.data._id===order._id)setOrder(data.data);
+      }catch{/* Keep manual status checks available. */}
+      finally{reading=false;}
+    },30000);
+    return ()=>{active=false;clearInterval(timer);};
+  },[tracking,order,busy]);
   async function resume(){
     if(busy)return;
     setBusy(true);

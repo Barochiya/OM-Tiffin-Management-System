@@ -1,5 +1,6 @@
 import '../styles/order-mobile.css';
-import { getBusinessDate } from "../utils/businessDate";
+import useBooking from '../hooks/useBooking';
+import MealAvailability from '../components/MealAvailability';
 import { useEffect, useState } from "react";
 import GuestPayment, {OrderTracker} from "../components/GuestPayment";
 import { Link } from "react-router-dom";
@@ -10,58 +11,32 @@ import {
   ShoppingCart,
 } from "lucide-react";
 import { useCart } from "../context/CartContext";
-import { getWebsiteSettings } from "../services/websiteSettingsService";
 import api from "../services/api";
 export default function OrderDetails() {
   const [request,setRequest]=useState(null);
   const {
     cartItems,
-    cartTotal,
+    cartTotal,deliveryDraft,
 
   } = useCart();
-  const [settingsLoading, setSettingsLoading] = useState(true);
-  const [options,setOptions]=useState(null);
-  const [area,setArea]=useState("");
-  const [gps,setGps]=useState(null);
-  const [onlineOrdersEnabled, setOnlineOrdersEnabled] = useState(false);
-  const [orderForm, setOrderForm] = useState({
-    customerName: "",
-    mobileNumber: "",
-    email: "",
-    deliveryAddress: "",
-    orderDate: getBusinessDate(),
-    specialInstructions: "",
-  });
+  const booking=useBooking()
+  const {loading:settingsLoading,day,options,setDay}=booking
+  const [area,setArea]=useState(()=>deliveryDraft.current?.area||'')
+  const [gps,setGps]=useState(null)
+  const [orderForm,setOrderForm]=useState(()=>deliveryDraft.current?.form||{
+    customerName:'',mobileNumber:'',email:'',deliveryAddress:'',specialInstructions:''
+  })
+  const [trackingStarted,setTrackingStarted]=useState(false)
+  const onlineOrdersEnabled=options?.enabled
   const [orderSubmitting, setOrderSubmitting] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
   const [paid, setPaid] = useState(false);
   const [orderError, setOrderError] = useState("");
   const [placedOrderItems, setPlacedOrderItems] = useState([]);
   const [placedOrderTotal, setPlacedOrderTotal] = useState(0);
-  useEffect(() => {
-    const loadWebsiteSettings = async () => {
-      try {
-        const response = await getWebsiteSettings();
-        if (response?.success && response?.data) {
-          if(response.data.onlineOrdersEnabled===true){
-            const {data}=await api.get('/website-orders/public/options');
-            setOptions(data.data);
-            setOrderForm(prev=>({...prev,orderDate:data.data.today||prev.orderDate}));
-          }
-          setOnlineOrdersEnabled(
-            response.data.onlineOrdersEnabled === true
-          );
-        }
-      } catch (error) {
-        console.error("Order Details Settings Error:", error);
-        setOnlineOrdersEnabled(false);
-      } finally {
-        setSettingsLoading(false);
-      }
-    };
-    loadWebsiteSettings();
-  }, []);
-
+  useEffect(()=>{
+    deliveryDraft.current=paid?null:{area,form:orderForm}
+  },[area,orderForm,deliveryDraft,paid])
   const fetchLocation=()=>{
     setOrderError("");
     setGps(null);
@@ -87,7 +62,7 @@ export default function OrderDetails() {
     const mobileNumber = orderForm.mobileNumber.trim();
 
     const deliveryAddress = orderForm.deliveryAddress.trim();
-    const orderDate = orderForm.orderDate;
+    const orderDate = day;
 
     if (!customerName) {
       setOrderError("Please enter customer name.");
@@ -148,7 +123,15 @@ export default function OrderDetails() {
       </div>
     );
   }
-  if (!onlineOrdersEnabled) {
+  if (!trackingStarted&&cartItems.length&&(booking.problem||(request&&request.version!==options?.version))) {
+    return <main className="mx-auto max-w-3xl p-5">
+      <p role="alert" className="mb-3 rounded-xl bg-amber-50 p-4">{booking.problem||'Delivery settings changed. Review your quote again.'}</p>
+      <MealAvailability booking={{...booking,setDay:d=>{setDay(d);setRequest(null);setOrderMessage('');setOrderError('')}}}/>
+      {request&&<button className="mr-5 underline" onClick={()=>{setRequest(null);setOrderMessage('')}}>Review delivery details</button>}
+      <Link className="underline" to="/menu">Back to Menu</Link><OrderTracker/>
+    </main>
+  }
+  if (!onlineOrdersEnabled&&!trackingStarted) {
     return <OrderTracker/>;
   }
   if (!cartItems.length && !orderMessage) {
@@ -215,13 +198,14 @@ export default function OrderDetails() {
                 <div className="min-w-0 break-words font-semibold">
                   {orderMessage}
                   {!paid && (options.accepting?' Verify your mobile to continue.':' Quote only. Checkout is unavailable. No order or payment was created.')}
-                  <p className="mt-2">{options.areas.find(a=>a.id===area)?.name} &middot; {request.deliveryAddress}</p>
+                  <p className="mt-2">{options?.areas?.find(a=>a.id===area)?.name} &middot; {request.deliveryAddress}</p>
                   <p>GPS captured for delivery &middot; {placedOrderItems.reduce((n,i)=>n+(i.extra?0:i.quantity),0)} tiffins</p>
                   <button type="button" className="block underline" onClick={()=>{setPaid(false);setOrderMessage("");}}>Edit details</button>
                 </div>
               </div>
             )}
-            {orderMessage&&options?.accepting&&request&&<GuestPayment request={request} policy={options.policyText} paid={paid} onPaidChange={setPaid}/>}
+            {orderMessage&&(trackingStarted||options?.accepting)&&request&&<GuestPayment onTracking={()=>setTrackingStarted(true)} request={request} policy={options?.policyText} paid={paid} onPaidChange={setPaid}/>}
+            {orderMessage&&!trackingStarted&&<button type="button" className="mt-4 underline" onClick={()=>{setRequest(null);setOrderMessage('');booking.refresh()}}>Review delivery details or change date</button>}
             {orderError && (
               <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-4 font-semibold text-red-700">
                 {orderError}
@@ -304,13 +288,8 @@ export default function OrderDetails() {
                     <input min={options?.today} max={options?.tomorrow}
                       id="website-order-date"
                       type="date"
-                      value={orderForm.orderDate}
-                      onChange={(event) =>
-                        setOrderForm((prev) => ({
-                          ...prev,
-                          orderDate: event.target.value,
-                        }))
-                      }
+                      value={day}
+                      onChange={event=>{if(event.target.value)setDay(event.target.value)}}
                       className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
@@ -369,7 +348,7 @@ export default function OrderDetails() {
                   <button
                     type="button"
                     onClick={handleOrderSubmit}
-                    disabled={orderSubmitting||!located}
+                    disabled={orderSubmitting||!located||!!booking.problem}
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-800 px-7 py-3.5 font-black text-white shadow-lg transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {orderSubmitting && (

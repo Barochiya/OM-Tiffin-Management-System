@@ -1,45 +1,16 @@
 import '../styles/order-mobile.css';
 import RecommendedExtras from "../components/RecommendedExtras";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useCart } from "../context/CartContext";
-import {getWebsiteSettings} from "../services/websiteSettingsService";
-import { getPublicMenuItems } from "../services/websiteMenuService";
-import useVisibleRefresh from "../hooks/useVisibleRefresh";
+import useBooking from '../hooks/useBooking'
+import MealAvailability,{MenuButton} from '../components/MealAvailability'
 export default function Menu() {
   const { addToCart, cartItems } = useCart();
-  const [enabled,setEnabled]=useState(false);
-  const [menuItems, setMenuItems] = useState([]);
-  const [selectedMealType, setSelectedMealType] = useState("All");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const pending = useRef(false);
-  const loadMenu = async () => {
-    if (pending.current) return;
-    pending.current = true;
-    try {
-      // Keep the last successful menu mounted during polling and focus refreshes.
-      if (error) setLoading(true);
-      const [response,settings]=await Promise.all([getPublicMenuItems(),getWebsiteSettings().catch(()=>null)]);
-      if (!response?.success || !Array.isArray(response.data)) {
-        throw new Error(response?.message || "Unable to load menu.");
-      }
-      setEnabled(settings?.data?.onlineOrdersEnabled===true);
-      setMenuItems(response.data);
-      setError("");
-    } catch (err) {
-      setEnabled(false);
-      if (menuItems.length) return;
-      setError(
-        err?.response?.data?.message ||
-          err?.message ||
-          "Unable to load menu. Please try again."
-      );
-    } finally {
-      pending.current = false;
-      setLoading(false);
-    }
-  };
-  useVisibleRefresh(loadMenu, 60000);
+  const booking=useBooking()
+  const {menu:menuItems,loading,refresh:loadMenu,options}=booking
+  const error=!menuItems.length&&booking.failure
+  const enabled=options?.enabled
+  const [selectedMealType,setSelectedMealType]=useState('All')
   const mealTypes = useMemo(() => {
     const types = menuItems
       .flatMap((item) => item?.mealType==="Both"?["Lunch","Dinner"]:[item?.mealType])
@@ -68,7 +39,7 @@ export default function Menu() {
             Explore the available OM Tiffin Service menu.
           </p>
         </div>
-        {enabled && <RecommendedExtras menu={menuItems}/>}
+        <MealAvailability booking={booking}/>{enabled && <RecommendedExtras booking={booking}/>}
         {/* Meal Type Filter */}
         {!loading && !error && menuItems.length > 0 && (
           <div className="mt-10 flex flex-wrap justify-center gap-3">
@@ -169,13 +140,7 @@ export default function Menu() {
                   </p>
                 )}
                 {enabled?<div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-                  {(item.mealType==="Both"?["Lunch","Dinner"]:[item.mealType]).map(meal=><button
-                    key={meal} type="button"
-                    onClick={() => addToCart(item, meal)}
-                    className="inline-flex flex-1 items-center justify-center rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.98]"
-                  >
-                    Add to Cart {item.mealType==="Both"?meal:""}
-                  </button>)}
+                  {(item.mealType==="Both"?["Lunch","Dinner"]:[item.mealType]).filter(meal=>selectedMealType==='All'||meal===selectedMealType).map(meal=><MenuButton key={meal} meal={meal} item={item} blocked={booking.blocked} add={addToCart}/>)}
                   {(() => {
                     const cartItem = cartItems.find(
                       (cartEntry) =>

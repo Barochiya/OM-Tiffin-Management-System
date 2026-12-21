@@ -13,7 +13,6 @@ import {
 import logo from "../assets/logo-public.webp";
 import { getPublicMenuItems } from "../services/websiteMenuService";
 import { getPublicReviews } from "../services/websiteReviewService";
-import { useCart } from "../context/CartContext";
 import useVisibleRefresh from "../hooks/useVisibleRefresh";
 
 const ReviewLanding = lazy(() => import("./ReviewLanding"));
@@ -92,7 +91,6 @@ const faqs = [
 
 function HomeContent() {
   const [openFaq, setOpenFaq] = useState(null);
-  const { addToCart } = useCart();
   const settings = useOutletContext();
   const [menuItems, setMenuItems] = useState([]);
   const [menuLoading, setMenuLoading] = useState(true);
@@ -407,16 +405,12 @@ function HomeContent() {
                                 </div>
                                 <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
                                   <span className="text-xs font-bold uppercase tracking-wide text-green-700">
-                                    Available
+                                    {item.mealType}
                                   </span>
                                   {settings.onlineOrdersEnabled ? (
-  <button
-    type="button"
-    onClick={() => addToCart(item, "Lunch")}
+  <Link to="/menu"
     className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-black text-white transition hover:bg-blue-700"
-  >
-    Add to Cart
-  </button>
+  >Check availability</Link>
 ) : (
   <a
     href="#contact"
@@ -492,16 +486,12 @@ function HomeContent() {
                                 </div>
                                 <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
                                   <span className="text-xs font-bold uppercase tracking-wide text-green-700">
-                                    Available
+                                    {item.mealType}
                                   </span>
                                   {settings.onlineOrdersEnabled ? (
-  <button
-    type="button"
-    onClick={() => addToCart(item, "Dinner")}
+  <Link to="/menu"
     className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-black text-white transition hover:bg-blue-700"
-  >
-    Add to Cart
-  </button>
+  >Check availability</Link>
 ) : (
   <a
     href="#contact"

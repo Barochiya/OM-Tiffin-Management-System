@@ -132,7 +132,76 @@ final class WebsiteCheckout {
         ksort($items);
         return $items;
     }
+    private function window(array $config,string $day,int $lead,string $meal):?array {
+        foreach ($config['windows'] as $w) {
+            if ($w['lead']!==$lead||$w['meal']!==$meal) continue;
+            foreach ($config['exceptions']??[] as $row) {
+                if ($row['date']===$day&&$row['meal']===$meal) $w['capacity']=$row['capacity'];
+            }
+            return $w;
+        }
+        return null;
+    }
+    private function counts(array $order,string $day):bool {
+        if (($order['serviceDate']??substr($order['orderDate']??'',0,10))!==$day||($order['orderStatus']??'')==='Cancelled') return false;
+        if (($order['channel']??'')!=='web-prepaid') return true;
+        return $order['orderStatus']!=='Payment Review' && (($order['paymentStatus']??'')==='Paid'
+            || ($order['orderStatus']==='Pending' && ($order['expires']??0)>$this->now()->getTimestamp()));
+    }
+    private static function units(array $order,string $meal):int {
+        $used=0;
+        foreach ($order['items']??[] as $line) if (empty($line['extra']) && ($line['mealType']??'')===$meal) $used+=(int)$line['quantity'];
+        return $used;
+    }
+    private function state(?array $w,bool $holiday,int $remaining):string {
+        if ($holiday || ($w && !$w['capacity'])) return 'closed';
+        if (!$w) return 'unscheduled';
+        $time=$this->now()->format('H:i');
+        if ($time>=$w['cutoff']) return 'cutoff';
+        if (!$remaining) return 'sold';
+        return $time<$w['open']?'early':'open';
+    }
+    public function availability(array $status):array {
+        $config=$this->config();
+        $orders=$this->store->all('websiteorders');
+        $menu=$this->store->all('websitemenus');
+        $result=[];
+        foreach ([$status['today'],$status['tomorrow']] as $lead=>$day) {
+            foreach (['Lunch','Dinner'] as $meal) {
+                $w=$this->window($config,$day,$lead,$meal);
+                $remaining=$w['capacity']??0;
+                foreach ($orders as $order) if ($this->counts($order,$day)) $remaining-=self::units($order,$meal);
+                $remaining=max(0,$remaining);
+                $state=$this->state($w,in_array($day,$config['holidays'],true),$remaining);
+                if (in_array($state,['early','open'],true)) {
+                    $minimum=null;
+                    foreach ($menu as $m) {
+                        if (($m['itemKind']??'tiffin')==='extra'||empty($m['isAvailable'])||!empty($m['archivedAt'])||!($m['active']??true)
+                            ||!in_array($m['mealType'],[$meal,'Both'],true)||(!empty($m['validFrom'])&&$day<$m['validFrom'])
+                            ||(!empty($m['validUntil'])&&$day>$m['validUntil'])) continue;
+                        $minimum=min($minimum??PHP_INT_MAX,$m['minQty']??1);
+                    }
+                    if ($minimum===null) $state='noMenu';
+                    elseif ($minimum>$remaining) $state='sold';
+                }
+                $result[$day][$meal]=['state'=>$state,'remaining'=>$remaining]+array_intersect_key($w??[],array_flip(['open','cutoff','from','by']));
+            }
+        }
+        return ['availability'=>$result,'serverTime'=>$this->now()->format(DATE_ATOM)];
+    }
+    public function verifyReservation(array $order):void {
+        $q=$order['quote'];
+        $body=['version'=>$q['version'],'area'=>$q['area'],'orderDate'=>$q['date'],'deliveryAddress'=>$order['deliveryAddress'],
+            'specialInstructions'=>$order['specialInstructions']??'','gps'=>$order['gps'],
+            'items'=>array_map(fn($line)=>['menuItemId'=>$line['id'],'mealType'=>$line['mealType'],'quantity'=>$line['quantity']],$q['items'])];
+        $checked=$this->calculate($body,$order['mobileNumber'],$pending,$order['_id'])[1]['data'];
+        if ($checked['digest']!==$q['digest']||($pending['_id']??null)!==$order['_id']||$order['expires']<=$this->now()->getTimestamp())
+            throw new HttpError(409,'Reservation changed or expired. Review the cart again.');
+    }
     public function quote(array $body,?string $verifiedPhone=null,?array &$pending=null):array {
+        return $this->calculate($body,$verifiedPhone,$pending,null);
+    }
+    private function calculate(array $body,?string $verifiedPhone,?array &$pending,?string $reservation):array {
         $pending=null;
         $config=$this->config();
         $status=$this->settings(false)[1]['data'];
@@ -152,7 +221,7 @@ final class WebsiteCheckout {
         self::ensure(is_int($gps['timestamp']??null),'Retry location.');
         $age=$this->now()->getTimestamp()-($gps['timestamp']??0);
         $accuracy=$gps['accuracy']??null;
-        self::ensure((is_float($accuracy)||is_int($accuracy))&&is_finite($accuracy)&&$accuracy>0&&$age>=0&&$age<=300,'Capture a fresh GPS location and retry.');
+        self::ensure((is_float($accuracy)||is_int($accuracy))&&is_finite($accuracy)&&$accuracy>0&&$age>=0&&($reservation!==null||$age<=300),'Capture a fresh GPS location and retry.');
         $seen=[];$lines=[];$quantity=$subtotal=0;$meal=null;
         self::ensure(is_array($body['items']??null)&&count($body['items'])<=50,'Check cart items.');
         foreach($body['items'] as $item){
@@ -160,7 +229,7 @@ final class WebsiteCheckout {
             self::ensure(is_string($id)&&preg_match('/^[a-f0-9]{24}$/D',$id)===1,'Invalid item.');
             $menu=$this->store->get('websitemenus',$id);
             $meal??=$item['mealType']??null;
-            self::ensure(($menu['active']??true)&&!empty($menu['isAvailable'])&&in_array($meal,['Lunch','Dinner'],true)&&($item['mealType']??null)===$meal
+            self::ensure(empty($menu['archivedAt'])&&($menu['active']??true)&&!empty($menu['isAvailable'])&&in_array($meal,['Lunch','Dinner'],true)&&($item['mealType']??null)===$meal
                 &&in_array($menu['mealType'],[$meal,'Both'],true),'Choose available items for one meal.');
             $qty=self::integer($item['quantity']??null,1);
             self::ensure(!isset($seen[$id]) && $qty>=($menu['minQty']??1) && $qty<=($menu['maxQty']??100000000),'Check item quantity limits.');
@@ -174,25 +243,19 @@ final class WebsiteCheckout {
         }
         self::ensure($quantity>0,'Choose a tiffin before adding extras.');
         self::ensure($subtotal>=$area['minimumPaise'],'Minimum item subtotal is INR '.number_format($area['minimumPaise']/100,2).'.');
-        $time=$this->now()->format('H:i');
-        foreach($config['windows'] as $w) {
-            if ($w['lead']!==$lead||$w['meal']!==$meal) continue;
-            if ($time<$w['open']) throw new HttpError(409,'Booking opens at '.$w['open'].' IST.');
-            if ($time>=$w['cutoff']) throw new HttpError(409,'Booking cutoff reached for this meal.');
-            foreach ($config['exceptions']??[] as $row) {
-                if ($row['date']===$day&&$row['meal']===$meal) $w['capacity']=$row['capacity'];
-            }
-            self::ensure($w['capacity']>0,'Meal closed for this date.');
+        $w=$this->window($config,$day,$lead,$meal);
+        if ($w) {
+            $state=$this->state($w,false,$w['capacity']);
+            if ($state==='early') throw new HttpError(409,'Booking opens at '.$w['open'].' IST.');
+            if ($state==='cutoff') throw new HttpError(409,'Booking closed at '.$w['cutoff'].' IST for '.$meal.' on '.$day.'.');
+            self::ensure($state==='open','Meal closed for this date.');
             $phone=$verifiedPhone??(is_string($body['mobileNumber']??null)?'91'.$body['mobileNumber']:'');
             $normalize=static fn($s)=>is_string($s)?strtolower(trim(preg_replace('/\s+/',' ',$s))):null;
             $used=0;
             foreach($this->store->all('websiteorders') as $order) {
-                if (($order['channel']??'')==='web-prepaid' && $order['orderStatus']==='Payment Review') continue;
-                if (($order['channel']??'')==='web-prepaid' && ($order['paymentStatus']??'')!=='Paid'
-                    && (($order['expires']??0)<=$this->now()->getTimestamp() || $order['orderStatus']!=='Pending')) continue;
-                if (($order['serviceDate']??substr($order['orderDate']??'',0,10))!==$day||($order['orderStatus']??'')==='Cancelled') continue;
+                if (!$this->counts($order,$day)) continue;
                 $prior=$order['quote']??[];
-                if (!$pending && ($order['channel']??'')==='web-prepaid' && $order['orderStatus']==='Pending'
+                if (!$pending && (!$reservation||$order['_id']===$reservation) && ($order['channel']??'')==='web-prepaid' && $order['orderStatus']==='Pending'
                     && !isset($order['capture']) && ($order['paymentStatus']??'')!=='Paid'
                     && $order['expires']>$this->now()->getTimestamp() && $order['mobileNumber']===$phone
                     && ($prior['meal']??null)===$meal && $prior['area']===$area['id']
@@ -204,7 +267,7 @@ final class WebsiteCheckout {
                     $pending=$order;
                     continue;
                 }
-                foreach($order['items']??[] as $line) if (empty($line['extra']) && ($line['mealType']??'')===$meal) $used+=(int)$line['quantity'];
+                $used+=self::units($order,$meal);
             }
             self::ensure($used+$quantity<=$w['capacity'],$used>=$w['capacity']?'Sold out for this meal.':'Insufficient meal capacity.');
             $fee=$area['freeAbovePaise']!==null&&$subtotal>=$area['freeAbovePaise']?0:$area['feePaise'];

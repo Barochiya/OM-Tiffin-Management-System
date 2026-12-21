@@ -221,3 +221,5 @@ export const getCustomerRanking = async (params = {}) => {
   const response = await customerApi.get("/customer-portal/ranking", { params });
   return response.data;
 };
+
+export {customerApi};

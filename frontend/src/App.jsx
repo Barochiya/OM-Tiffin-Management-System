@@ -19,6 +19,7 @@ const Login = lazy(() => import("./pages/Login"));
 const EmployeePortal = lazy(() => import('./pages/EmployeePortal'));
 const CustomerLogin = lazy(() => import("./pages/CustomerLogin"));
 const CustomerAccountSetup = lazy(() => import("./pages/CustomerAccountSetup"));
+const MyWebsiteOrders = lazy(()=>import('./pages/MyWebsiteOrders'))
 const CustomerDashboard = lazy(() => import("./pages/CustomerDashboard"));
 const CustomerProfile = lazy(() => import("./pages/CustomerProfile"));
 const CustomerBillHistory = lazy(() => import("./pages/CustomerBillHistory"));
@@ -107,6 +108,7 @@ export default function App() {
        />
       <Route element={<CustomerProtectedRoute />}>
         <Route element={<CustomerLayout />}>
+          <Route path="/customer/orders" element={<MyWebsiteOrders/>}/>
           <Route
             path="/customer/dashboard"
             element={<CustomerDashboard />}

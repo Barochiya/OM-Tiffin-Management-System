@@ -10,7 +10,7 @@ const ranges = { today: "Today", yesterday: "Yesterday", week: "This week", mont
 const methods = { upi: "UPI", card: "Card", netbanking: "Net banking", wallet: "Wallet", emi: "EMI", paylater: "Pay later" };
 const statuses = { captured: "Captured", authorized: "Authorized", pending: "Pending", failed: "Failed", disputed: "Disputed", settled: "Provider settled", pending_settlement: "Pending settlement", review_required: "Requires review" };
 const refundStatuses = { none: "No refunds recorded", pending: "Pending", processed: "Processed", failed: "Failed", mixed: "Mixed", verification_pending: "Verification pending" };
-const purposes = { wallet: "Wallet recharge", bill: "Bill payment" };
+const purposes = { wallet: "Wallet recharge", bill: "Bill payment", website:"Website orders" };
 const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const date = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 const rupees = paise => paise == null ? null : paise / 100;
@@ -20,7 +20,7 @@ const label = value => value ? String(value).replaceAll("_", " ").replace(/^./, 
 const field = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 const button = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-blue-900 hover:bg-blue-50 disabled:opacity-50";
 const metrics = [
-  ["Total online collection", "grossPaise"], ["Wallet recharge", "walletPaise"], ["Bill payments", "billPaise"],
+  ["Total online collection", "grossPaise"], ["Wallet recharge", "walletPaise"], ["Bill payments", "billPaise"], ["Website orders","websitePaise"],
   ["Successful payments", "successful"], ["Pending payments", "pending"], ["Failed payments", "failed"],
   ["Gateway fees before GST", "feeExcludingTaxPaise", "taxUnknown"], ["GST on fees", "taxPaise", "taxUnknown"],
   ["Gateway fees including GST", "feePaise", "feeUnknown"], ["Payment-reported refunds", "refundedPaise"],
@@ -40,7 +40,7 @@ function Select({ name, value, options, onChange, placeholder }) {
 
 function PaymentDetails({ type, data }) {
   return <section className="grid gap-3 text-sm sm:grid-cols-2">
-    {Object.entries(data).filter(([key]) => !["failureNotification", "refunds", "refundStates", ...(type === "transaction" ? ["status"] : [])].includes(key)).map(([key, value]) => <div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3">
+    {Object.entries(data).filter(([key]) => !["websiteSale","failureNotification", "refunds", "refundStates", ...(type === "transaction" ? ["status"] : [])].includes(key)).map(([key, value]) => <div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3">
       <p className="text-xs font-medium text-slate-600">{label(key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/Paise$/, "").trim())}</p>
       <p className="mt-1 break-words font-semibold text-slate-900">{
         key.endsWith("Paise") ? amount(value) : Array.isArray(value) ? value.length
@@ -48,6 +48,9 @@ function PaymentDetails({ type, data }) {
           : value == null ? "Unavailable" : /Date$|At$/.test(key) && typeof value === "number" ? when(value) : String(value)
       }</p>
     </div>)}
+    {data.websiteSale&&<div className="rounded-xl bg-emerald-50 p-3 sm:col-span-2">
+      Food {amount(data.websiteSale.subtotalPaise)} · Delivery {amount(data.websiteSale.feePaise)} · Coupon {amount(data.websiteSale.promotion?.discount||0)} · Rewards {amount(data.websiteSale.promotion?.redeemed||0)}
+    </div>}
     {data.refunds?.length > 0 && <div className="sm:col-span-2">
       <h3 className="font-semibold text-slate-900">Verified refunds</h3>
       <ul className="mt-2 space-y-2">{data.refunds.map(refund => <li key={refund.id} className="break-words rounded-lg bg-slate-50 p-3">
@@ -102,11 +105,11 @@ function sheets(report, filters, excel = false) {
       ...metrics.map(([title, key, unknown]) => [key.endsWith("Paise") ? title + " (INR)" : title, key.endsWith("Paise") ? rupees(report.summary[key]) : report.summary[key],
         unknown ? report.summary[unknown] + " unavailable" : ""])],
     Transactions: [["Date (IST)", "Customer", "Customer ID", "Purpose", "Reference", "Bill", "Attempted (INR)", "Captured (INR)", "Fees excl GST (INR)", "GST (INR)", "Fee incl GST (INR)",
-      "Payment-reported refunds (INR)", "Processed refunds (INR)", "Expected net (INR)", "Method", "Payment status", "Refund status", "Allocation", "Provider settlement", "Payment ID", "Order ID", "Link ID", "Masked reference", "Failure reason"],
+      "Payment-reported refunds (INR)", "Processed refunds (INR)", "Expected net (INR)", "Method", "Payment status", "Refund status", "Allocation", "Provider settlement", "Payment ID", "Order ID", "Link ID", "Masked reference", "Failure reason","Food INR","Delivery INR","Coupon INR","Rewards INR"],
     ...report.transactions.map(row => [reportTime(row.paymentDate), row.customerName, row.customer, purposes[row.purpose], row.reference,
       row.billNumber, rupees(row.amountPaise), rupees(row.capturedPaise ?? (row.captured ? row.amountPaise : 0)), rupees(row.feeExcludingTaxPaise), rupees(row.taxPaise), rupees(row.feePaise),
       rupees(row.refundedPaise), rupees(row.processedRefundPaise), rupees(row.expectedNetPaise), row.method, row.paymentStatus ?? row.status, row.refundStatus, row.allocation, row.settlementStatus,
-      row.paymentId, row.orderId, row.linkId, row.referenceMasked, row.providerErrorReason])],
+      row.paymentId, row.orderId, row.linkId, row.referenceMasked, row.providerErrorReason,...(row.websiteSale?[row.websiteSale.subtotalPaise,row.websiteSale.feePaise,row.websiteSale.promotion?.discount||0,row.websiteSale.promotion?.redeemed||0].map(rupees):["","","",""])])],
     Refunds: [["Refund ID", "Payment ID", "Refund status", "Amount (INR)", "Created (IST)", "Refund reference", "Checked (IST)"],
       ...report.transactions.flatMap(row => (row.refunds ?? []).map(refund => [refund.id, row.paymentId, refund.status,
         rupees(refund.amountPaise), reportTime(refund.createdAt), refund.bankReferenceMasked, reportTime(row.refundsCheckedAt)]))],
@@ -283,6 +286,7 @@ export default function OnlinePayments() {
   }
 
   const chart = report ? [
+    { label:"Website orders",amount:rupees(report.summary.websitePaise||0) },
     { label: "Wallet", amount: rupees(report.summary.walletPaise) },
     { label: "Bill payments", amount: rupees(report.summary.billPaise) },
     { label: "Settled contribution", amount: rupees(report.summary.providerSettlementPaise) },

@@ -1,6 +1,9 @@
 ﻿import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 const CartContext = createContext(null);
 const CART_STORAGE_KEY = "om-tiffin-website-cart";
+function units(row,quantity=row.quantity){
+  return {...row,quantity,units:Array.from({length:quantity},(_,i)=>row.units?.[i]||crypto.randomUUID())}
+}
 const loadStoredCart = () => {
   if (typeof localStorage === "undefined") return [];
   try {
@@ -9,7 +12,7 @@ const loadStoredCart = () => {
       return [];
     }
     const parsedCart = JSON.parse(storedCart);
-    return Array.isArray(parsedCart) ? parsedCart.filter(r=>r&&typeof r.menuItemId==='string'&&typeof r.name==='string'&&Number.isInteger(r.quantity)&&r.quantity>0&&Number.isFinite(Number(r.price))) : [];
+    return Array.isArray(parsedCart) ? parsedCart.filter(r=>r&&typeof r.menuItemId==='string'&&typeof r.name==='string'&&Number.isInteger(r.quantity)&&r.quantity>0&&r.quantity<=10000&&Number.isFinite(Number(r.price))).map(r=>units(r)) : [];
   } catch (error) {
     console.error("Cart Load Error:", error);
     return [];
@@ -22,6 +25,7 @@ export const CartProvider = ({ children }) => {
       return /^\d{4}-\d\d-\d\d$/.test(stored)&&Number.isFinite(Date.parse(stored))?stored:''
     }catch{return ''}
   });
+  const [offer,setOffer]=useState({coupon:"",redeem:false})
   const deliveryDraft=useRef(null);
   useEffect(()=>{
     try{localStorage.setItem(CART_STORAGE_KEY+'-date',day)}catch{/* Keep the date in memory. */}
@@ -37,6 +41,32 @@ export const CartProvider = ({ children }) => {
       console.error("Cart Save Error:", error);
     }
   }, [cartItems]);
+  useEffect(()=>{
+    const sync=e=>{
+      if(e.key===CART_STORAGE_KEY)setCartItems(loadStoredCart())
+      if(e.key===CART_STORAGE_KEY+'-date')setDay(e.newValue||'')
+    }
+    window.addEventListener('storage',sync)
+    return ()=>window.removeEventListener('storage',sync)
+  },[])
+  const settle=order=>{
+    if(order.paymentStatus!=='Paid'||!order.paidAt)return
+    const key='purchased-'+order._id
+    const saved=JSON.parse(sessionStorage.getItem(key)||'null')
+    if(!saved||saved.day!==order.serviceDate)return
+    const rows=loadStoredCart().flatMap(row=>{
+      const line=order.items.find(i=>i.id===row.menuItemId&&order.meal===row.mealType)
+      const paid=saved.items.find(i=>i.menuItemId===row.menuItemId&&i.mealType===row.mealType)
+      if(!line||!paid||line.quantity!==paid.quantity)return [row]
+      const remaining=row.units.filter(id=>!paid.units.includes(id))
+      return remaining.length?[{...row,units:remaining,quantity:remaining.length}]:[]
+    })
+    localStorage.setItem(CART_STORAGE_KEY,JSON.stringify(rows))
+    setCartItems(rows)
+    deliveryDraft.current=null
+    setOffer({coupon:"",redeem:false})
+    sessionStorage.removeItem(key)
+  }
   const addToCart = (menuItem, mealType) => {
     setCartItems((currentItems) => {
       const existingItem = currentItems.find(
@@ -48,22 +78,19 @@ export const CartProvider = ({ children }) => {
         return currentItems.map((item) =>
           String(item.menuItemId) === String(menuItem._id) &&
           item.mealType === mealType
-            ? {
-                ...item,
-                quantity: Math.min(menuItem.maxQty??Number.MAX_SAFE_INTEGER,Number(item.quantity)+1),
-              }
+            ? units(item,Math.min(menuItem.maxQty??Number.MAX_SAFE_INTEGER,Number(item.quantity)+1))
             : item
         );
       }
       return [
         ...currentItems,
-        {
+        units({
           menuItemId: menuItem._id,
           name: menuItem.name,
           price: Number(menuItem.price),
           quantity: menuItem.minQty||1, minQty:menuItem.minQty, maxQty:menuItem.maxQty, extra:menuItem.itemKind==='extra',
           mealType,
-        },
+        }),
       ];
     });
   };
@@ -77,10 +104,7 @@ export const CartProvider = ({ children }) => {
       currentItems.map((item) =>
         String(item.menuItemId) === String(menuItemId) &&
         item.mealType === mealType
-          ? {
-              ...item,
-              quantity: Math.floor(nextQuantity),
-            }
+          ? units(item,Math.floor(nextQuantity))
           : item
       )
     );
@@ -94,8 +118,9 @@ export const CartProvider = ({ children }) => {
     }else setCartItems(remaining);
   }
   const clearCart = () => {
-    if(cartItems.some(i=>i.extra)&&!window.confirm('Clear all tiffins and their extras?'))return;
+    if(!window.confirm('Clear all tiffins and their extras?'))return;
     deliveryDraft.current=null;
+    setOffer({coupon:"",redeem:false});
     setCartItems([]);
   };
   const cartItemCount = useMemo(
@@ -118,7 +143,7 @@ export const CartProvider = ({ children }) => {
   );
   const value = {
       cartItems,
-      day,setDay,deliveryDraft,setCartItems,
+      offer,setOffer,day,setDay,deliveryDraft,setCartItems,settle,
       addToCart,
       updateCartQuantity,
       removeFromCart,

@@ -12,6 +12,7 @@ const groups = [
   ] },
   { title: "Payments", links: [
     ["Bills", "/customer/bills", ClipboardList],
+    ["My website orders", "/customer/orders", Utensils],
     ["Payment history", "/customer/payments", CreditCard],
   ] },
   { title: "Account", links: [

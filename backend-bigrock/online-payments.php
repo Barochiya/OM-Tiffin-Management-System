@@ -129,7 +129,7 @@ final class OnlinePayments {
             if ($search !== '') {
                 $profile = $profiles[$record['customer']];
                 $fields = [$row['customerName'], $row['customer'], (string)($profile['phone'] ?? ''), $row['billNumber'],
-                    $row['paymentId'], $row['orderId'], ...array_column($row['refunds'], 'id'), ...array_column($entries, 'settlementId'), ...array_column($entries, 'utr')];
+                    $row['reference'], $row['paymentId'], $row['orderId'], ...array_column($row['refunds'], 'id'), ...array_column($entries, 'settlementId'), ...array_column($entries, 'utr')];
                 if (!str_contains(strtolower(implode(' ', $fields)), strtolower($search))) continue;
             }
             $rows[] = $row;
@@ -230,6 +230,10 @@ final class OnlinePayments {
                         $result['providerErrors']++;
                         continue;
                     }
+                    if ($row['purpose']==='website'&&(($payment['captured']??false)!==true||!in_array($payment['status']??'', ['captured','refunded'],true))) {
+                        $result['providerErrors']++;
+                        continue;
+                    }
                     $refunds = null;
                     if (($payment['captured'] ?? false) === true || ($payment['amount_refunded'] ?? 0) > 0
                         || ($row['refundsNeedVerification'] ?? false) || !empty($row['verifiedRefunds'])) {
@@ -317,6 +321,23 @@ final class OnlinePayments {
             'paymentStatus' => $payment['status'] ?? null, 'captured' => ($payment['captured'] ?? false) === true]);
     }
 
+    private static function webIdentity(array $o):?array {
+        $p=$o['capture']??[];
+        if (($o['channel']??'')!=='web-prepaid'||($o['paymentStatus']??'')!=='Paid'
+            || !self::providerId($p['id']??'','pay')||!self::providerId($o['gatewayOrder']??'','order')
+            || ($p['order_id']??'')!==$o['gatewayOrder']||($p['amount']??0)!==($o['quote']['totalPaise']??null)) return null;
+        return ['paymentId'=>$p['id'],'orderId'=>$o['gatewayOrder'],'purpose'=>'website','reference'=>$o['_id'],
+            'customer'=>$o['_id'],'amountPaise'=>$p['amount'],'allocation'=>'allocated'];
+    }
+
+    public static function website(Store $store,array $settings,array $o,array $payment):void {
+        $config=$settings['razorpayWallet']??[];
+        $identity=self::webIdentity($o);
+        if (!$identity||empty($config['accountId'])||($config['environment']??'')!=='live'
+            ||($settings['websiteCheckout']['accountId']??'')!==$config['accountId']) return;
+        self::observe($store,$config,$identity,$payment,'allocated');
+    }
+
     private function syncTargets(array $rows, array $config): array {
         $targets = array_column($rows, null, 'paymentId');
         foreach ($this->store->all('wallettopups') as $row) {
@@ -341,6 +362,14 @@ final class OnlinePayments {
                 $targets[$id] = ['paymentId' => $id, 'orderId' => $link['orderId'], 'purpose' => 'bill', 'reference' => $link['_id'],
                     'customer' => $row['customer'], 'bill' => $row['bill'], 'linkId' => $link['linkId'],
                     'amountPaise' => Wallet::paise($row['amount']), 'allocation' => 'allocated'];
+            }
+        }
+        if (($this->settings['websiteCheckout']['accountId']??'')===$config['accountId']) {
+            foreach ($this->store->all('websiteorders') as $order) {
+                $id=self::webIdentity($order);
+                if ($id && ($order['capture']['environment']??'live')==='live'
+                    && ($order['capture']['account']??$config['accountId'])===$config['accountId'])
+                    $targets[$id['paymentId']]??=$id;
             }
         }
         return array_values($targets);
@@ -406,7 +435,10 @@ final class OnlinePayments {
 
     private function present(array $row, array $entries, array &$profiles, array &$bills): array {
         $customer = $row['customer'];
-        $profiles[$customer] ??= $this->store->get('tiffins', $customer) ?? [];
+        if ($row['purpose']==='website') {
+            $web=$this->store->get('websiteorders',$row['reference']);
+            $profiles[$customer]=['customerName'=>$web['customerName']??null,'phone'=>$web['mobileNumber']??null];
+        } else $profiles[$customer] ??= $this->store->get('tiffins', $customer) ?? [];
         $bill = $row['bill'];
         if ($bill !== null) $bills[$bill] ??= $this->store->get('bills', $bill) ?? [];
         $profile = $profiles[$customer];
@@ -423,6 +455,7 @@ final class OnlinePayments {
             0 => 'none', 1 => $refundStates[0], default => 'mixed',
         };
         return [
+            'websiteSale'=>isset($web)?only($web['quote'],['subtotalPaise','feePaise','promotion']):null,
             'id' => $row['_id'], 'paymentId' => $row['paymentId'], 'orderId' => $row['orderId'],
             'linkId' => $row['linkId'], 'purpose' => $row['purpose'], 'reference' => $row['reference'],
             'customer' => $customer, 'customerName' => $profile['customerName'] ?? null,
@@ -467,7 +500,7 @@ final class OnlinePayments {
     }
 
     private static function totals(array $rows): array {
-        $totals = ['grossPaise' => 0, 'walletPaise' => 0, 'billPaise' => 0, 'successful' => 0, 'pending' => 0,
+        $totals = ['grossPaise' => 0, 'walletPaise' => 0, 'billPaise' => 0, 'websitePaise'=>0, 'successful' => 0, 'pending' => 0,
             'failed' => 0, 'feeExcludingTaxPaise' => 0, 'taxPaise' => 0, 'feePaise' => 0, 'feeUnknown' => 0,
             'taxUnknown' => 0, 'refundedPaise' => 0, 'expectedNetPaise' => 0, 'pendingSettlementPaise' => 0,
             'pendingSettlementUnknown' => 0, 'providerSettlementPaise' => 0, 'bankVerifiedPaise' => null,
@@ -480,7 +513,7 @@ final class OnlinePayments {
             }
             $totals['successful']++;
             $totals['grossPaise'] += $row['amountPaise'];
-            $totals[$row['purpose'] === 'wallet' ? 'walletPaise' : 'billPaise'] += $row['amountPaise'];
+            $totals[$row['purpose'].'Paise'] += $row['amountPaise'];
             $totals['feePaise'] += $row['feePaise'] ?? 0;
             $totals['feeExcludingTaxPaise'] += $row['feeExcludingTaxPaise'] ?? 0;
             $totals['taxPaise'] += $row['taxPaise'] ?? 0;

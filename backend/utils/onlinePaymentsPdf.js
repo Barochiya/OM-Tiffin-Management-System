@@ -14,7 +14,7 @@ const lines = (...parts) => parts.filter(Boolean).join('\n');
 function transactionRow(row) {
   return [
     lines(time(row.paymentDate), row.customerName || 'Customer name unavailable', row.customer),
-    lines(label(row.purpose), row.billNumber || row.reference, label(row.method)),
+    lines(row.purpose==="website"?"Website order":label(row.purpose), row.billNumber || row.reference, label(row.method)),
     lines(row.paymentId, row.orderId, row.linkId, row.referenceMasked && 'Bank ref ' + row.referenceMasked),
     lines('Attempted ' + currency(row.amountPaise), 'Captured ' + currency(row.capturedPaise), 'Payment-reported refunds ' + currency(row.refundedPaise),
       'Processed refunds ' + currency(row.processedRefundPaise)),

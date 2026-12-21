@@ -255,7 +255,7 @@ export default function Cart() {
                     </div>
                   </div>
                 </div>
-                <ApplyOffers enabled={!!sessionStorage.customerToken}/>
+                <ApplyOffers rewardsEnabled={booking.options?.rewardsEnabled} enabled={!!sessionStorage.customerToken}/>
                 <button
                   type="button"
                   disabled={checking||!!booking.problem}

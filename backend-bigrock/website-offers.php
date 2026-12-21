@@ -16,6 +16,9 @@ final class WebsiteOffers {
     private function config():array {
         return $this->store->get('weboffers',self::ID)??['_id'=>self::ID,'revision'=>0,'policy'=>self::POLICY,'coupons'=>[]];
     }
+    public function enabled():bool {
+        return $this->config()['policy']['wallet'];
+    }
     private static function need(bool $ok,string $reason):void {
         if (!$ok) throw new HttpError(409,$reason);
     }
@@ -23,7 +26,12 @@ final class WebsiteOffers {
         $adjustments=[];
         foreach($this->store->all('webrewardledger') as $e)if($e['type']==='Adjustment')
             $adjustments[]=only($e,['actor','member','amount','reason','date']);
-        return success($this->config()+['draft'=>self::COUPON,'adjustments'=>sorted($adjustments,['date'=>-1])]);
+        $changes=[];
+        foreach($this->store->all('webofferaudit') as $event){
+            if(!isset($event['walletChange']))continue;
+            $changes[]=$event['walletChange']+['actor'=>$event['actor'],'revision'=>$event['snapshot']['revision']];
+        }
+        return success($this->config()+['walletHistory'=>sorted($changes,['revision'=>-1]),'draft'=>self::COUPON,'adjustments'=>sorted($adjustments,['date'=>-1])]);
     }
     private function fields(array $input,array $defaults):array {
         $out=[];
@@ -45,7 +53,11 @@ final class WebsiteOffers {
             $c=$this->config();
             self::need(($b['revision']??null)===$c['revision'],'Reload offers before editing.');
             $action=$b['action']??'';
-            if ($action==='policy') {
+            $was=$c['policy']['wallet'];
+            if ($action==='wallet') {
+                self::need(is_bool($b['enabled']??null)&&$b['enabled']!==$was,'Reload the current rewards setting.');
+                $c['policy']['wallet']=$c['policy']['cashback']=$b['enabled'];
+            } elseif ($action==='policy') {
                 $v=$this->fields($b['policy']??[],self::POLICY);
                 foreach (['rate','specialRate','limit'] as $key) self::need($v[$key]<=100,'Use 0 to 100 percent.');
                 foreach (['days','specialDays'] as $key) self::need($v[$key]>=1&&$v[$key]<=3650,'Use 1 to 3650 days.');
@@ -80,7 +92,11 @@ final class WebsiteOffers {
             }
             $this->store->prepareCollections(['weboffers','webofferaudit']);
             $c['revision']++;
-            $this->store->put('webofferaudit',['actor'=>$actor,'action'=>$action,'snapshot'=>$c],true);
+            $audit=['actor'=>$actor,'action'=>$action,'snapshot'=>$c];
+            if($was!==$c['policy']['wallet']){
+                $audit['walletChange']=['enabled'=>$c['policy']['wallet'],'at'=>$this->now()->format(DATE_ATOM)];
+            }
+            $this->store->put('webofferaudit',$audit,true);
             $this->store->put('weboffers',$c,$c['revision']===1);
             return $this->admin();
         });
@@ -147,6 +163,8 @@ final class WebsiteOffers {
             self::need(($prior['code']??'')===$code&&($prior['requested']??false)===$redeem&&($pending['member']??'')===$member
                 &&!(!empty($prior)&&!$this->held($pending)),'Check the existing payment or wait for expiry.');
             if ($prior) {
+                self::need((empty($prior['redeemed'])&&empty($prior['earn']))||$this->enabled(),
+                    'Rewards are off. Wait for this reservation to expire before starting a new checkout.');
                 self::need($q['subtotalPaise']===$pending['quote']['subtotalPaise']&&$q['feePaise']===$pending['quote']['feePaise'],'Reservation changed.');
                 $q['promotion']=$prior;
                 $q['totalPaise']=$pending['quote']['totalPaise'];

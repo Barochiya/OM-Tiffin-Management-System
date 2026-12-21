@@ -7,8 +7,23 @@ const publicPaths = new Set([
 const path = window.location.pathname.replace(/\/$/, "") || "/";
 // Private entry points do not download the homepage or public marketing code.
 const runtime = publicPaths.has(path) ? import("./PublicRoot") : import("./PrivateRoot");
-if (path === "/online-payments" && sessionStorage.getItem("token")) {
-  // Start the route and its layout together during the private entry download.
-  void Promise.all([import("./layouts/AdminLayout"), import("./pages/OnlinePayments")]).catch(() => {})
+// Request only the selected route alongside the runtime. React still handles
+// authentication, rendering and any failed import through the normal routes.
+function warmRoute() {
+  if (path === "/menu") return import("./pages/Menu");
+  if (path === "/cart") return import("./pages/Cart");
+  if (path === "/order-details") return import("./pages/OrderDetails");
+  if (path === "/customer/orders" && sessionStorage.getItem("customerToken")) {
+    return Promise.all([import("./layouts/CustomerLayout"), import("./pages/MyWebsiteOrders")]);
+  }
+  const admin = {
+    "/dashboard": () => import("./pages/Dashboard"),
+    "/online-payments": () => import("./pages/OnlinePayments"),
+    "/website-orders": () => import("./pages/WebsiteOrders"),
+  };
+  if (admin[path] && sessionStorage.getItem("token")) {
+    return Promise.all([import("./layouts/AdminLayout"), admin[path]()]);
+  }
 }
+warmRoute()?.catch(() => {});
 runtime.then(module => module.mount());

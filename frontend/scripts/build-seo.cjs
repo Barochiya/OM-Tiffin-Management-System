@@ -19,8 +19,20 @@ const schema = {
   address:{'@type':'PostalAddress',streetAddress:'Plot No 1086/2, Bhuneshwari Society, Sector 6/C, near Civil Hospital',addressLocality:'Gandhinagar',addressRegion:'Gujarat',postalCode:'382006',addressCountry:'IN'},
   contactPoint:{'@type':'ContactPoint',telephone:seo.secondaryPhone,contactType:'customer service'}
 };
+// Start the selected entry's shared code during HTML parsing. Use only
+// current hashed build outputs, without preloading admin pages on public routes.
+const assets = fs.readdirSync(path.join(dist,'assets'));
+function preload(html, entries) {
+  const links = entries.map(name => {
+    const files = assets.filter(file => file.startsWith(name+'-') && file.endsWith('.js'));
+    if (files.length !== 1) return '';
+    return '<link rel="modulepreload" crossorigin href="/assets/'+files[0]+'">';
+  }).join('');
+  return html.replace('</title>', '</title>'+links);
+}
+const shared = ['rolldown-runtime','client','shell'];
 // Unknown/private SPA routes receive noindex even before JavaScript runs.
-fs.writeFileSync(path.join(dist,'index.html'),publicTemplate.replace('</head>','<meta name="robots" content="noindex,follow" /></head>'));
+fs.writeFileSync(path.join(dist,'index.html'),preload(template,[...shared,'PrivateRoot','FullApp']).replace('</head>','<meta name="robots" content="noindex,follow" /></head>'));
 for (const [route,page] of Object.entries(seo.pages)) {
   const filename = route==='/' ? 'seo-home.html' : 'seo-'+route.slice(1)+'.html';
   const head = `<meta name="description" content="${escape(page.description)}" />
@@ -34,7 +46,7 @@ for (const [route,page] of Object.entries(seo.pages)) {
   const prerender = route === '/' ? 'home' : route === '/about' || page.sections ? route.slice(1) : null;
   const body = prerender ? fs.readFileSync(path.join(root, '.prerender/'+prerender+'.html'), 'utf8') : content;
   const rootTag = prerender ? '<div id="root" data-prerendered>' : '<div id="root">';
-  fs.writeFileSync(path.join(dist,filename),publicTemplate.replace(/<title>.*?<\/title>/s,`<title>${escape(page.title)}</title>`).replace('</head>',head+'</head>').replace('<div id="root"></div>',`${rootTag}${body}</div>`));
+  fs.writeFileSync(path.join(dist,filename),preload(publicTemplate,[...shared,'PublicRoot']).replace(/<title>.*?<\/title>/s,`<title>${escape(page.title)}</title>`).replace('</head>',head+'</head>').replace('<div id="root"></div>',`${rootTag}${body}</div>`));
 }
 fs.writeFileSync(path.join(dist,'sitemap.xml'),'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+Object.keys(seo.pages).map(route=>`<url><loc>${seo.origin+route}</loc>${seo.pages[route].lastModified ? '<lastmod>'+seo.pages[route].lastModified+'</lastmod>' : ''}</url>`).join('')+'</urlset>');
 fs.writeFileSync(path.join(dist,'robots.txt'),`User-agent: *\nAllow: /\nSitemap: ${seo.origin}/sitemap.xml\n`);

@@ -147,6 +147,59 @@ final class Catalog {
             return success($doc,$id?'Review updated successfully.':'Thank you for your review. It has been submitted for approval.',$id?200:201);
         });
     }
+    // The search term may be a phone number. Keep it out of URLs and operation logs.
+    public function orderPage(array $filters):array {
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        $matches=[];$areas=[];$payments=[];$kitchen=[];$counts=array_fill_keys(
+            ['Today','Confirmed','Lunch','Dinner','Out for Delivery','Delivered','Payment pending','Cancelled / refunded'],0);
+        $revenue=0;
+        $search=mb_strtolower(trim(substr((string)($filters['search']??''),0,200)));
+        foreach ($this->store->all('websiteorders') as $o) {
+            if (!empty($o['ownerTest'])!==($filters['archived']??false))continue;
+            $q=$o['quote']??[];
+            $date=substr($o['serviceDate']??$o['orderDate']??'',0,10);
+            $area=$q['areaName']??'';
+            $meal=$q['meal']??($o['items'][0]['mealType']??'');
+            $state=$o['orderStatus']??'';
+            $payment=$o['paymentStatus']??'';
+            if ($area!=='')$areas[$area]=true;
+            if ($payment!=='')$payments[$payment]=true;
+            if ((!empty($filters['date'])&&$date!==$filters['date'])||(!empty($filters['month'])&&!str_starts_with($date,substr($today,0,7)))
+                ||(!empty($filters['meal'])&&$filters['meal']!==$meal&&!in_array($filters['meal'],array_column($o['items']??[],'mealType'),true))
+                ||(!empty($filters['area'])&&$filters['area']!==$area)||(!empty($filters['payment'])&&$filters['payment']!==$payment)
+                ||(($filters['filter']??'All')!=='All'&&$filters['filter']!==$state)
+                ||($search!==''&&!str_contains(mb_strtolower(implode(' ',[$o['_id'],$o['customerName']??'',$o['mobileNumber']??'',$o['deliveryAddress']??''])),$search))) continue;
+            if ($date===$today)$counts['Today']++;
+            if (in_array($state,['Confirmed','Out for Delivery','Delivered'],true))$counts[$state]++;
+            if (in_array($meal,['Lunch','Dinner'],true))$counts[$meal]++;
+            if ($payment==='Pending'&&$state==='Pending')$counts['Payment pending']++;
+            if ($state==='Cancelled'||!empty($o['refundedPaise']))$counts['Cancelled / refunded']++;
+            if ($payment==='Paid'&&isset($o['capture'])) {
+                if ($state==='Delivered')$revenue+=$o['capture']['amount']-($o['refundedPaise']??0);
+                if ($state==='Confirmed'&&($o['channel']??'')==='web-prepaid')foreach($o['items'] as $line){
+                    $key=implode(' / ',[$date,$meal,!empty($line['extra'])?'Extra':'Tiffin',$line['name']]);
+                    $kitchen[$key]=($kitchen[$key]??0)+$line['quantity'];
+                }
+            }
+            $matches[]=$o;
+        }
+        $total=count($matches);$size=12;
+        $page=max(1,min((int)($filters['page']??1),(int)ceil($total/$size)));
+        $orders=array_slice(sorted($matches,['createdAt'=>-1,'_id'=>-1]),($page-1)*$size,$size);
+        $photos=[];
+        foreach ($orders as &$o) {
+            unset($o['actions'],$o['trackingHash'],$o['previousTracking'],$o['policyHash'],$o['trackingExpires']);
+            foreach ($o['notices']??[] as $kind=>$notice)
+                $o['notices'][$kind]=array_intersect_key($notice,array_flip(['status','at','sentAt','acceptedAt','deliveredAt','readAt','failedAt']));
+            foreach ($o['items']??[] as $item) {
+                $key=$item['id']??$item['menuItemId']??'';
+                if($key!=='')$photos[$key]??=$this->store->get('websitemenus',$key)['photo']??'';
+            }
+        }
+        unset($o);
+        return success(compact('orders','page','size','total','counts','revenue','kitchen','photos')+
+            ['areas'=>array_keys($areas),'payments'=>array_keys($payments),'today'=>$today]);
+    }
     public function orders(?string $phone=null):array {
         $orders=sorted($this->store->find('websiteorders',fn($o)=>$phone===null||$o['mobileNumber']===trim($phone)),['createdAt'=>-1]);
         return success($phone===null?$orders:array_slice($orders,0,20));

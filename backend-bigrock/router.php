@@ -306,6 +306,7 @@ final class Router {
         $this->route('GET','/website-orders/public/status','public',fn()=>throw new HttpError(403,'Verified order access required.'));
         $this->route('POST','/website-orders/public','visitor',fn($p,$q,$b,$u)=>$guest->start($account->checkout($b,$u)));
         $this->route('POST','/website-orders/:id/review','admin',fn($p,$q,$b,$actor)=>$fulfillment->review($p['id'],$b,$actor['_id']));
+        $this->route('POST','/website-orders/list','admin',fn($p,$q,$b)=>$c->orderPage($b));
         $this->route('GET','/website-orders','admin',fn()=>$c->orders());
         $this->route('GET','/website-orders/:id','admin',fn($p)=>$c->order($p['id']));
         $this->route('PUT','/website-orders/:id','admin',fn($p,$q,$b,$actor)=>($store->get('websiteorders',$p['id'])['channel']??'')==='web-prepaid'
@@ -366,7 +367,7 @@ final class Router {
                 // Password/session responses must never be cached in operations.
                 if(str_starts_with($route['path'],'/legal-recovery/'))return $call();
                 if($route['path']==='/legal-recovery' && ($body['action']??'')==='verify')return $call();
-                if($path==='/website-orders/design/preview'||$path==='/customer-portal/website-orders/preview'||str_starts_with($route['path'],'/website-orders/public')||in_array($route['path'],['/website-orders/public/quote','/razorpay/website/webhook','/whatsapp/webhook'],true))return $call();
+                if($path==='/website-orders/list'||$path==='/website-orders/design/preview'||$path==='/customer-portal/website-orders/preview'||str_starts_with($route['path'],'/website-orders/public')||in_array($route['path'],['/website-orders/public/quote','/razorpay/website/webhook','/whatsapp/webhook'],true))return $call();
                 if(str_starts_with($path,'/employee-auth/')||str_starts_with($path,'/customer-auth/')||str_starts_with($path,'/admin/')||str_contains($path,'regenerate-password')||str_ends_with($path,'/provision')||in_array($path,['/document-design/preview','/visitor-analytics/track'],true))return $call();
                 if(str_starts_with($path,'/customer-portal/wallet/razorpay/')||$route['path']==='/razorpay/wallet/webhook')return $call();
                 if(in_array($route['path'],['/customer-portal/bills/:billId/pay-online','/razorpay/bills/webhook','/billing/razorpay/settings','/online-payments/sync'],true))return $call();

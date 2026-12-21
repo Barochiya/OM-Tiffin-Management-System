@@ -1,8 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Fragment, useEffect, useState, useRef } from "react";
 import { ArrowDownToLine, Banknote, CircleCheck, Landmark, ReceiptText, RefreshCw } from "lucide-react";
 import api from "../services/api";
-import { financeCsv, financeXlsx } from "../services/financeExport";
 import "./online-payments.css";
 
 const initial = { range: "month", basis: "payment", purpose: "", method: "", status: "", refundStatus: "", search: "", from: "", to: "" };
@@ -196,6 +194,8 @@ export default function OnlinePayments() {
   const [tab, setTab] = useState("transactions");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
+  const syncing = useRef(false);
+  const [reading, setReading] = useState(true);
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -209,9 +209,20 @@ export default function OnlinePayments() {
 
   useEffect(() => {
     const abort = new AbortController();
-    api.get("/online-payments", { params: { ...filters, ...(settlement ? { basis: "settlement" } : {}), page }, signal: abort.signal })
-      .then(({ data }) => { if (!abort.signal.aborted) setReport(data.data); })
-      .catch(exception => { if (!abort.signal.aborted) setError(exception.response?.data?.message || "Unable to load online payments."); });
+    setReading(true);
+    api.get("/online-payments", { timeout: 12000, params: { ...filters, ...(settlement ? { basis: "settlement" } : {}), page }, signal: abort.signal })
+      .then(({ data }) => {
+        if (abort.signal.aborted) return;
+        const next = data?.data;
+        if (!metrics.every(([,key,unknown]) => (Number.isSafeInteger(next?.summary?.[key])
+          || (key === "bankVerifiedPaise" && next?.summary?.[key] === null)) && (!unknown || Number.isSafeInteger(next?.summary?.[unknown]))) || !Array.isArray(next.transactions)
+          || !Array.isArray(next.settlements) || next.page !== page || !Number.isInteger(next.total)
+          || !Number.isInteger(next.settlementTotal) || !Number.isInteger(next.pageSize) || next.pageSize < 1)
+          throw new Error("Incomplete report");
+        setReport(next); setError("");
+      })
+      .catch(exception => { if (!abort.signal.aborted) setError(exception.response?.data?.message || "Unable to load online payments."); })
+      .finally(() => { if (!abort.signal.aborted) setReading(false); });
     return () => abort.abort();
   }, [filters, page, refresh, settlement]);
 
@@ -233,7 +244,7 @@ export default function OnlinePayments() {
 
   function apply(event) {
     event.preventDefault();
-    setReport(null);
+    if (JSON.stringify(filters) !== JSON.stringify(draft)) setReport(null);
     setError("");
     setPage(1);
     setFilters({ ...draft });
@@ -249,10 +260,12 @@ export default function OnlinePayments() {
   }
 
   async function sync() {
+    if (syncing.current) return;
+    syncing.current = true;
     setBusy("sync");
     setNotice("");
     try {
-      const { data } = await api.post("/online-payments/sync");
+      const { data } = await api.post("/online-payments/sync", {}, {timeout: 90000});
       const result = data.data;
       setNotice(result.paymentsChecked + " payments checked. " + (result.refundsChecked ?? 0) + " refunds verified. " + result.matchedEntries + " settlement entries matched."
         + (result.providerErrors || result.refundErrors ? " Some Razorpay reads could not be verified." : ""));
@@ -260,7 +273,7 @@ export default function OnlinePayments() {
       setRefresh(value => value + 1);
     } catch (exception) {
       setNotice(exception.response?.data?.message || "Synchronization could not be completed.");
-    } finally { setBusy(""); }
+    } finally { syncing.current = false; setBusy(""); }
   }
 
   async function exportReport(type) {
@@ -274,6 +287,7 @@ export default function OnlinePayments() {
         return;
       }
       const { data } = await api.get("/online-payments/export", { params });
+      const {financeCsv, financeXlsx} = await import("../services/financeExport");
       const allTables = sheets(data.data, params, type === "Excel");
       const tables = { Summary: allTables.Summary, [label(tab)]: allTables[label(tab)] };
       if (settlement) tables["Settlement payments"] = allTables["Settlement payments"];
@@ -286,7 +300,7 @@ export default function OnlinePayments() {
   }
 
   const chart = report ? [
-    { label:"Website orders",amount:rupees(report.summary.websitePaise||0) },
+    { label:"Website orders",amount:rupees(report.summary.websitePaise) },
     { label: "Wallet", amount: rupees(report.summary.walletPaise) },
     { label: "Bill payments", amount: rupees(report.summary.billPaise) },
     { label: "Settled contribution", amount: rupees(report.summary.providerSettlementPaise) },
@@ -297,7 +311,8 @@ export default function OnlinePayments() {
     <header className="online-payments-hero flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-blue-950 p-5 text-white sm:p-6">
       <div><h1 id="online-payments-title" className="text-2xl font-bold">Online Payments</h1>
         <p className="mt-1 text-sm text-blue-100">OM Tiffin Service Razorpay collections and settlements</p></div>
-      <button type="button" className={button} disabled={!!busy} onClick={sync}>
+      <button type="button" className={button} disabled={reading || !!busy} onClick={()=>setRefresh(v=>v+1)}>Refresh report</button>
+      <button type="button" className={button} disabled={!!busy || reading} onClick={sync}>
         <RefreshCw size={16} className="mr-2 inline" />{busy === "sync" ? "Syncing…" : "Sync now"}
       </button>
     </header>
@@ -323,18 +338,19 @@ export default function OnlinePayments() {
     </form>
     {notice && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-950">{notice}</p>}
     {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-900">
-      <span>{error}</span><button type="button" className={button} onClick={() => { setError(""); setRefresh(value => value + 1); }}>Retry report</button>
+      <span>{error} {report && "Showing the last verified page. It may be stale."}</span><button type="button" className={button} onClick={() => { setError(""); setRefresh(value => value + 1); }}>Retry report</button>
     </div>}
     {!report && !error && <p role="status" className="text-sm text-slate-600">Loading online payments…</p>}
     {report && <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <p>{when(report.from)} – {when(report.to - 1)} IST · {label(report.basis)} dates
-          {report.lastSync && " · Last sync " + when(report.lastSync)}</p>
+          {report.lastSync ? " · Last successful sync " + when(report.lastSync) : " · No successful sync recorded"}{reading && " · Refreshing…"}</p>
         <div className="flex flex-wrap gap-2">
           {["PDF", "Excel", "CSV"].map(type => <button key={type} type="button" className={button} disabled={!!busy}
             onClick={() => exportReport(type)}><ArrowDownToLine size={14} className="mr-1 inline" />{type}</button>)}
         </div>
       </div>
+      {(report.syncStatus?.providerErrors>0 || report.syncStatus?.refundErrors>0 || (report.lastSync && Date.now()/1000-report.lastSync>86400)) && <p role="status">Provider data may be stale. Check the last sync before reconciling.</p>}
       {report.syncStatus?.settlementsAvailable === false && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Razorpay settlement reconciliation was unavailable during the latest sync.</p>}
       <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4" aria-label="Online payment totals">
         {metrics.map(([title, key, unknown], index) => {
@@ -349,19 +365,18 @@ export default function OnlinePayments() {
       </section>
       {chart.some(row => row.amount !== 0) && <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4" aria-label="Collection and settlement amounts">
         <h2 className="text-sm font-semibold text-blue-950">Collections and Razorpay settlement contribution</h2>
-        <div className="mt-3 h-52"><ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chart} margin={{ left: 8 }}><CartesianGrid vertical={false} strokeDasharray="3 3" />
-            <XAxis dataKey="label" tick={{ fontSize: 11 }} interval={0} /><YAxis tick={{ fontSize: 11 }} />
-            <Tooltip formatter={value => [money.format(value), "Amount"]} /><Bar dataKey="amount" fill="#1e40af" radius={[5, 5, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer></div>
+        {chart.map(row=><div key={row.label} className="mt-3">
+          <div className="flex flex-wrap justify-between gap-2 text-sm"><span>{row.label}</span><b>{row.amount == null ? "Unavailable" : money.format(row.amount)}</b></div>
+          <div className="mt-1 h-2 rounded bg-slate-100"><div className={"h-full rounded "+(row.amount<0?"bg-red-600":"bg-blue-800")}
+            style={{width:100*Math.abs(row.amount)/Math.max(1,...chart.map(item=>Math.abs(item.amount)))+"%"}} /></div>
+        </div>)}
       </section>}
-      <PaymentTable rows={report[tab]} settlement={settlement} page={page} pageSize={report.pageSize}
+      <PaymentTable rows={report[tab]} settlement={settlement} page={report.page} pageSize={report.pageSize}
         open={id => { setDetail(null); setDetailError(""); setDetailId(id); }} />
       {total > 0 && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <p>{total} {tab} · Page {page} of {Math.ceil(total / report.pageSize)}</p>
-        <div className="flex gap-2"><button className={button} disabled={page <= 1} onClick={() => { setError(""); setPage(page - 1); }}>Previous</button>
-          <button className={button} disabled={page * report.pageSize >= total} onClick={() => { setError(""); setPage(page + 1); }}>Next</button></div>
+        <p>{total} {tab} · Page {report.page} of {Math.ceil(total / report.pageSize)}</p>
+        <div className="flex gap-2"><button className={button} disabled={reading || report.page <= 1} onClick={() => { setError(""); setPage(report.page - 1); }}>Previous</button>
+          <button className={button} disabled={reading || report.page * report.pageSize >= total} onClick={() => { setError(""); setPage(report.page + 1); }}>Next</button></div>
       </div>}
     </>}
     {detailId && <section className="rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="online-payment-detail">

@@ -664,6 +664,8 @@ echo "PASS provider identity, language, body, status and no dispatch.",PHP_EOL;
     $w=new OMT\Wallet($s);
     $gateway=new OMT\RazorpayWallet($s,$w,new OMT\WalletTopUps($s,$w,$cfg),$cfg,
         fn($url,$body)=>$url==='/payments/pay_example'?$payment:['items'=>[],'count'=>0]);
+    rejected(fn()=>$router->dispatch('POST','/website-orders/list'),401);
+    rejected(fn()=>$router->dispatch('POST','/website-orders/list',[],[],$first),401);
     $online=new OMT\OnlinePayments($s,$cfg);
     $online->sync($gateway,$a);
     check(count($s->all(OMT\OnlinePayments::PAYMENTS))===1);
@@ -718,4 +720,28 @@ echo "PASS provider identity, language, body, status and no dispatch.",PHP_EOL;
     check($offers->wallet($a)['outstanding']===0&&$offers->wallet($a)['available']===0);
     check(!$s->all('wallets')&&!$s->events);
     echo "PASS coupon contention, failed and expired holds, delivery credit, redemption, reversal and cancellation.\n";
+})();
+
+(function(){
+$s=new RouterMemoryStore();
+$today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+$s->put('websitemenus',['_id'=>'d','photo'=>'/menu/dinner.webp']);
+for($i=1;$i<=27;$i++){
+ $state=['Delivered','Confirmed','Out for Delivery'][($i-1)%3];
+ $s->put('websiteorders',['_id'=>sprintf('%024d',$i),'channel'=>'web-prepaid','orderStatus'=>$state,'paymentStatus'=>'Paid','customerName'=>($i>=25?'Sample ':'Fixture ').$i,'ownerTest'=>$i===1,
+ 'createdAt'=>sprintf('2026-12-21T12:00:%02dZ',$i),'serviceDate'=>$today,'quote'=>['meal'=>'Dinner','from'=>'19:00','by'=>'19:30','areaName'=>'Sector 2','totalPaise'=>13000,'feePaise'=>3000],
+ 'deliveryAddress'=>'Example address','gps'=>['lat'=>0,'lng'=>0],'capture'=>['id'=>'pay_sample'.$i,'amount'=>13000],'history'=>[],'trackingHash'=>'PRIVATE','actions'=>['PRIVATE'],
+ 'items'=>[['id'=>'d','name'=>'Regular Dinner Tiffin','quantity'=>1,'unitPaise'=>10000,'linePaise'=>10000]],
+ 'notices'=>['confirmed'=>['status'=>'Delivered','id'=>'PRIVATE'],'admin'=>['status'=>'Read']]+($state==='Confirmed'?[]:['out'=>['status'=>'Sent']])]);
+}
+$c=new OMT\Catalog($s);
+
+$page=fn($q)=>$c->orderPage($q)[1]['data'];
+$r=$page(['page'=>2]);
+check($r['total']===26&&count($r['orders'])===12&&$r['counts']['Delivered']===8&&$r['revenue']===104000);
+check(!str_contains(json_encode($r),'PRIVATE')&&$r['photos']['d']==='/menu/dinner.webp');
+check($page(['page'=>10])['page']===3&&$page(['archived'=>true])['total']===1);
+check($page(['search'=>'sample','filter'=>'Delivered','date'=>$today,'area'=>'Sector 2','meal'=>'Dinner','payment'=>'Paid'])['total']===1);
+check(!$page(['meal'=>'Lunch'])['total']&&!$s->events);
+echo "PASS order pages, counts, filters, redaction and owner isolation.\n";
 })();

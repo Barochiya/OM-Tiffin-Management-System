@@ -160,7 +160,7 @@ final class OnlinePayments {
             'transactions' => $transactions,
             'settlements' => $all ? $groups : array_slice($groups, ($page - 1) * $limit, $limit),
             'total' => count($rows), 'settlementTotal' => count($groups), 'page' => $page, 'pageSize' => $limit,
-            'lastSync' => $sync['completedAt'] ?? null, 'syncStatus' => $sync['result'] ?? null];
+            'lastSync' => $sync['lastSuccess'] ?? (empty($sync['result']['providerErrors']) && empty($sync['result']['refundErrors']) ? ($sync['completedAt'] ?? null) : null), 'syncStatus' => $sync['result'] ?? null];
     }
 
     public function detail(string $id, bool $settlement): array {
@@ -214,6 +214,7 @@ final class OnlinePayments {
                 'busyUntil' => time() + 600, 'nextAllowedAt' => time() + 60, 'actor' => $actor], !$current);
         });
         $result = ['paymentsChecked' => 0, 'refundsChecked' => 0, 'refundErrors' => 0, 'matchedEntries' => 0, 'providerErrors' => 0, 'settlementsAvailable' => null];
+        $complete = false;
         $cursor = $state['cursor'] ?? null;
         try {
             $rows = $this->liveRows(self::PAYMENTS);
@@ -255,11 +256,16 @@ final class OnlinePayments {
                     $result['settlementsAvailable'] = true;
                 } catch (HttpError) { $result['settlementsAvailable'] = false; $result['providerErrors']++; }
             }
+            $complete = true;
         } finally {
+            if (!$complete) $result['providerErrors']++;
             $this->store->transaction(function () use ($id, $token, $result, $cursor, &$lastAttempt) {
                 $current = $this->store->get(self::SYNC, $id);
                 if (($current['lease'] ?? null) !== $token) return;
                 unset($current['lease']);
+                if (!$result['providerErrors'] && !$result['refundErrors']) $current['lastSuccess'] = time();
+                elseif (empty($current['result']['providerErrors']) && empty($current['result']['refundErrors']))
+                    $current['lastSuccess'] ??= $current['completedAt'] ?? null;
                 $this->store->put(self::SYNC, [...$current, 'busyUntil' => 0, 'nextAllowedAt' => time() + 60,
                     'completedAt' => time(), 'result' => $result, 'cursor' => $cursor, 'lastRead' => $lastAttempt ?? []]);
             });

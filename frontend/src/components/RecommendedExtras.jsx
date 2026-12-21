@@ -1,22 +1,8 @@
-import {useEffect,useState} from 'react'
 import {useCart} from '../context/CartContext'
-import {getPublicMenuItems} from '../services/websiteMenuService'
-import {getWebsiteSettings} from '../services/websiteSettingsService'
-
-export default function RecommendedExtras({menu,showPhotos=false}){
+export default function RecommendedExtras({booking,showPhotos=false}){
   const {cartItems,cartTotal,addToCart,updateCartQuantity,removeFromCart}=useCart()
-  const [available,setAvailable]=useState([])
-  useEffect(()=>{
-    if(menu)return
-    let live=true
-    Promise.all([getPublicMenuItems(),getWebsiteSettings()]).then(([items,settings])=>{
-      if(live && settings.data?.onlineOrdersEnabled===true && Array.isArray(items.data))setAvailable(items.data)
-    }).catch(()=>{})
-    return ()=>{live=false}
-  },[menu])
-  const items=menu||available
+  const {menu:items,day:today,blocked}=booking
   const meals=[...new Set(cartItems.filter(row=>items.some(i=>i._id===row.menuItemId && i.itemKind!=='extra')).map(row=>row.mealType))]
-  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date())
   const extras=meals.flatMap(meal=>items.filter(i=>i.recommended===true && i.itemKind==='extra' && i.active!==false && i.isAvailable &&
     [meal,'Both'].includes(i.mealType) && (!i.validFrom||i.validFrom<=today) && (!i.validUntil||i.validUntil>=today)).map(item=>({item,meal})))
   return <>
@@ -35,7 +21,7 @@ export default function RecommendedExtras({menu,showPhotos=false}){
           <div className="min-w-0 flex-1 break-words"><strong>{item.name}</strong><p>{meal} · ₹{Number(item.price).toFixed(2)}</p></div>
           <div className="flex flex-wrap items-center gap-2 font-semibold text-blue-800">
             {qty&&<><button className="p-2" disabled={qty<=(item.minQty||1)} onClick={()=>updateCartQuantity(id,meal,qty-1)}>−</button>{qty}</>}
-            <button className="rounded-lg bg-blue-700 px-4 py-2 text-white disabled:opacity-50" disabled={qty>=item.maxQty&&!!item.maxQty} onClick={()=>addToCart(item,meal)}>{qty?'+':'Add'}</button>
+            <button className="rounded-lg bg-blue-700 px-4 py-2 text-white disabled:opacity-50" title={blocked(item,meal)} disabled={!!blocked(item,meal)} onClick={()=>addToCart(item,meal)}>{qty?'+':'Add'}</button>
             {qty&&<button onClick={()=>removeFromCart(id,meal)}>Remove</button>}
           </div>
         </div>

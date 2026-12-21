@@ -35,18 +35,19 @@ final class WebsiteGuest {
     public function ready():bool {
         return !in_array(false,$this->prerequisites(),true);
     }
-    public function options(bool $admin):array {
+    public function options(bool $admin,bool $withSlots=true):array {
         $data=$this->checkout->settings($admin)[1]['data'];
         $checks=$admin||$data['enabled']?$this->prerequisites():[];
         $ready=$data['configured'] && !in_array(false,$checks,true);
         if ($admin) $data['checks']=['Delivery areas and hours'=>$data['configured']]+$checks+
             ['All checks including provider credentials and launch approval'=>$ready];
         $data['accepting']=$data['enabled'] && $ready;
+        if ($withSlots && !$admin && $data['enabled'] && $data['configured']) $data+=$this->checkout->availability($data);
         if ($data['accepting']) $data['policyText']=$this->checkout->policy();
         return success($data);
     }
     private function guard():void {
-        if (!$this->options(false)[1]['data']['accepting']) throw new HttpError(403,'Prepaid ordering is unavailable.');
+        if (!$this->options(false,false)[1]['data']['accepting']) throw new HttpError(403,'Prepaid ordering is unavailable.');
     }
     private function digest(string $data):string {
         return hash_hmac('sha256','website-guest:'.$data,$this->settings['JWT_SECRET']);
@@ -129,11 +130,13 @@ final class WebsiteGuest {
             $tracking=$o['_id'].'.'.$token;
             return success(['tracking'=>$tracking]+$this->track(['tracking'=>$tracking],false,true)[1]['data']);
         }
+        $this->checkout->verifyReservation($o);
         $config=$this->gateway->credentials();
         $gateway=$this->gateway->api($config,'/orders',['receipt'=>$o['_id'],'amount'=>$o['quote']['totalPaise'],
             'currency'=>'INR','notes'=>['purpose'=>'website-order']]);
         $this->orders->bind($o['_id'],$gateway);
         $this->guard();
+        $this->checkout->verifyReservation($o);
         return success(['tracking'=>$o['_id'].'.'.$token,'orderId'=>$gateway['id'],'amount'=>$o['quote']['totalPaise'],'keyId'=>$config['keyId']]);
     }
     public function track(array $body,bool $receipt=false,bool $resume=false):array {
@@ -146,6 +149,7 @@ final class WebsiteGuest {
             $this->guard();
             if ($o['orderStatus']!=='Pending'||isset($o['capture'])||empty($o['gatewayOrder'])||$this->orders->expired($o))
                 throw new HttpError(409,'This payment cannot be resumed.');
+            $this->checkout->verifyReservation($o);
             return success(['keyId'=>$this->gateway->credentials()['keyId'],'amount'=>$o['quote']['totalPaise'],'orderId'=>$o['gatewayOrder']]);
         }
         $view=only($o,['refundStatus','refundedPaise','orderStatus','paymentStatus','serviceDate','items'])+only($o['quote'],['meal','from','by','totalPaise','feePaise']);

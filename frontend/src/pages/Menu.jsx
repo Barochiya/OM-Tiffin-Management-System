@@ -1,45 +1,18 @@
 import '../styles/order-mobile.css';
 import RecommendedExtras from "../components/RecommendedExtras";
-import React, { useMemo, useRef, useState } from "react";
+import {Link} from 'react-router-dom'
+import {ShoppingBag} from 'lucide-react'
+import { useMemo, useState } from "react";
 import { useCart } from "../context/CartContext";
-import {getWebsiteSettings} from "../services/websiteSettingsService";
-import { getPublicMenuItems } from "../services/websiteMenuService";
-import useVisibleRefresh from "../hooks/useVisibleRefresh";
+import useBooking from '../hooks/useBooking'
+import MealAvailability,{MenuButton} from '../components/MealAvailability'
 export default function Menu() {
-  const { addToCart, cartItems } = useCart();
-  const [enabled,setEnabled]=useState(false);
-  const [menuItems, setMenuItems] = useState([]);
-  const [selectedMealType, setSelectedMealType] = useState("All");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const pending = useRef(false);
-  const loadMenu = async () => {
-    if (pending.current) return;
-    pending.current = true;
-    try {
-      // Keep the last successful menu mounted during polling and focus refreshes.
-      if (error) setLoading(true);
-      const [response,settings]=await Promise.all([getPublicMenuItems(),getWebsiteSettings().catch(()=>null)]);
-      if (!response?.success || !Array.isArray(response.data)) {
-        throw new Error(response?.message || "Unable to load menu.");
-      }
-      setEnabled(settings?.data?.onlineOrdersEnabled===true);
-      setMenuItems(response.data);
-      setError("");
-    } catch (err) {
-      setEnabled(false);
-      if (menuItems.length) return;
-      setError(
-        err?.response?.data?.message ||
-          err?.message ||
-          "Unable to load menu. Please try again."
-      );
-    } finally {
-      pending.current = false;
-      setLoading(false);
-    }
-  };
-  useVisibleRefresh(loadMenu, 60000);
+  const { cartItems,cartItemCount,cartTotal } = useCart();
+  const booking=useBooking()
+  const {menu:menuItems,loading,refresh:loadMenu,options}=booking
+  const error=!menuItems.length&&booking.failure
+  const enabled=options?.enabled
+  const [selectedMealType,setSelectedMealType]=useState('All')
   const mealTypes = useMemo(() => {
     const types = menuItems
       .flatMap((item) => item?.mealType==="Both"?["Lunch","Dinner"]:[item?.mealType])
@@ -58,26 +31,24 @@ export default function Menu() {
     );
   }, [menuItems, selectedMealType]);
   return (
-    <div className="om-order-form min-h-screen bg-slate-50">
-      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+    <div className="om-order-form om-menu min-h-screen bg-slate-50">
+      <section className="mx-auto max-w-7xl px-3 pt-4 pb-28 sm:px-6 sm:pt-7 lg:px-8">
         <div className="text-center">
-          <h1 className="text-4xl font-bold text-slate-900">
+          <h1 className="text-2xl font-black sm:text-3xl text-slate-900">
             Our Menu
           </h1>
-          <p className="mt-4 text-lg text-slate-600">
-            Explore the available OM Tiffin Service menu.
-          </p>
+
         </div>
-        {enabled && <RecommendedExtras menu={menuItems}/>}
+        <MealAvailability booking={booking}/>{enabled && <RecommendedExtras booking={booking}/>}
         {/* Meal Type Filter */}
         {!loading && !error && menuItems.length > 0 && (
-          <div className="mt-10 flex flex-wrap justify-center gap-3">
+          <div className="mt-3 flex flex-wrap justify-center gap-2">
             {mealTypes.map((type) => (
               <button
                 key={type}
                 type="button"
                 onClick={() => setSelectedMealType(type)}
-                className={`rounded-full px-5 py-2.5 text-sm font-semibold transition ${
+                className={`min-h-11 rounded-full px-4 py-2.5 text-sm font-semibold transition ${
                   selectedMealType === type
                     ? "bg-blue-600 text-white shadow-md"
                     : "bg-white text-slate-700 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100"
@@ -135,62 +106,29 @@ export default function Menu() {
         )}
         {/* Menu Cards */}
         {!loading && !error && filteredItems.length > 0 && (
-          <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredItems.map((item) => (
-              <article
-                key={item._id}
-                className="group rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200 transition duration-300 hover:-translate-y-1 hover:shadow-lg"
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h2 className="text-xl font-bold text-slate-900">
-                      {item.name}
-                    </h2>
-                    {item.mealType && (
-                      <span className="mt-2 inline-block rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
-                        {item.mealType} &middot; {item.itemKind==='extra'?'Extra':'Tiffin'}
-                      </span>
-                    )}
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredItems.map(item=>{
+              const selected=cartItems.find(row=>row.menuItemId===item._id)
+              const meals=item.mealType==='Both'?['Lunch','Dinner']:[item.mealType]
+              const choices=meals.filter(meal=>selectedMealType==='All'||meal===selectedMealType)
+              return <article key={item._id} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+                <div className="flex gap-3">
+                  {item.photo&&<img src={item.photo} loading={item.itemKind==='extra'?'lazy':'eager'} alt="" className="size-20 shrink-0 rounded-xl object-cover sm:size-24"/>}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-blue-800">{item.category||item.mealType} &middot; {item.itemKind==='extra'?'Extra':item.mealType}</p>
+                    <h2 className="mt-1 text-base font-bold leading-tight text-slate-900 sm:text-lg">{item.name}</h2>
+                    <p className="mt-1 text-xs text-slate-600"><strong className="text-base text-slate-950">&#8377;{Number(item.price).toFixed(2)}</strong> {item.unit&&' / '+[item.servingQty,item.unit].filter(Boolean).join(' ')}</p>
                   </div>
-                  {item.price !== undefined &&
-                    item.price !== null && (
-                      <div className="shrink-0 text-xl font-bold text-blue-600">
-                        ₹{Number(item.price).toFixed(2)}
-                      </div>
-                    )}
                 </div>
-                {item.photo&&<img src={item.photo} loading="lazy" alt="" className="my-2 h-24 w-32 rounded-xl object-cover"/>}
-                  {(item.category||item.unit||item.minQty||item.maxQty||item.validFrom||item.validUntil)&&<p className="text-sm text-slate-600">
-                    {[item.category,item.unit&&[item.servingQty,item.unit].filter(Boolean).join(' '),item.minQty&&('Min '+item.minQty),item.maxQty&&('Max '+item.maxQty),item.validFrom&&('From '+item.validFrom),item.validUntil&&('Through '+item.validUntil)].filter(Boolean).join(' / ')}
-                  </p>}
-                  {item.description && (
-                  <p className="mt-5 leading-7 text-slate-600">
-                    {item.description}
-                  </p>
-                )}
-                {enabled?<div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-                  {(item.mealType==="Both"?["Lunch","Dinner"]:[item.mealType]).map(meal=><button
-                    key={meal} type="button"
-                    onClick={() => addToCart(item, meal)}
-                    className="inline-flex flex-1 items-center justify-center rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.98]"
-                  >
-                    Add to Cart {item.mealType==="Both"?meal:""}
-                  </button>)}
-                  {(() => {
-                    const cartItem = cartItems.find(
-                      (cartEntry) =>
-                        String(cartEntry.menuItemId) === String(item._id) &&
-                        (item.mealType==='Both'||cartEntry.mealType === item.mealType)
-                    );
-                    return cartItem ? (
-                      <span className="shrink-0 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700">
-                        {cartItem.quantity} added
-                      </span>
-                    ) : null;
-                  })()}
-                </div>:<p className="mt-4 text-sm text-slate-600">Online ordering is closed.</p>}
+                {item.description&&<p className="text-sm leading-5 text-slate-600">{item.description}</p>}
+                {(item.minQty>1||item.maxQty||item.validFrom||item.validUntil)?<p className="text-xs text-slate-600">
+                  {[item.minQty>1&&('Min '+item.minQty),item.maxQty&&('Max '+item.maxQty),item.validFrom&&('From '+item.validFrom),item.validUntil&&('Through '+item.validUntil)].filter(Boolean).join(' / ')}
+                </p>:null}
+                {enabled?<div className="mt-auto flex gap-2">
+                  {choices.filter(meal=>!selected||choices.length===1||meal===selected.mealType).map(meal=><MenuButton key={meal} meal={meal} item={item} blocked={booking.blocked}/>)}
+                </div>:<p className="text-sm text-slate-600">Online ordering is closed.</p>}
               </article>
-            ))}
+            })}
           </div>
         )}
         {/* Filter has no results */}
@@ -208,6 +146,12 @@ export default function Menu() {
             </div>
           )}
       </section>
+      {cartItemCount>0&&<div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white p-2 shadow-lg" style={{paddingBottom:'max(8px, env(safe-area-inset-bottom))'}}>
+        <Link to="/cart" className="mx-auto flex min-h-12 max-w-xl items-center justify-between gap-2 rounded-xl bg-emerald-900 px-4 py-2 text-sm font-bold text-white">
+          <span role="status">{cartItemCount} {cartItemCount===1?'item':'items'} &middot; &#8377;{cartTotal.toFixed(2)}</span>
+          <span className="flex items-center gap-2"><ShoppingBag size={18}/> View Cart</span>
+        </Link>
+      </div>}
     </div>
   );
 }

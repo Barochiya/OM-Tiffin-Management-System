@@ -1,4 +1,4 @@
-﻿import { createContext, useContext, useEffect, useMemo, useState } from "react";
+﻿import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 const CartContext = createContext(null);
 const CART_STORAGE_KEY = "om-tiffin-website-cart";
 const loadStoredCart = () => {
@@ -9,13 +9,23 @@ const loadStoredCart = () => {
       return [];
     }
     const parsedCart = JSON.parse(storedCart);
-    return Array.isArray(parsedCart) ? parsedCart : [];
+    return Array.isArray(parsedCart) ? parsedCart.filter(r=>r&&typeof r.menuItemId==='string'&&typeof r.name==='string'&&Number.isInteger(r.quantity)&&r.quantity>0&&Number.isFinite(Number(r.price))) : [];
   } catch (error) {
     console.error("Cart Load Error:", error);
     return [];
   }
 };
 export const CartProvider = ({ children }) => {
+  const [day,setDay]=useState(()=>{
+    try{
+      const stored=localStorage.getItem(CART_STORAGE_KEY+'-date')
+      return /^\d{4}-\d\d-\d\d$/.test(stored)&&Number.isFinite(Date.parse(stored))?stored:''
+    }catch{return ''}
+  });
+  const deliveryDraft=useRef(null);
+  useEffect(()=>{
+    try{localStorage.setItem(CART_STORAGE_KEY+'-date',day)}catch{/* Keep the date in memory. */}
+  },[day]);
   const [cartItems, setCartItems] = useState(loadStoredCart);
   useEffect(() => {
     try {
@@ -60,15 +70,7 @@ export const CartProvider = ({ children }) => {
   const updateCartQuantity = (menuItemId, mealType, quantity) => {
     const nextQuantity = Number(quantity);
     if (!Number.isFinite(nextQuantity) || nextQuantity <= 0) {
-      setCartItems((currentItems) =>
-        currentItems.filter(
-          (item) =>
-            !(
-              String(item.menuItemId) === String(menuItemId) &&
-              item.mealType === mealType
-            )
-        )
-      );
+      removeFromCart(menuItemId,mealType);
       return;
     }
     setCartItems((currentItems) =>
@@ -83,18 +85,17 @@ export const CartProvider = ({ children }) => {
       )
     );
   };
-  const removeFromCart = (menuItemId, mealType) => {
-    setCartItems((currentItems) =>
-      currentItems.filter(
-        (item) =>
-          !(
-            String(item.menuItemId) === String(menuItemId) &&
-            item.mealType === mealType
-          )
-      )
-    );
-  };
+  function removeFromCart(menuItemId,mealType){
+    const remaining=cartItems.filter(i=>i.menuItemId!==menuItemId||i.mealType!==mealType);
+    const same=remaining.filter(i=>i.mealType===mealType);
+    if(cartItems.some(i=>i.menuItemId===menuItemId&&i.mealType===mealType&&!i.extra)&&same.length&&same.every(i=>i.extra)){
+      if(!window.confirm('Removing the last '+mealType+' tiffin will also remove its extras. Continue?'))return;
+      setCartItems(remaining.filter(i=>i.mealType!==mealType));
+    }else setCartItems(remaining);
+  }
   const clearCart = () => {
+    if(cartItems.some(i=>i.extra)&&!window.confirm('Clear all tiffins and their extras?'))return;
+    deliveryDraft.current=null;
     setCartItems([]);
   };
   const cartItemCount = useMemo(
@@ -115,23 +116,16 @@ export const CartProvider = ({ children }) => {
       ),
     [cartItems]
   );
-  const value = useMemo(
-    () => ({
+  const value = {
       cartItems,
-      setCartItems,
+      day,setDay,deliveryDraft,setCartItems,
       addToCart,
       updateCartQuantity,
       removeFromCart,
       clearCart,
       cartItemCount,
       cartTotal,
-    }),
-    [
-      cartItems,
-      cartItemCount,
-      cartTotal,
-    ]
-  );
+  };
   return (
     <CartContext.Provider value={value}>
       {children}

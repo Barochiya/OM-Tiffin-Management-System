@@ -86,6 +86,33 @@ $body=['version'=>1,'area'=>'fixture','deliveryAddress'=>'Fixture address','gps'
     'items'=>[['menuItemId'=>$bill,'quantity'=>2,'mealType'=>'Lunch','price'=>0]],'totalAmount'=>0];
 rejected(fn()=>$checkout->quote($body),403);
 $s->put('websitesettings',['onlineOrdersEnabled'=>true],true);
+(function()use($s,$body,$bill,$config,$id){
+    $db=clone $s;
+    $at=fn($time)=>new OMT\WebsiteCheckout($db,new DateTimeImmutable('2026-12-15T'.$time.'+05:30'));
+    $slot=function($time)use($at){
+        $c=$at($time);
+        return $c->availability($c->settings(false)[1]['data'])['availability']['2026-12-15']['Lunch'];
+    };
+    foreach(['07:59:59'=>'early','08:00:00'=>'open','09:59:59'=>'open','10:00:00'=>'cutoff','10:00:01'=>'cutoff'] as $time=>$expected){
+        check($slot($time)['state']===$expected);
+        $cart=['gps'=>['timestamp'=>strtotime('2026-12-15T'.$time.'+05:30')]+$body['gps']]+$body;
+        if ($expected==='open') check($at($time)->quote($cart)[0]===200);
+        else rejected(fn()=>$at($time)->quote($cart),409);
+    }
+    $c=$at('09:00:00');
+    $view=fn()=>$c->availability($c->settings(false)[1]['data'])['availability'];
+    check($view()['2026-12-16']['Lunch']['state']==='unscheduled');
+    $c->save(['version'=>1,'windows'=>[['open'=>'09:15']+$config['windows'][0],['lead'=>1]+$config['windows'][0]]]+$config,$id);
+    check($slot('09:00:00')['state']==='early'&&$view()['2026-12-16']['Lunch']['state']==='open');
+    $c->save(['version'=>2,'holidays'=>['2026-12-15']]+$config,$id);
+    check($slot('09:00:00')['state']==='closed');
+    rejected(fn()=>$c->quote(['version'=>3]+$body),400);
+    $c->save(['version'=>3,'exceptions'=>[['meal'=>'Lunch','date'=>'2026-12-15','capacity'=>1]]]+$config,$id);
+    $db->put('websiteorders',['orderStatus'=>'Confirmed','serviceDate'=>'2026-12-15','items'=>[['quantity'=>1,'mealType'=>'Lunch']]],true);
+    check($slot('09:00:00')['state']==='sold');
+    rejected(fn()=>$c->quote(['version'=>4]+$body),400);
+    echo "PASS public server slots, exact opening and cutoff, tomorrow policy, holiday, admin change and sold out.\n";
+})();
 check($checkout->quote($body)[1]['data']['totalPaise']===16050);
 check($checkout->quote(['gps'=>['lat'=>21]+$gps]+$body)[0]===200);
 foreach ([['area'=>'other'],['gps'=>null],['gps'=>array_replace($gps,['lat'=>91])],['orderDate'=>'2026-12-17'],
@@ -386,6 +413,13 @@ check($otp['languageCode']==='en_GB'&&$otp['templateName']==='om_tiffin_customer
 $second=$guestFlow->start(['code'=>$otp['components'][0]['parameters'][0]['text'],'challenge'=>$again]+$input)[1]['data'];
 check($second['orderId']===$session['orderId']&&$gatewayCalls===1&&count($gs->all('websiteorders'))===1);
 foreach([$session,$second] as $tab)check($guestFlow->track($tab,false,true)[1]['data']['orderId']===$session['orderId']);
+$beforeChange=$gs->get('websitemenus',$bill);
+$gs->put('websitemenus',['isAvailable'=>false]+$beforeChange);
+rejected(fn()=>$guestFlow->track($session,false,true),403);
+$gs->put('websitemenus',['price'=>150]+$beforeChange);
+rejected(fn()=>$guestFlow->track($session,false,true),409);
+$gs->put('websitemenus',$beforeChange);
+check($gatewayCalls===1&&count($gs->all('websiteorders'))===1);
 check(!isset($guestFlow->options(false)[1]['data']['checks']));
 check(!in_array(false,$guestFlow->options(true)[1]['data']['checks'],true));
 foreach(['guestVerified','templatesVerified','paymentVerified','policiesApproved','launchApproved','webhookSecret','accountId','adminPhone'] as $required) {

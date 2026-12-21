@@ -78,7 +78,7 @@ export function OrderTracker({onStatus}){
   </section>;
 }
 
-export default function GuestPayment({request,policy,paid,onPaidChange}){
+export default function GuestPayment({request,policy,paid,onPaidChange,onTracking}){
   const [consent,setConsent]=useState(false);
   const [challenge,setChallenge]=useState('');
   const [code,setCode]=useState('');
@@ -100,7 +100,7 @@ export default function GuestPayment({request,policy,paid,onPaidChange}){
       const {data}=await api.post(path,{...request,consent,challenge,code});
       const session=data.data;
       sessionStorage.setItem(savedKey,session.tracking);
-      setTracking(session.tracking);
+      setTracking(session.tracking);onTracking?.();
       const check=()=>setMessage('Check the payment status below before attempting any further payment.');
       new Razorpay({key:session.keyId,amount:session.amount,currency:'INR',order_id:session.orderId,name:'OM Tiffin Service',
         prefill:{contact:request.mobileNumber,name:request.customerName},handler:check,modal:{ondismiss:check}}).open();

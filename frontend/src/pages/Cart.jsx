@@ -1,5 +1,5 @@
 import '../styles/order-mobile.css';
-﻿import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import RecommendedExtras from "../components/RecommendedExtras";
 import { useCart } from "../context/CartContext";
+import useBooking,{checkCart,formatDay} from '../hooks/useBooking'
+import {useState} from 'react'
 export default function Cart() {
   const navigate = useNavigate();
   const {
@@ -22,11 +24,14 @@ export default function Cart() {
     cartItemCount,
     cartTotal,
   } = useCart();
-  const handleProceedToOrder = () => {
-    if (!cartItems.length) {
-      return;
-    }
-    navigate("/order-details");
+  const booking=useBooking()
+  const [checking,setChecking]=useState(false)
+  const handleProceedToOrder = async () => {
+    if(checking||booking.problem)return
+    setChecking(true)
+    const fresh=await booking.refresh()
+    setChecking(false)
+    if(fresh&&!checkCart(cartItems,fresh.menu,fresh.options,booking.day))navigate("/order-details")
   };
   return (
     <div className="om-checkout-shell min-h-screen bg-slate-50 text-slate-900">
@@ -113,14 +118,16 @@ export default function Cart() {
                 </div>
                 <button
                   type="button"
-                  onClick={clearCart}
+                  disabled={booking.loading} onClick={clearCart}
                   className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-bold text-red-600 transition hover:bg-red-50"
                 >
                   <Trash2 size={16} />
                   Clear Cart
                 </button>
               </div>
-              <RecommendedExtras showPhotos/>
+              {booking.day&&<p className="font-bold">Order date &middot; {formatDay(booking.day)}</p>}
+              {booking.problem&&<p role="alert" className="my-3 rounded-xl bg-amber-50 p-4 text-amber-950">{booking.problem} <Link className="underline" to="/menu">Back to Menu</Link></p>}
+              <RecommendedExtras booking={booking} showPhotos/>
               {cartItems.map((item) => (
                 <article
                   key={`${item.menuItemId}-${item.mealType}`}
@@ -152,7 +159,7 @@ export default function Cart() {
                             )
                           }
                           className="flex h-10 w-10 items-center justify-center text-slate-700 transition hover:bg-slate-200"
-                          aria-label={`Decrease ${item.name} quantity`}
+                          disabled={booking.loading} aria-label={`Decrease ${item.name} quantity`}
                         >
                           <Minus size={16} />
                         </button>
@@ -169,7 +176,7 @@ export default function Cart() {
                             )
                           }
                           className="flex h-10 w-10 items-center justify-center text-slate-700 transition hover:bg-slate-200"
-                          disabled={item.maxQty!=null&&item.quantity>=item.maxQty}
+                          disabled={!!booking.blocked(booking.menu.find(m=>m._id===item.menuItemId)||{},item.mealType)}
                           aria-label={`Increase ${item.name} quantity`}
                         >
                           <Plus size={16} />
@@ -192,7 +199,7 @@ export default function Cart() {
                           )
                         }
                         className="rounded-xl p-2 text-red-500 transition hover:bg-red-50"
-                        aria-label={`Remove ${item.name}`}
+                        disabled={booking.loading} aria-label={`Remove ${item.name}`}
                         title="Remove item"
                       >
                         <Trash2 size={18} />
@@ -249,8 +256,9 @@ export default function Cart() {
                 </div>
                 <button
                   type="button"
+                  disabled={checking||!!booking.problem}
                   onClick={handleProceedToOrder}
-                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-4 font-black text-white shadow-lg transition hover:bg-blue-700"
+                  className="disabled:opacity-50 mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-4 font-black text-white shadow-lg transition hover:bg-blue-700"
                 >
                   Proceed to Order
                   <ArrowRight size={19} />

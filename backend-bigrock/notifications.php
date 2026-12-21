@@ -15,7 +15,7 @@ final class Notifications {
     private static function timestamp(string $value):float {try{return (float)(new \DateTimeImmutable($value))->format('U.u');}catch(\Throwable){return -INF;}}
     private function matches(string $category,array $d):bool {
         return match($category){
-            'orders'=>($d['orderStatus']??null)==='Pending',
+            'orders'=>empty($d['ownerTest'])&&($d['orderStatus']??null)==='Pending',
             'reviews'=>($d['status']??null)==='Pending',
             'modifications'=>($d['status']??null)==='PENDING',
             'payments'=>($d['direction']??null)==='incoming'&&($d['paymentStatus']??null)==='pending_review',

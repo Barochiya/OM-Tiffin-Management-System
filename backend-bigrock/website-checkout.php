@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 
+require_once __DIR__.'/website-offers.php';
 final class WebsiteCheckout {
     private const ID='000000000000000000000001';
     public function __construct(private Store $store,private ?\DateTimeImmutable $clock=null) {}
@@ -143,6 +144,7 @@ final class WebsiteCheckout {
         return null;
     }
     private function counts(array $order,string $day):bool {
+        if (!empty($order['ownerTest']))return false;
         if (($order['serviceDate']??substr($order['orderDate']??'',0,10))!==$day||($order['orderStatus']??'')==='Cancelled') return false;
         if (($order['channel']??'')!=='web-prepaid') return true;
         return $order['orderStatus']!=='Payment Review' && (($order['paymentStatus']??'')==='Paid'
@@ -191,7 +193,7 @@ final class WebsiteCheckout {
     }
     public function verifyReservation(array $order):void {
         $q=$order['quote'];
-        $body=['version'=>$q['version'],'area'=>$q['area'],'orderDate'=>$q['date'],'deliveryAddress'=>$order['deliveryAddress'],
+        $body=['_member'=>$order['member']??'','coupon'=>$q['promotion']['code']??'','redeem'=>$q['promotion']['requested']??false,'version'=>$q['version'],'area'=>$q['area'],'orderDate'=>$q['date'],'deliveryAddress'=>$order['deliveryAddress'],
             'specialInstructions'=>$order['specialInstructions']??'','gps'=>$order['gps'],
             'items'=>array_map(fn($line)=>['menuItemId'=>$line['id'],'mealType'=>$line['mealType'],'quantity'=>$line['quantity']],$q['items'])];
         $checked=$this->calculate($body,$order['mobileNumber'],$pending,$order['_id'])[1]['data'];
@@ -274,6 +276,7 @@ final class WebsiteCheckout {
             self::ensure($subtotal+$fee<=100000000,'Order amount exceeds the supported range.');
             $quote=['destination'=>hash('sha256',json_encode([$body['deliveryAddress'],$lat,$lng],JSON_THROW_ON_ERROR)),'cutoff'=>$w['cutoff'],'areaName'=>$area['name'],'version'=>$config['version'],'items'=>$lines,'quantity'=>$quantity,'subtotalPaise'=>$subtotal,'feePaise'=>$fee,
                 'totalPaise'=>$subtotal+$fee,'meal'=>$meal,'date'=>$day,'area'=>$area['id'],'from'=>$w['from'],'by'=>$w['by']];
+            $quote=(new WebsiteOffers($this->store,$this->now()))->price($quote,$body,$pending);
             return success($quote+['digest'=>hash('sha256',json_encode($quote,JSON_THROW_ON_ERROR))]);
         }
         throw new HttpError(409,'Ordering window closed for this meal.');

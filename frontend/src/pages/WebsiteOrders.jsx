@@ -1,3 +1,4 @@
+import WebsiteOffers from '../components/WebsiteOffers'
 import '../styles/order-mobile.css';
 import WebsiteDeliverySettings from '../components/WebsiteDeliverySettings';
 import { useEffect, useRef, useState } from 'react';
@@ -77,27 +78,56 @@ export default function WebsiteOrders(){
   catch(e){setError('Order '+order._id+' - '+(e.response?.data?.message||'Update could not be confirmed. Refresh before retrying.'));}
   finally{pending.current.delete(order._id);setSaving(old=>({...old,[order._id]:false}));}
  };
- const matches=orders.filter(o=>(!date||date===o.serviceDate||date===o.orderDate?.slice(0,10))&&(!area||area===o.quote?.areaName)&&(!meal||o.items?.some(i=>i.mealType===meal)));
+ const [period,periodChange]=useState('All dates'),[payment,paymentChange]=useState('')
+ const ist=offset=>new Date(Date.now()+19800000-offset*86400000).toISOString().slice(0,10)
+ const today=ist(0)
+ async function receipt(id){
+   try{
+     const {data}=await api.get('/website-orders/'+id+'/receipt',{responseType:'blob'})
+     const a=document.createElement('a')
+     a.href=URL.createObjectURL(data);a.download='OM-Web-'+id+'.pdf';a.click()
+     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+   }catch{setError('Cannot retrieve verified receipt for '+id)}
+ }
+ const [archived,archive]=useState(false)
+ const matches=orders.filter(o=>!!o.ownerTest===archived&&(!payment||o.paymentStatus===payment)&&(period!=='This month'||(o.serviceDate||o.orderDate||'').startsWith(today.slice(0,7)))&&(!date||date===o.serviceDate||date===o.orderDate?.slice(0,10))&&(!area||area===o.quote?.areaName)&&(!meal||o.items?.some(i=>i.mealType===meal)));
+ const visible=matches.filter(order=>(filter==='All'||order.orderStatus===filter)&&[order._id,order.customerName,order.mobileNumber,order.deliveryAddress].join(' ').toLowerCase().includes(search.toLowerCase()));
  const kitchen=new Map();
- for(const o of matches)if(o.channel==='web-prepaid'&&o.paymentStatus==='Paid'&&o.orderStatus==='Confirmed'){
+ for(const o of visible)if(o.channel==='web-prepaid'&&o.paymentStatus==='Paid'&&o.orderStatus==='Confirmed'){
   for(const i of o.items){
    const group=[o.serviceDate,o.quote.meal,i.extra?'Extra':'Tiffin',i.name].join(' / ');
    kitchen.set(group,(kitchen.get(group)||0)+i.quantity);
   }
  }
- const visible=matches.filter(order=>(filter==='All'||order.orderStatus===filter)&&[order._id,order.customerName,order.mobileNumber,order.deliveryAddress].join(' ').toLowerCase().includes(search.toLowerCase()));
- return <div className="om-order-form mx-auto max-w-6xl p-4 sm:p-8"><div className="mb-6"><h2 className="text-2xl font-bold text-slate-900">Website orders</h2><p className="mt-2 text-sm text-slate-500">Set your service hours, manage areas and review orders.</p></div><WebsiteDeliverySettings/>
+ const count=fn=>visible.filter(fn).length
+ const stats=[
+   ['Today',count(o=>o.serviceDate===today)],['Confirmed',count(o=>o.orderStatus==='Confirmed')],
+   ...['Lunch','Dinner'].map(m=>[m,count(o=>o.quote?.meal===m)]),
+   ...['Out for Delivery','Delivered'].map(s=>[s,count(o=>o.orderStatus===s)]),
+   ['Payment pending',count(o=>o.paymentStatus==='Pending')],
+   ['Cancelled / refunded',count(o=>o.orderStatus==='Cancelled'||o.refundedPaise>0)],
+   ['Delivered revenue','₹'+(visible.reduce((n,o)=>n+(o.orderStatus==='Delivered'&&o.capture?o.capture.amount-(o.refundedPaise||0):0),0)/100).toFixed(2)]
+ ]
+ return <div className="om-order-form mx-auto max-w-6xl p-4 sm:p-8"><div className="mb-6"><h2 className="text-2xl font-bold text-slate-900">Website orders</h2><p className="mt-2 text-sm text-slate-500">Set your service hours, manage areas and review orders.</p></div><section className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-3">{stats.map(([label,value],i)=><div key={label} className={'rounded-2xl p-3 text-white '+['bg-slate-900','bg-blue-700','bg-emerald-800','bg-amber-700'][i%4]}><span className="text-sm">{label}</span><strong className="block text-xl">{value}</strong></div>)}</section>
+ <details className="mb-4"><summary className="cursor-pointer font-bold text-blue-800">Booking &amp; delivery settings</summary><WebsiteDeliverySettings/></details>
+ <details className="mb-4"><summary className="cursor-pointer font-bold text-blue-800">Coupons &amp; Offers</summary><WebsiteOffers/></details>
  <div id="order-list" className="mb-4 flex flex-wrap gap-3">
-  <input className="rounded-lg border p-2" type="date" aria-label="Delivery date" value={date} onChange={e=>setDate(e.target.value)}/>
+  <select aria-label="Period" value={period} onChange={e=>{const p=e.target.value;periodChange(p);setDate(p==='Today'?today:p==='Yesterday'?ist(1):'')}}>{['All dates','Today','Yesterday','This month','Custom date'].map(v=><option key={v}>{v}</option>)}</select>
+  <select aria-label="Payment status" value={payment} onChange={e=>paymentChange(e.target.value)}><option value="">All payments</option>{[...new Set(orders.map(o=>o.paymentStatus).filter(Boolean))].map(v=><option key={v}>{v}</option>)}</select>
+  <input className="rounded-lg border p-2" type="date" aria-label="Delivery date" value={date} onChange={e=>{periodChange('Custom date');setDate(e.target.value)}}/>
   <select className="rounded-lg border p-2" aria-label="Meal" value={meal} onChange={e=>setMeal(e.target.value)}><option value="">All meals</option><option>Lunch</option><option>Dinner</option></select>
   <select className="max-w-full rounded-lg border p-2" aria-label="Area" value={area} onChange={e=>setArea(e.target.value)}><option value="">All areas</option>{[...new Set(orders.map(o=>o.quote?.areaName).filter(Boolean))].map(a=><option key={a}>{a}</option>)}</select>
+  <label><input type="checkbox" checked={archived} onChange={e=>archive(e.target.checked)}/> Owner tests only</label>
   <button className="underline" onClick={()=>window.location.reload()}>Refresh orders</button>
  </div>
  {kitchen.size>0&&<section className="mb-5 rounded-xl border bg-white p-4"><h3 className="font-bold">Kitchen list &middot; confirmed prepaid orders</h3>{[...kitchen].map(([name,n])=><p key={name}>{name} &times; {n}</p>)}</section>}<div className="mb-6 flex flex-wrap gap-3"><input aria-label="Search website orders" placeholder="Search order ID, customer, phone or address" value={search} onChange={event=>setSearch(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-200 px-4 py-3"/><select aria-label="Order status filter" value={filter} onChange={event=>setFilter(event.target.value)} className="rounded-xl border border-slate-200 px-4 py-3">{['All','Payment Review',...statuses].map(status=><option key={status}>{status}</option>)}</select></div>
  {confirmation&&<p role="status" className="mb-5 break-all">{confirmation}</p>}
  {error&&<p role="alert" className="mb-5 text-sm text-red-600">{error}</p>}{loading?<p role="status">Loading orders…</p>:!visible.length?<p className="rounded-2xl bg-white p-6 text-slate-500">No matching orders.</p>:<div className="space-y-4">{visible.map(order=><article key={order._id} className="rounded-2xl border border-slate-200 bg-white p-5"><div className="flex flex-wrap justify-between gap-4"><div><h3 className="font-bold text-slate-900">{order.customerName}</h3><p className="break-all text-sm">{order._id} &middot; {order.orderStatus}</p>
  {order.channel==='web-prepaid'&&<>
+  {order.ownerTest&&<p>Archived owner test · Live payment retained</p>}
+  {order.capture&&<button className="text-blue-800 underline" onClick={()=>receipt(order._id)}>Download receipt</button>}
+  <p>{order.quote.meal} · {order.quote.areaName} · {order.serviceDate}</p>
   {order.deliveredAt&&<p>Delivered at {new Date(order.deliveredAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST</p>}
-  {['out','delivered'].map(kind=>order.notices?.[kind]&&<p key={kind} className="text-sm">{kind==='out'?'Dispatch':'Delivered'} WhatsApp &middot; {order.notices[kind].status}</p>)}
+  {['confirmed','admin','out','delivered'].map(kind=>order.notices?.[kind]&&<p key={kind} className="text-sm">{kind==='out'?'Dispatch':kind==='delivered'?'Delivered':kind} WhatsApp &middot; {order.notices[kind].status}</p>)}
  </>}<p className="mt-1 text-sm text-slate-500">{order.mobileNumber} · {new Date(order.orderDate).toLocaleDateString('en-IN')}</p><p className="mt-2 text-sm text-slate-600">{order.deliveryAddress}</p></div><div className="text-right"><p className="font-bold text-slate-900">₹{Number(order.totalAmount||0).toLocaleString('en-IN')}</p><p className="mt-1 text-xs text-slate-500">Payment: {order.paymentStatus}</p></div></div><ul className="my-4 text-sm text-slate-600">{order.items?.map((item,index)=><li key={index}>{item.quantity} × {item.name} · {item.mealType}</li>)}</ul>{order.channel==='web-prepaid'&&['Confirmed','Out for Delivery'].includes(order.orderStatus)&&<Assignment order={order} onChange={updated=>setOrders(old=>old.map(item=>item._id===updated._id?updated:item))}/>}{order.captureExceptions&&<p role="alert">Payment review required. Check {Object.keys(order.captureExceptions).join(', ')} in Razorpay before taking action.</p>}{order.channel==='web-prepaid'&&order.capture&&<RefundReview order={order} onChange={updated=>setOrders(old=>old.map(item=>item._id===updated._id?updated:item))}/>}{order.specialInstructions&&<p className="mb-4 text-sm text-slate-500">{order.specialInstructions}</p>}<div className="flex flex-wrap items-center gap-3"><select aria-label={'Status for '+order.customerName} disabled={saving[order._id]} value={drafts[order._id]||order.orderStatus} onChange={event=>setDrafts(old=>({...old,[order._id]:event.target.value}))} className="rounded-xl border border-slate-200 px-3 py-2">{(order.channel==='web-prepaid'?[order.orderStatus,...(order.orderStatus==='Confirmed'?['Out for Delivery']:order.orderStatus==='Out for Delivery'?['Delivered']:[])]:statuses).map(status=><option key={status}>{status}</option>)}</select><button type="button" disabled={saving[order._id]||!drafts[order._id]||drafts[order._id]===order.orderStatus} onClick={()=>save(order)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving[order._id]?'Saving…':'Update status'}</button></div></article>)}</div>}</div>;
 }

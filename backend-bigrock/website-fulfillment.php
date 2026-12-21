@@ -46,8 +46,10 @@ final class WebsiteFulfillment {
                 'customerName'=>trim($body['customerName']),'mobileNumber'=>$identity['phone'],'consent'=>true,'deliveryAddress'=>$body['deliveryAddress'],
                 'gps'=>array_intersect_key($body['gps'],array_flip(['lat','lng','timestamp','accuracy'])),'totalAmount'=>$q['totalPaise']/100,
                 'specialInstructions'=>is_string($body['specialInstructions']??null)&&strlen($body['specialInstructions'])<=500?$body['specialInstructions']:'','paymentStatus'=>'Pending','orderStatus'=>'Pending','expires'=>$expires,'history'=>[]];
+            if(isset($body['_member'])) $order['member']=$body['_member'];
             $this->payload($order,'admin');
             $this->payload($order,'confirmed');
+            (new WebsiteOffers($this->store,$this->now()))->record($order);
             return $this->store->put('websiteorders',$order,true);
         });
     }
@@ -111,6 +113,10 @@ final class WebsiteFulfillment {
                 if (!isset($o['failedAttempts'][$failed['id']])) {
                     $o['failedAttempts'][$failed['id']]=$this->now()->format(DATE_ATOM);
                     $o['paymentStatus']='Attempt failed';
+                    if (!empty($o['quote']['promotion'])) {
+                        $o['expires']=min($o['expires'],$this->now()->getTimestamp());
+                        (new WebsiteOffers($this->store,$this->now()))->record($o);
+                    }
                     $this->store->put('websiteorders',$o);
                 }
                 return success(['recorded'=>true]);
@@ -138,11 +144,13 @@ final class WebsiteFulfillment {
             if (($o['capture']['id']??null)===$p['id']) return success(['duplicate'=>true]);
             if (isset($o['capture'])||$this->store->first('websiteorders',fn($r)=>($r['capture']['id']??null)===$p['id']))
                 throw new HttpError(409,'Payment needs review.');
-            $o['capture']=only($p,['id','amount','fee','tax','order_id'])+['at'=>gmdate(DATE_ATOM,$event['created_at'])];
-            $late=$o['expires']<=$this->now()->getTimestamp()||$o['orderStatus']!=='Pending';
+            $o['capture']=only($p,['id','amount','fee','tax','order_id','method'])+['account'=>$event['account_id'],'environment'=>$this->settings['razorpayWallet']['environment']??null,'at'=>gmdate(DATE_ATOM,$event['created_at'])];
+            $late=!empty($o['ownerTest'])||$o['expires']<=$this->now()->getTimestamp()||$o['orderStatus']!=='Pending';
             $o['paymentStatus']='Paid';
+            OnlinePayments::website($this->store,$this->settings,$o,$p+['created_at'=>$event['created_at']]);
             $o['orderStatus']=$late?'Payment Review':'Confirmed';
             $o['history'][]=['status'=>$o['orderStatus'],'at'=>$this->now()->format(DATE_ATOM),'source'=>'razorpay'];
+            if (!$late) (new WebsiteOffers($this->store,$this->now()))->record($o);
             if (!$late) {
                 $this->enqueue($o,'confirmed');
                 $this->enqueue($o,'admin');
@@ -165,6 +173,7 @@ final class WebsiteFulfillment {
             if ($action==='Cancel'&&in_array($o['orderStatus'],['Confirmed','Payment Review','Out for Delivery'],true)){
                 $o['orderStatus']='Cancelled';
                 $o['assigned']='';
+                (new WebsiteOffers($this->store,$this->now()))->record($o);
             } elseif ($action==='Request'&&in_array($state,['None','Rejected','Failed','Partially refunded'],true)){
                 $amount=$body['amountPaise']??null;
                 if (!is_int($amount)||$amount<=0||$amount>$balance) throw new HttpError(400,'Check the remaining refundable balance.');
@@ -205,12 +214,15 @@ final class WebsiteFulfillment {
             }
             if ($total>$o['capture']['amount']) throw new HttpError(409,'Refund exceeds capture.');
             $o['refundedPaise']=$total;
+            OnlinePayments::website($this->store,$this->settings,$o,$o['capture']+['currency'=>'INR','captured'=>true,'status'=>'captured',
+                'amount_refunded'=>$total,'created_at'=>strtotime($o['capture']['at'])]);
             $full=$total===$o['capture']['amount'];
             $o['refundStatus']=$full?'Refunded':($pending?'Pending':($status==='failed'?'Failed':'Partially refunded'));
             if ($full&&in_array($o['orderStatus'],['Confirmed','Out for Delivery','Payment Review'],true)) {
                 $o['orderStatus']='Cancelled';
                 $o['assigned']='';
             }
+            (new WebsiteOffers($this->store,$this->now()))->record($o);
             $o['history'][]=['source'=>'razorpay','action'=>$event['event'],'reference'=>$id,'amountPaise'=>$r['amount'],'at'=>$at];
             $this->store->put('websiteorders',$o);
             return success(['recorded'=>true]);
@@ -312,7 +324,7 @@ final class WebsiteFulfillment {
         return success($rows);
     }
     private function deliveryError(?array $o,string $next):?string {
-        if (($o['channel']??'')!=='web-prepaid'||$o['paymentStatus']!=='Paid'||empty($o['capture']['id'])
+        if (!empty($o['ownerTest'])||($o['channel']??'')!=='web-prepaid'||$o['paymentStatus']!=='Paid'||empty($o['capture']['id'])
             ||!empty($o['captureExceptions'])||in_array($o['refundStatus']??'',['Pending','Approved','Refunded'],true))
             return 'Check payment or refund status.';
         if ($o['serviceDate']!==$this->now()->format('Y-m-d')) return 'Delivery is only allowed on '.$o['serviceDate'].' IST.';
@@ -326,7 +338,10 @@ final class WebsiteFulfillment {
             $at=$this->now()->format(DATE_ATOM);
             $o['orderStatus']=$next;
             $o['history'][]=['status'=>$next,'at'=>$at,'source'=>$actor];
-            if ($next==='Delivered') $o['deliveredAt']=$at;
+            if ($next==='Delivered') {
+                $o['deliveredAt']=$at;
+                (new WebsiteOffers($this->store,$this->now()))->record($o);
+            }
             if ($o['consent']) $this->enqueue($o,$next==='Delivered'?'delivered':'out');
             return success($this->store->put('websiteorders',$o));
         });

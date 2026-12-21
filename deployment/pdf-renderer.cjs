@@ -22,17 +22,51 @@ process.stdin.on('end',async()=>{
   if(payload.type==='website-receipt'){
    const PDFDocument=require('./backend/node_modules/pdfkit');
    const d=payload.data, doc=new PDFDocument({size:'A4',margin:48});
-   const money=p=>'INR '+(p/100).toFixed(2);
+   const path=require('path'), navy='#132E51',green=d.primary||'#036753',money=p=>'₹'+(p/100).toFixed(2);
+   const font=name=>path.join(__dirname,'backend/assets/fonts/NotoSans'+name+'-Regular.ttf');
    doc.pipe(process.stdout);
-   doc.fillColor('#145448').fontSize(20).text('OM TIFFIN SERVICE').moveDown(0.4);
-   doc.fillColor('#183048').fontSize(15).text('Online order payment receipt').moveDown();
-   doc.fontSize(11).text('Order '+d._id).text('Payment received '+new Date(d.paidAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST');
-   if(d.paymentReference)doc.text('Payment reference '+d.paymentReference);
-   if(d.areaName)doc.text('Delivery area '+d.areaName);
-   doc.text(d.serviceDate+'   '+d.meal+'   '+d.from+' - '+d.by+' IST').moveDown();
-   for(const line of d.items) doc.text(line.quantity+' x '+line.name+'    '+money(line.linePaise)).moveDown(0.4);
-   doc.text('Delivery    '+money(d.feePaise)).moveDown();
-   doc.fontSize(16).fillColor('#145448').text('Paid    '+money(d.totalPaise));
+   const text=(value,x,y,width,size=10,color=navy,align='left')=>{
+     const str=String(value??'').replace(/[\r\n]+/g,' ');
+     doc.font(font(/[\u0a80-\u0aff]/.test(str)?'Gujarati':/[\u0900-\u097f]/.test(str)?'Devanagari':''));
+     doc.fontSize(size).fillColor(color).text(str,x,y,{width,align,height:size*1.65,ellipsis:true});
+   };
+   const date=new Date(d.paidAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
+   const clock=t=>{const [h,m]=t.split(':');return (+h%12||12)+':'+m+(h<12?' AM':' PM')};
+   const header=()=>{
+     doc.image(path.join(__dirname,'frontend/src/assets/logo.png'),40,34,{fit:[62,62]});
+     text('OM TIFFIN SERVICE',115,39,275,19);
+     text(d.contact||'www.omtiffinservices.com',115,70,300);
+     text(d._id==='SAMPLE'?'SAMPLE ONLY':'PAID  /  VERIFIED',370,47,182,13,green,'right');
+     doc.rect(40,110,512,3).fill('#DAA534');
+     text('Receipt  WEB-'+d._id,40,128,310,12);
+     text(date+' IST',342,128,210,10,green,'right');
+     text('Order  '+d._id,40,155,300);
+     text((d.method||'Razorpay')+'  '+d.paymentReference,293,155,259,10,navy,'right');
+     text(d.customerName,40,187,270,12);text(d.mobileNumber,315,187,237,11,navy,'right');
+     text(d.serviceDate+'   '+d.meal+'   '+clock(d.from)+' – '+clock(d.by)+' IST',40,211,300);
+     text(d.areaName,345,211,207,10,navy,'right');
+     doc.rect(40,244,512,30).fill(navy);
+     for(const [i,key] of ['Item','Qty','Unit price','Amount'].entries())text(key,[52,287,335,435][i],251,[226,38,90,106][i],10,'white',i?'right':'left');
+   };
+   header();
+   let y=276;
+   for(const [i,line] of d.items.entries()){
+     if(y>718){doc.addPage();header();y=276}
+     if(i%2===0)doc.rect(40,y,512,27).fill('#F0F6FA');
+     text(line.name,52,y+6,226);text(line.quantity,287,y+6,38,10,navy,'right');
+     text(money(line.unitPaise),335,y+6,90,10,navy,'right');text(money(line.linePaise),435,y+6,106,10,navy,'right');y+=27;
+   }
+   if(y>550){doc.addPage();header();y=276}
+   y+=14;
+   for(const [label,p] of [['Food subtotal',d.subtotalPaise],['Delivery',d.feePaise],['Coupon',-d.promotion?.discount],['Rewards',-d.promotion?.redeemed]]){
+     if(!Number.isFinite(p)||(!p&&label!=='Delivery'))continue;
+     text(label,240,y,168,10,navy,'right');text(money(p),420,y,121,10,navy,'right');y+=21;
+   }
+   doc.rect(40,y,512,37).fill(green);
+   text('Amount paid',52,y+7,220,14,'white');text(money(d.totalPaise),300,y+7,241,14,'white','right');
+   if(d.promotion?.earn)text('Eligible after delivery: '+money(d.promotion.earn)+' • '+d.promotion.days+' days',40,y+45,505);
+   text(d.footer||'Thank you for choosing OM Tiffin Service',40,741,512,10,green,'center');
+   text('www.omtiffinservices.com',40,758,512,10,navy,'center');
    doc.end();return;
   }
   if(payload.type==='financial-report'){

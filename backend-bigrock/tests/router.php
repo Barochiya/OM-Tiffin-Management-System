@@ -622,3 +622,100 @@ foreach(['gu'=>['1174597102103674','om_payment_recovery_notice_gujarati'],
 }
 check(!$recoveryStore->events);
 echo "PASS provider identity, language, body, status and no dispatch.",PHP_EOL;
+
+// Website checkout uses synthetic provider responses. Never send or settle money here.
+(function() {
+    $s=new RouterMemoryStore();
+    $a=str_repeat('a',24);$b=str_repeat('b',24);$ref=str_repeat('c',24);
+    $cfg=['JWT_SECRET'=>'synthetic-admin-secret-key','CUSTOMER_JWT_SECRET'=>'synthetic-customer-secret-key','migration'=>['writesEnabled'=>true],
+        'websiteCheckout'=>['accountId'=>'acc_fixture'],'razorpayWallet'=>['accountId'=>'acc_fixture','environment'=>'live',
+        'keyId'=>'rzp_live_fixture','keySecret'=>'mock','webhookSecret'=>str_repeat('s',32)]];
+    $router=new OMT\Router($s,$cfg);
+    foreach ([$a,$b] as $i=>$id) {
+        $s->put('customeraccounts',['_id'=>$id,'customer'=>$id,'loginEnabled'=>true,'isFirstLogin'=>false]);
+        $s->put('tiffins',['_id'=>$id,'phone'=>'900000000'.$i]);
+        $tokens[] = OMT\signToken(['id'=>$id,'type'=>'customer'],$cfg['CUSTOMER_JWT_SECRET'],3600);
+    }
+    [$first,$second]=$tokens;
+    $path='/customer-portal/website-orders';
+    rejected(fn()=>$router->dispatch('GET','/website-orders/offers',[],[],$first),401);
+    rejected(fn()=>$router->dispatch('GET','/website-orders/'.$ref.'/receipt',[],[],$second),401);
+    rejected(fn()=>$router->dispatch('GET',$path),401);
+    $router->dispatch('PUT',$path.'/addresses',[],['version'=>0,'addresses'=>['Sample address']],$first);
+    check($router->dispatch('GET',$path,[],[],$second)[1]['data']['book']['addresses']===[]);
+    $tracking=str_repeat('f',64);
+    $q=['meal'=>'Lunch','areaName'=>'Sector 2','subtotalPaise'=>10000,'feePaise'=>3000,'totalPaise'=>13000,
+        'items'=>[['id'=>$a,'quantity'=>1,'unitPaise'=>10000,'linePaise'=>10000,'name'=>'Sample tiffin']]];
+    $payment=['id'=>'pay_example','amount'=>13000,'order_id'=>'order_sample','currency'=>'INR','status'=>'captured','captured'=>true,
+        'fee'=>306,'tax'=>46,'created_at'=>time(),'at'=>gmdate(DATE_ATOM)];
+    $o=['_id'=>$ref,'channel'=>'web-prepaid','paymentStatus'=>'Paid','orderStatus'=>'Confirmed','capture'=>$payment,
+        'quote'=>$q,'gatewayOrder'=>'order_sample','mobileNumber'=>'919000000000','customerName'=>'Sample','serviceDate'=>'2026-12-21',
+        'consent'=>true,'trackingHash'=>hash('sha256',$tracking),'trackingExpires'=>time()+60,'items'=>$q['items']];
+    $s->put('websiteorders',$o);
+    $proof=['tracking'=>$ref.'.'.$tracking];
+    rejected(fn()=>$router->dispatch('POST',$path.'/link',[],$proof,$second),403);
+    rejected(fn()=>$router->dispatch('POST',$path.'/link',[],['tracking'=>'invalid'],$first),403);
+    $router->dispatch('POST',$path.'/link',[],$proof,$first);
+    check(count($router->dispatch('GET',$path,[],[],$first)[1]['data']['orders'])===1);
+    check(!$router->dispatch('GET',$path,[],[],$second)[1]['data']['orders']);
+    rejected(fn()=>$router->dispatch('GET',$path.'/'.$ref.'/receipt',[],[],$second),404);
+    $s->put('websitereceipts',['_id'=>$ref,'content'=>base64_encode('fixture'),'sha256'=>hash('sha256','fixture')]);
+    check($router->dispatch('GET',$path.'/'.$ref.'/receipt',[],[],$first)[0]===200);
+    $w=new OMT\Wallet($s);
+    $gateway=new OMT\RazorpayWallet($s,$w,new OMT\WalletTopUps($s,$w,$cfg),$cfg,
+        fn($url,$body)=>$url==='/payments/pay_example'?$payment:['items'=>[],'count'=>0]);
+    $online=new OMT\OnlinePayments($s,$cfg);
+    $online->sync($gateway,$a);
+    check(count($s->all(OMT\OnlinePayments::PAYMENTS))===1);
+    OMT\OnlinePayments::website($s,$cfg,$o,$payment);
+    $report=$online->report(['purpose'=>'website','search'=>$ref]);
+    check(count($report['transactions'])===1&&$report['summary']['websitePaise']===13000&&$report['summary']['billPaise']===0);
+    $row=$report['transactions'][0];
+    check($row['feeExcludingTaxPaise']===260&&$row['taxPaise']===46&&$row['expectedNetPaise']===12694&&$row['settlementStatus']==='pending');
+    check($online->report(['basis'=>'settlement'])['total']===0);
+    echo "PASS website backfill, duplicate capture, fees, pending settlement, ownership, address isolation and receipt authorization.\n";
+    $now=new DateTimeImmutable('2026-12-21 12:00:00 Asia/Kolkata');
+    $offers=new OMT\WebsiteOffers($s,$now);
+    $base=$offers->admin()[1]['data'];
+    check(!array_filter(array_intersect_key($base['policy'],array_flip(['wallet','coupons','cashback','combine']))));
+    $p=['wallet'=>true,'coupons'=>true,'cashback'=>true]+$base['policy'];
+    $offers->manage(['action'=>'policy','revision'=>0,'policy'=>$p],$a);
+    $coupon=['code'=>'sample','name'=>'Sample','active'=>true,'type'=>'percent','value'=>10,'start'=>'2026-12-20T00:00','end'=>'2026-12-22T00:00','uses'=>1];
+    $offers->manage(['action'=>'save','revision'=>1,'coupon'=>$coupon],$a);
+    rejected(fn()=>$offers->manage(['action'=>'save','revision'=>2,'coupon'=>$coupon],$a),409);
+    $request=['_member'=>$a,'coupon'=>'Sample'];
+    $quote=$offers->price($q,$request,null);
+    check($quote['totalPaise']===12000&&$quote['promotion']['earn']===450);
+    rejected(fn()=>$offers->price($q,['redeem'=>true]+$request,null),409);
+    $order=['_id'=>str_repeat('d',24),'member'=>$a,'quote'=>$quote,'expires'=>$now->getTimestamp()+500,'orderStatus'=>'Pending','paymentStatus'=>'Pending']+$o;
+    unset($order['capture']);
+    $s->put('websiteorders',$order);$offers->record($order);
+    rejected(fn()=>$offers->price($q,['_member'=>$b]+$request,null),409);
+    $order['paymentStatus']='Attempt failed';$s->put('websiteorders',$order);$offers->record($order);
+    check($offers->price($q,$request,null)['totalPaise']===12000);
+    $order['capture']=['amount'=>12000];$order['paymentStatus']='Paid';$order['orderStatus']='Confirmed';
+    $s->put('websiteorders',$order);$offers->record($order);
+    check($offers->wallet($a)['pending']===450);
+    $order['orderStatus']='Delivered';$order['deliveredAt']=$now->format(DATE_ATOM);
+    $s->put('websiteorders',$order);$offers->record($order);$offers->record($order);
+    check($offers->wallet($a)['available']===450&&$offers->wallet($b)['available']===0);
+    $use=['_member'=>$a,'redeem'=>true];
+    $next=$offers->price($q,$use,null);
+    check($next['totalPaise']===12550&&$next['promotion']['earn']===478);
+    $hold=['_id'=>str_repeat('e',24),'quote'=>$next,'orderStatus'=>'Pending','paymentStatus'=>'Pending']+$order;
+    unset($hold['capture'],$hold['deliveredAt']);
+    $s->put('websiteorders',$hold);$offers->record($hold);
+    rejected(fn()=>$offers->price($q,$use,null),409);
+    check((new OMT\WebsiteOffers($s,$now->modify('+11 minutes')))->wallet($a)['available']===450);
+    check((new OMT\WebsiteOffers($s,$now->modify('+10 days')))->wallet($a)['expired']===450);
+    $hold['orderStatus']='Confirmed';$hold['paymentStatus']='Paid';$hold['capture']=['amount'=>12550];
+    $s->put('websiteorders',$hold);$offers->record($hold);
+    $order['refundedPaise']=6000;$offers->record($order);
+    check($offers->wallet($a)['outstanding']===225);
+    $order['refundedPaise']=12000;$offers->record($order);
+    check($offers->wallet($a)['outstanding']===450);
+    $hold['orderStatus']='Cancelled';$s->put('websiteorders',$hold);$offers->record($hold);
+    check($offers->wallet($a)['outstanding']===0&&$offers->wallet($a)['available']===0);
+    check(!$s->all('wallets')&&!$s->events);
+    echo "PASS coupon contention, failed and expired holds, delivery credit, redemption, reversal and cancellation.\n";
+})();

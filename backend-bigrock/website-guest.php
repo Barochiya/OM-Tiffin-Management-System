@@ -78,7 +78,7 @@ final class WebsiteGuest {
                 $nonce=bin2hex(random_bytes(16));
                 $challenge=$id.$nonce;
                 $doc+=['nonce'=>$nonce,'phone'=>$to,'digest'=>$q['digest'],'expires'=>$now+self::OTP_SECONDS,'attempts'=>0,
-                    'pendingId'=>$pending['_id']??null,'proof'=>$this->digest($challenge.$code),'policy'=>$this->digest($this->checkout->policy())];
+                    'member'=>$body['_member']??null,'pendingId'=>$pending['_id']??null,'proof'=>$this->digest($challenge.$code),'policy'=>$this->digest($this->checkout->policy())];
                 $this->store->put('websitechallenges',$doc,!$row);
                 $this->store->queue('web-otp:'.$nonce,['kind'=>'website-otp','documentId'=>$id,'nonce'=>$nonce,'to'=>$to,
                     'templateName'=>'om_tiffin_customer_otp','languageCode'=>'en_GB','components'=>[
@@ -103,7 +103,7 @@ final class WebsiteGuest {
                 $this->store->put('websitechallenges',$row);
                 return null;
             }
-            if ($row['digest']!==($body['digest']??null)||$row['policy']!==$this->digest($this->checkout->policy()))
+            if (($row['member']??null)!==($body['_member']??null)||$row['digest']!==($body['digest']??null)||$row['policy']!==$this->digest($this->checkout->policy()))
                 throw new HttpError(409,'Review the latest terms and quote.');
             $order=$this->orders->reserve($body,['phone'=>$row['phone'],'verifiedUntil'=>$row['expires']],$row['nonce']);
             if (isset($row['pendingId']) && $order['_id']!==$row['pendingId'])
@@ -139,12 +139,39 @@ final class WebsiteGuest {
         $this->checkout->verifyReservation($o);
         return success(['tracking'=>$o['_id'].'.'.$token,'orderId'=>$gateway['id'],'amount'=>$o['quote']['totalPaise'],'keyId'=>$config['keyId']]);
     }
+    public function design(?array $b=null,bool $preview=false):array {
+        $id='000000000000000000000001';
+        $current=$this->store->get('webreceiptdesign',$id)??['_id'=>$id,'revision'=>0,'primary'=>'#036753',
+            'contact'=>$this->settings['websiteCheckout']['publicContact']??(new Documents($this->store))->settings()[1]['data']['receipt']['contact'],
+            'footer'=>'Thank you for choosing OM Tiffin Service'];
+        if ($b===null)return success($current);
+        if(!is_string($b['primary']??null)||!preg_match('/^#[a-f0-9]{6}$/iD',$b['primary'])
+            ||!is_string($b['contact']??null)||mb_strlen($b['contact'])>60
+            ||!is_string($b['footer']??null)||mb_strlen($b['footer'])>80)throw new HttpError(400,'Check receipt details.');
+        $values=array_intersect_key($b,array_flip(['primary','contact','footer']));
+        if ($preview) {
+            $bytes=(new PdfRenderer())->run(['type'=>'website-receipt','data'=>$values+['_id'=>'SAMPLE','paidAt'=>gmdate(DATE_ATOM),
+                'customerName'=>'Sample customer','paymentReference'=>'SAMPLE','serviceDate'=>gmdate('Y-m-d',time()+19800),'meal'=>'Lunch',
+                'from'=>'12:30','by'=>'13:00','items'=>[['quantity'=>1,'name'=>'Sample meal','unitPaise'=>10000,'linePaise'=>10000]],
+                'subtotalPaise'=>10000,'feePaise'=>3000,'totalPaise'=>13000]]);
+            return [200,new PdfResponse($bytes,'Website-preview.pdf')];
+        }
+        return $this->store->transaction(function()use($b,$values,$id){
+            $row=$this->store->get('webreceiptdesign',$id);
+            if (($b['revision']??null)!==($row['revision']??0)) throw new HttpError(409,'Reload the design.');
+            $this->store->prepareCollections(['webreceiptdesign']);
+            return success($this->store->put('webreceiptdesign',$values+['_id'=>$id,'revision'=>$b['revision']+1],!$row));
+        });
+    }
     public function track(array $body,bool $receipt=false,bool $resume=false):array {
         $token=$body['tracking']??'';
         if (!is_string($token)||!preg_match('/^([a-f0-9]{24})\.([a-f0-9]{64})$/D',$token,$m)) throw new HttpError(403,'Invalid order access.');
         $o=$this->store->get('websiteorders',$m[1]);
         if (($o['channel']??'')!=='web-prepaid'||($o['trackingExpires']??0)<=time()||(!hash_equals($o['trackingHash']??'',hash('sha256',$m[2])) && !in_array(hash('sha256',$m[2]),$o['previousTracking']??[],true)))
             throw new HttpError(403,'Invalid order access.');
+        return $this->present($o,$receipt,$resume);
+    }
+    public function present(array $o,bool $receipt=false,bool $resume=false):array {
         if ($resume) {
             $this->guard();
             if ($o['orderStatus']!=='Pending'||isset($o['capture'])||empty($o['gatewayOrder'])||$this->orders->expired($o))
@@ -152,11 +179,30 @@ final class WebsiteGuest {
             $this->checkout->verifyReservation($o);
             return success(['keyId'=>$this->gateway->credentials()['keyId'],'amount'=>$o['quote']['totalPaise'],'orderId'=>$o['gatewayOrder']]);
         }
-        $view=only($o,['refundStatus','refundedPaise','orderStatus','paymentStatus','serviceDate','items'])+only($o['quote'],['meal','from','by','totalPaise','feePaise']);
+        $view=only($o,['refundStatus','refundedPaise','orderStatus','paymentStatus','serviceDate','items'])+only($o['quote'],['meal','from','by','totalPaise','feePaise','areaName','subtotalPaise','promotion']);
         if ($o['orderStatus']==='Pending'&&$this->orders->expired($o)) $view['orderStatus']='Reservation expired';
-        if (!$receipt) return success($view);
+        unset($view['promotion']['lots']);
+        $view['paidAt']=$o['capture']['at']??null;
+        $view['timeline']=[];
+        foreach ($o['history']??[] as $event) if(isset($event['status'],$event['at']))
+            $view['timeline'][]=['status'=>$event['status'],'at'=>$event['at']];
+        $view['canResume']=false;
+        if (!$receipt) {
+            if ($view['orderStatus']==='Pending'&&!isset($o['capture'])&&!empty($o['gatewayOrder'])) {
+                try {
+                    $this->guard();
+                    $this->checkout->verifyReservation($o);
+                    $view['canResume']=true;
+                } catch (HttpError) {}
+            }
+            return success($view);
+        }
         if (empty($o['capture']['id'])||$o['paymentStatus']!=='Paid') throw new HttpError(409,'Verified payment required.');
         $view['paidAt']=$o['capture']['at'];
+        $view['customerName']=$o['customerName']??'';
+        $view['mobileNumber']=$o['mobileNumber']??'';
+        $view+=$this->design()[1]['data'];
+        $view['method']=$o['capture']['method']??'Razorpay';
         $view['paymentReference']=$o['capture']['id'];
         $view['areaName']=$o['quote']['areaName'];
         $id=$o['_id'];

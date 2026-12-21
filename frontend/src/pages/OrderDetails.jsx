@@ -1,8 +1,9 @@
+import {ApplyOffers} from '../components/WebsiteOffers'
 import '../styles/order-mobile.css';
-import useBooking from '../hooks/useBooking';
+import useBooking,{clock,formatDay} from '../hooks/useBooking';
 import MealAvailability from '../components/MealAvailability';
 import { useEffect, useState } from "react";
-import GuestPayment, {OrderTracker} from "../components/GuestPayment";
+import GuestPayment, {OrderTracker,Breakdown} from "../components/GuestPayment";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -11,12 +12,16 @@ import {
   ShoppingCart,
 } from "lucide-react";
 import { useCart } from "../context/CartContext";
+import {customerApi} from '../services/customerAuthService'
 import api from "../services/api";
 export default function OrderDetails() {
+  const [memberCheckout,member]=useState(!!sessionStorage.customerToken)
+  const [addresses,book]=useState([])
+  useEffect(()=>{if(memberCheckout)customerApi.get('/customer-portal/website-orders').then(r=>book(r.data.data.book.addresses)).catch(()=>member(false))},[memberCheckout])
   const [request,setRequest]=useState(null);
   const {
     cartItems,
-    cartTotal,deliveryDraft,
+    cartTotal,deliveryDraft,offer,
 
   } = useCart();
   const booking=useBooking()
@@ -26,17 +31,20 @@ export default function OrderDetails() {
   const [orderForm,setOrderForm]=useState(()=>deliveryDraft.current?.form||{
     customerName:'',mobileNumber:'',email:'',deliveryAddress:'',specialInstructions:''
   })
-  const [trackingStarted,setTrackingStarted]=useState(false)
+  const [trackingStarted,setTrackingStarted]=useState(()=>{
+    const code=sessionStorage.getItem('om-website-tracking')
+    return code&&sessionStorage.getItem('purchased-'+code.split('.')[0])?code:false
+  })
   const onlineOrdersEnabled=options?.enabled
   const [orderSubmitting, setOrderSubmitting] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
-  const [paid, setPaid] = useState(false);
+  const [price,setPrice]=useState(null);
   const [orderError, setOrderError] = useState("");
   const [placedOrderItems, setPlacedOrderItems] = useState([]);
-  const [placedOrderTotal, setPlacedOrderTotal] = useState(0);
+
   useEffect(()=>{
-    deliveryDraft.current=paid?null:{area,form:orderForm}
-  },[area,orderForm,deliveryDraft,paid])
+    deliveryDraft.current=trackingStarted?null:{area,form:orderForm}
+  },[area,orderForm,deliveryDraft,trackingStarted])
   const fetchLocation=()=>{
     setOrderError("");
     setGps(null);
@@ -91,12 +99,12 @@ export default function OrderDetails() {
     try {
       setOrderSubmitting(true);
       if(!located||area==='other')throw new Error('Missing location');
-      const {data}=await api.post('/website-orders/public/quote',{area,gps,mobileNumber,specialInstructions:orderForm.specialInstructions,deliveryAddress,orderDate,items:cartItems,version:options.version});
+      const {data}=await (memberCheckout?customerApi:api).post('/website-orders/public/quote',{...(memberCheckout?offer:{}),memberCheckout,area,gps,mobileNumber,specialInstructions:orderForm.specialInstructions,deliveryAddress,orderDate,items:cartItems,version:options.version});
       const quote=data.data;
-      setRequest({...orderForm,customerName,mobileNumber,area,gps,deliveryAddress,orderDate,items:cartItems,version:options.version,digest:quote.digest});
+      setRequest({...orderForm,...(memberCheckout?offer:{}),memberCheckout,customerName,mobileNumber,area,gps,deliveryAddress,orderDate,items:cartItems,version:options.version,digest:quote.digest});
       setPlacedOrderItems(quote.items.map(item=>({...item,menuItemId:item.id,price:item.unitPaise/100,mealType:quote.meal})));
-      setPlacedOrderTotal(quote.totalPaise/100);
-      setOrderMessage(quote.date+' · '+quote.meal+' '+quote.from+'–'+quote.by+' · Items ₹'+(quote.subtotalPaise/100).toFixed(2)+' · Delivery ₹'+(quote.feePaise/100).toFixed(2)+' · Total ₹'+(quote.totalPaise/100).toFixed(2)+'.');
+      setPrice(quote)
+      setOrderMessage(formatDay(quote.date)+' · '+quote.meal+' · '+clock(quote.from)+' – '+clock(quote.by)+' IST')
     } catch (error) {
       setOrderError(
         error?.response?.data?.message ||
@@ -106,6 +114,7 @@ export default function OrderDetails() {
       setOrderSubmitting(false);
     }
   };
+  if(trackingStarted)return <><OrderTracker initial={trackingStarted}/><div className="text-center"><Link to="/cart" className="underline">View Cart</Link>{cartItems.length>0&&<button className="ml-3 underline" onClick={()=>setTrackingStarted(false)}>Review remaining cart</button>}</div></>
   if (settingsLoading) {
     return (
       <div className="om-checkout-shell min-h-screen bg-slate-50">
@@ -134,35 +143,9 @@ export default function OrderDetails() {
   if (!onlineOrdersEnabled&&!trackingStarted) {
     return <OrderTracker/>;
   }
-  if (!cartItems.length && !orderMessage) {
-    return (<> <OrderTracker/>
-      <div className="om-checkout-shell min-h-screen bg-slate-50">
-        <div className="mx-auto flex min-h-screen max-w-3xl items-center justify-center px-4 py-12">
-          <div className="w-full rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-            <ShoppingCart
-              size={48}
-              className="mx-auto text-slate-300"
-            />
-            <h1 className="mt-5 text-3xl font-black text-slate-900">
-              Your cart is empty
-            </h1>
-            <p className="mt-3 text-slate-600">
-              Please add items to your cart before proceeding to order.
-            </p>
-            <Link
-              to="/cart"
-              className="mt-7 inline-flex items-center gap-2 rounded-xl bg-emerald-800 px-6 py-3 font-black text-white shadow-lg transition hover:bg-emerald-900"
-            >
-              <ArrowLeft size={18} />
-              Back to Cart
-            </Link>
-          </div>
-        </div>
-      </div></>
-    );
-  }
+  if (!cartItems.length && !orderMessage) return <OrderTracker/>
   return (
-    <div className="om-checkout-shell min-h-screen bg-slate-50 py-10">
+    <div className="om-checkout-shell min-h-screen bg-slate-50 py-5">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="mb-6">
           <Link
@@ -186,7 +169,7 @@ export default function OrderDetails() {
                 {orderMessage?'Review your order':'Review delivery availability'}
               </h1>
               <p className="mt-3 text-slate-600">
-                {paid?'Payment received.':options?.accepting?'Verify delivery before paying.':'Quotes only. Prepaid orders are currently unavailable.'}
+                {options?.accepting?'Verify delivery before paying.':'Quotes only. Prepaid orders are currently unavailable.'}
               </p>
             </div>
             {orderMessage && (
@@ -197,15 +180,15 @@ export default function OrderDetails() {
                 />
                 <div className="min-w-0 break-words font-semibold">
                   {orderMessage}
-                  {!paid && (options.accepting?' Verify your mobile to continue.':' Quote only. Checkout is unavailable. No order or payment was created.')}
+                  <Breakdown quote={price}/>
                   <p className="mt-2">{options?.areas?.find(a=>a.id===area)?.name} &middot; {request.deliveryAddress}</p>
                   <p>GPS captured for delivery &middot; {placedOrderItems.reduce((n,i)=>n+(i.extra?0:i.quantity),0)} tiffins</p>
-                  <button type="button" className="block underline" onClick={()=>{setPaid(false);setOrderMessage("");}}>Edit details</button>
+                  <button type="button" className="block underline" onClick={()=>{setRequest(null);setOrderMessage("");}}>Edit details</button>
                 </div>
               </div>
             )}
-            {orderMessage&&(trackingStarted||options?.accepting)&&request&&<GuestPayment onTracking={()=>setTrackingStarted(true)} request={request} policy={options?.policyText} paid={paid} onPaidChange={setPaid}/>}
-            {orderMessage&&!trackingStarted&&<button type="button" className="mt-4 underline" onClick={()=>{setRequest(null);setOrderMessage('');booking.refresh()}}>Review delivery details or change date</button>}
+            {orderMessage&&(trackingStarted||options?.accepting)&&request&&<GuestPayment onTracking={setTrackingStarted} request={request} policy={options?.policyText}/>}
+            {!orderMessage&&sessionStorage.getItem("om-website-tracking")&&<OrderTracker/>}
             {orderError && (
               <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-4 font-semibold text-red-700">
                 {orderError}
@@ -213,7 +196,9 @@ export default function OrderDetails() {
             )}
             {!orderMessage && (
               <>
-                <div className="mt-8 grid gap-5 md:grid-cols-2">
+                <div className="mt-5 grid gap-4 md:grid-cols-2">
+                  <h2 className="md:col-span-2 border-t pt-3 text-xl font-bold">Customer details</h2>
+                  {sessionStorage.customerToken&&<label className="md:col-span-2"><input type="checkbox" checked={memberCheckout} onChange={e=>member(e.target.checked)}/> Save to My Orders using my account mobile</label>}
                   <div>
                     <label
                       htmlFor="website-order-customer-name"
@@ -293,6 +278,7 @@ export default function OrderDetails() {
                       className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
+                  <h2 className="md:col-span-2 border-t pt-3 text-xl font-bold">Delivery address &amp; GPS</h2>
                   <label className="md:col-span-2 font-bold">Select Delivery Area *
                     <select required className="mt-2 w-full rounded-xl border p-3" value={area} onChange={event=>{setArea(event.target.value);setGps(null);setOrderForm(prev=>({...prev,deliveryAddress:''}));}}>
                       <option value="">Choose area</option>
@@ -308,6 +294,7 @@ export default function OrderDetails() {
                     >
                       Full Delivery Address *
                     </label>
+                    {memberCheckout&&addresses.length>0&&<select aria-label="Saved addresses" className="mb-2 w-full border p-2" value="" onChange={e=>{setGps(null);setOrderForm({...orderForm,deliveryAddress:e.target.value})}}><option value="">Use saved address</option>{addresses.map((v,i)=><option key={i}>{v}</option>)}</select>}
                     <textarea
                       id="website-order-address"
                       rows={3}
@@ -344,6 +331,7 @@ export default function OrderDetails() {
                     />
                   </div>
                 </div>
+                <ApplyOffers area={area} enabled={memberCheckout}/>
                 <div className="mt-7 flex justify-end">
                   <button
                     type="button"
@@ -399,14 +387,7 @@ export default function OrderDetails() {
                 </div>
               ))}
             </div>
-            <div className="mt-6 flex items-center justify-between border-t border-slate-200 pt-5">
-              <span className="font-bold text-slate-600">
-                Total
-              </span>
-              <span className="text-2xl font-black text-blue-700">
-                ₹{(orderMessage ? placedOrderTotal : cartTotal).toFixed(2)}
-              </span>
-            </div>
+            {!orderMessage&&<p className="mt-3 font-bold">Food subtotal ₹{cartTotal.toFixed(2)}<br/><small>Delivery calculated at review</small></p>}
           </aside>
         </div>
       </div>

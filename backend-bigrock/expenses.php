@@ -407,13 +407,14 @@ final class Expenses {
             if (isset($days[$served])) {
                 $days[$served]['websiteRevenuePaise']+=$earned;
                 $days[$served]['websiteAdvanceChangePaise']-=$earned;
-                $days[$served]['websiteQty']+=$q['quantity'];
+                if(empty($order['ownerTest'])) $days[$served]['websiteQty']+=$q['quantity'];
                 $days[$served]['totalQty']+=$q['quantity'];
                 $days[$served][strtolower($q['meal']).'Qty']+=$q['quantity'];
             }
             if ($refund||isset($days[$paid])||isset($days[$served])||isset($days[$q['date']])) {
                 $data['websiteActivity'][]=['id'=>$order['_id'],'date'=>$q['date'],'area'=>$q['areaName'],'meal'=>$q['meal'],
                     'items'=>$q['items'],'status'=>$order['orderStatus'],'quantity'=>$q['quantity'],'feePaise'=>$q['feePaise'],
+                    'foodPaise'=>$q['subtotalPaise']??null,'discountPaise'=>$q['promotion']['discount']??0,'rewardsPaise'=>$q['promotion']['redeemed']??0,
                     'paid'=>$paid,'served'=>$served,'collectionPaise'=>isset($days[$paid])?$amount:0,'refundPaise'=>$refund,'earnedPaise'=>(isset($days[$served])?$earned:0)-$reversal];
             }
         }

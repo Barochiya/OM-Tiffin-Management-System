@@ -2,6 +2,27 @@ import pgLogo from '../assets/om-pg-logo.png';
 import {useEffect,useRef,useState} from 'react';
 import api from '../services/api';
 import './document-design.css';
+function WebsiteDesign(){
+ const [draft,set]=useState(),[message,say]=useState(''),[url,show]=useState('')
+ const path='/website-orders/design'
+ useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url])
+ async function request(mode){
+   try{
+     if(mode==='preview')show(URL.createObjectURL((await api.post(path+'/preview',draft,{responseType:'blob'})).data))
+     else set((await (mode==='save'?api.put(path,draft):api.get(path))).data.data)
+     say(mode==='save'?'Website receipt design saved. Existing receipts remain unchanged.':'')
+   }catch{say('Unable to '+mode+' the website receipt. Check your settings and reload.')}
+ }
+ return <details className="my-3 rounded-xl bg-white p-4" onToggle={e=>{if(e.currentTarget.open&&!draft)request('load')}}>
+   <summary className="cursor-pointer font-bold">Website order receipt design</summary>
+   {draft&&<div className="grid gap-3 p-3">
+     {['primary','contact','footer'].map(key=><label key={key}>{key}<input type={key==='primary'?'color':'text'} className="w-full border" value={draft[key]} onChange={e=>{show('');set({...draft,[key]:e.target.value})}}/></label>)}
+     <button onClick={()=>request('preview')}>Preview website PDF</button>
+     {url&&<a href={url} target="_blank" rel="noreferrer">Open preview</a>}
+     <button onClick={()=>request('save')}>Save website receipt design</button>
+   </div>}<p role="status">{message}</p>
+ </details>
+}
 export default function DocumentDesign(){
  const [data,setData]=useState(null),[type,setType]=useState('bill'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[dirty,setDirty]=useState(false),[pdf,setPdf]=useState('');
  const previewRef=useRef('');
@@ -28,6 +49,7 @@ export default function DocumentDesign(){
   <div className="design-hero"><span>DOCUMENT STUDIO</span><h1>Bill, Receipt, Salary &amp; PG Design</h1><p>One saved design across your mobile app, website and WhatsApp PDFs.</p></div>
   <div className="design-tabs" role="tablist" aria-label="Document type">{['bill','receipt','salary','pg','walk-in'].map(t=><button disabled={busy} role="tab" aria-selected={type===t} key={t} onClick={()=>{setType(t);setPdf('')}}>{t==='bill'?'Bill / Invoice':t==='receipt'?'Payment receipt':t==='pg'?'PG receipt':t==='walk-in'?'Walk-in receipt':'Employee salary slip'}</button>)}</div>
   {error&&<p role="alert" className="design-error">{error}</p>}{message&&<p role="status" className="design-success">{message}</p>}
+  <WebsiteDesign/>
   <div className="design-layout"><section className="design-controls"><fieldset disabled={busy}><h2>Appearance</h2>
    <label className="design-check"><input type="checkbox" checked={design.enabled} onChange={e=>change('enabled',e.target.checked)}/>Use this custom design for {type==='bill'?'bills':type==='receipt'?'receipts':type==='pg'?'PG receipts':type==='walk-in'?'Walk-in receipts':'salary slips'}</label><p className="design-hint">Turn off to keep the existing document design. Changes apply to PDFs generated after saving.</p>
    <div className="design-fields"><label>Layout<select aria-label="Layout" value={design.layout} onChange={e=>change('layout',e.target.value)}><option value="modern">Modern</option><option value="classic">Classic</option></select></label><label>Font<select aria-label="Font" value={design.font} onChange={e=>change('font',e.target.value)}><option value="Helvetica">Sans serif</option><option value="Times-Roman">Serif</option><option value="Courier">Monospace</option></select></label><label>Font size<select aria-label="Font size" value={design.fontSize} onChange={e=>change('fontSize',Number(e.target.value))}>{[9,10,11,12,13].map(n=><option key={n} value={n}>{n} pt</option>)}</select></label><label>Logo position<select aria-label="Logo position" value={design.logoPosition} onChange={e=>change('logoPosition',e.target.value)}>{['left','center','right'].map(x=><option key={x}>{x}</option>)}</select></label>

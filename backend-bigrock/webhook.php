@@ -32,8 +32,10 @@ final class Webhook {
         $type=$incoming['type']??'unknown';$known=in_array($type,['text','image','document','audio','video','sticker','button','interactive'],true);$media=$incoming[$type]??[];$caption=(string)($media['caption']??'');$text=$type==='text'?(string)($media['body']??''):$caption;
         $button=$type==='button'?($media['payload']??$media['text']??''):($type==='interactive'?($media['button_reply']['id']??$media['button_reply']['title']??''):'');
         if (is_string($button)&&str_starts_with($button,'web:')) {
+            $payload=$type==='button'?($media['payload']??null):($media['button_reply']['id']??null);
+            if ($payload!==$button || $phone!==$digits || !ctype_digit((string)($incoming['timestamp']??''))) return;
             if (!empty($this->settings['WHATSAPP_PHONE_NUMBER_ID']) && is_string($incoming['context']['id']??null)) {
-                (new WebsiteFulfillment($this->store,$this->settings))->button($digits,$incoming['context']['id'],$button);
+                (new WebsiteFulfillment($this->store,$this->settings))->button($digits,$incoming['context']['id'],$button,$provider,(int)$incoming['timestamp']);
             }
             return;
         }

@@ -82,6 +82,10 @@ final class OutboxWorker {
                         && !isset($challenge['usedAt']) && $challenge['phone']===$payload['to']
                         && (new WebsiteCheckout($this->store))->settings(false)[1]['data']['enabled'];
                 }
+                if (($payload['kind']??null)==='website-action-reply') {
+                    require_once __DIR__.'/website-fulfillment.php';
+                    $eligible=(new WebsiteFulfillment($this->store,$this->settings))->replyEligible($payload);
+                }
                 if (($payload['kind']??null)==='website-order') {
                     require_once __DIR__.'/website-fulfillment.php';
                     $eligible=(new WebsiteFulfillment($this->store,$this->settings))->eligible($payload);
@@ -202,7 +206,7 @@ final class OutboxWorker {
                 $notification=$eligible?($this->send)($payload):['status'=>'failed','error'=>'Notification target expired, was removed, or changed before delivery.'];
             }
             catch(\Throwable){$notification=['status'=>'unknown','error'=>'Provider acknowledgement could not be confirmed. Check provider logs before any resend.'];}
-            if(in_array($payload['kind']??null,['modification-admin','modification-approved','modification-rejected','announcement','website-order'],true)
+            if(in_array($payload['kind']??null,['modification-admin','modification-approved','modification-rejected','announcement','website-order','website-action-reply'],true)
                 && ($notification['status']??null)==='failed' && ($notification['httpStatus']??null)===429
                 && $this->store->transaction(fn()=>$this->store->deferModificationOutbox($event))){
                 $outcomes[$key]='retry_pending';
@@ -297,7 +301,7 @@ final class WhatsAppTransport {
                 array_unshift($payload['components'],['type'=>'header','parameters'=>[['type'=>'image','image'=>['id'=>$media['id']]]]]);
             } finally {fclose($image);}
         }
-        $body=in_array($payload['kind']??null,['text','inbox-reply'],true)
+        $body=in_array($payload['kind']??null,['text','inbox-reply','website-action-reply'],true)
             ?['messaging_product'=>'whatsapp','to'=>$phone,'type'=>'text','text'=>['preview_url'=>false,'body'=>$payload['message']]]
             :['messaging_product'=>'whatsapp','to'=>$phone,'type'=>'template','template'=>['name'=>$payload['templateName'],'language'=>['code'=>$payload['languageCode']],'components'=>$payload['components']]];
         $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$phoneId.'/messages');

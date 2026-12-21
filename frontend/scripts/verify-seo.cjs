@@ -50,3 +50,18 @@ for (const [slug, expected] of Object.entries(policies)) {
   assert(sitemap.includes(`<loc>${seo.origin}/${slug}</loc>`));
 }
 console.log('PASS the three policies have public links, substantive initial HTML and contact details.');
+
+const manifest = JSON.parse(fs.readFileSync(path.join(dist,'.vite/manifest.json'),'utf8'));
+for (const [file,entry] of [['seo-home','Home'],['seo-menu','Menu'],['index',null]]) {
+  const html = fs.readFileSync(path.join(dist,file+'.html'),'utf8');
+  const hints = [...html.matchAll(/<link rel="(?:modulepreload|preload)"[^>]*href="([^"]+)"/g)].map(m=>m[1]);
+  assert.equal(hints.length,new Set(hints).size,'Duplicate resource hint in '+file);
+  for (const href of hints) {
+    assert(href.startsWith('/assets/') && fs.existsSync(path.join(dist,href)),href);
+    assert(!/OnlinePayments-|WebsiteOrders-|Dashboard-|RevenueChart-|financeExport-/.test(href),href);
+  }
+  const key = entry ? 'src/pages/'+entry+'.jsx' : 'src/PrivateRoot.jsx';
+  assert(hints.includes('/'+manifest[key].file),file);
+  if (entry) assert(!hints.includes('/'+manifest['src/PrivateRoot.jsx'].file));
+}
+console.log('PASS current release preload targets, route boundaries and unique static hints.');

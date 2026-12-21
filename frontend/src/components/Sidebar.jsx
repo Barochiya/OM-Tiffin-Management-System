@@ -1,3 +1,4 @@
+import logo from "../assets/logo-public.webp";
 import { Link, useLocation } from "react-router-dom";
 import {
   FaWallet,
@@ -52,7 +53,7 @@ const closeSidebar = () => {
       {/* Logo */}
       <div className="flex items-center gap-4 p-6 border-b border-blue-500">
         <img
-          src="/logo.png"
+          src={logo}
           alt="OM Tiffin Service"
           className="w-16 h-16 rounded-full bg-white p-1 shadow-lg"
         />

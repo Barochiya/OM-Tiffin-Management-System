@@ -42,6 +42,7 @@ final class WebsiteGuest {
         if ($admin) $data['checks']=['Delivery areas and hours'=>$data['configured']]+$checks+
             ['All checks including provider credentials and launch approval'=>$ready];
         $data['accepting']=$data['enabled'] && $ready;
+        if ($withSlots && !$admin) $data['rewardsEnabled']=(new WebsiteOffers($this->store))->enabled();
         if ($withSlots && !$admin && $data['enabled'] && $data['configured']) $data+=$this->checkout->availability($data);
         if ($data['accepting']) $data['policyText']=$this->checkout->policy();
         return success($data);

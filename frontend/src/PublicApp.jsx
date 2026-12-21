@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router-dom";
 import PublicWebsiteLayout from "./layouts/PublicWebsiteLayout";
-import Home from "./pages/Home";
+const Home = lazy(() => import("./pages/Home"));
 import { CartProvider } from "./context/CartContext";
 import PageLoading from "./components/PageLoading";
 import PublicPolicy from "./pages/PublicPolicy";

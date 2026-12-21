@@ -17,7 +17,7 @@ import api from "../services/api";
 export default function OrderDetails() {
   const [memberCheckout,member]=useState(!!sessionStorage.customerToken)
   const [addresses,book]=useState([])
-  useEffect(()=>{if(memberCheckout)customerApi.get('/customer-portal/website-orders').then(r=>book(r.data.data.book.addresses)).catch(()=>member(false))},[memberCheckout])
+  const [account,setAccount]=useState(null)
   const [request,setRequest]=useState(null);
   const {
     cartItems,
@@ -26,6 +26,16 @@ export default function OrderDetails() {
   } = useCart();
   const booking=useBooking()
   const {loading:settingsLoading,day,options,setDay}=booking
+  const rewardsEnabled=options?.rewardsEnabled
+  useEffect(()=>{
+    if(!memberCheckout||settingsLoading)return
+    const controller=new AbortController()
+    customerApi.get('/customer-portal/website-orders',{signal:controller.signal}).then(({data})=>{
+      book(data.data.book.addresses)
+      setAccount(data.data.wallet)
+    }).catch(()=>{if(!controller.signal.aborted)member(false)})
+    return ()=>controller.abort()
+  },[memberCheckout,rewardsEnabled,settingsLoading])
   const [area,setArea]=useState(()=>deliveryDraft.current?.area||'')
   const [gps,setGps]=useState(null)
   const [orderForm,setOrderForm]=useState(()=>deliveryDraft.current?.form||{
@@ -331,7 +341,7 @@ export default function OrderDetails() {
                     />
                   </div>
                 </div>
-                <ApplyOffers area={area} enabled={memberCheckout}/>
+                <ApplyOffers account={account} rewardsEnabled={rewardsEnabled} area={area} enabled={memberCheckout}/>
                 <div className="mt-7 flex justify-end">
                   <button
                     type="button"

@@ -1,13 +1,13 @@
 import { renderToString } from "react-dom/server";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
-import PublicApp from "./PublicApp";
+import Home from "./pages/Home";
 import PublicWebsiteLayout from "./layouts/PublicWebsiteLayout";
 import About from "./pages/About";
 import PublicPolicy from "./pages/PublicPolicy";
 import seo from "./services/publicSeo.json";
 import { CartProvider } from "./context/CartContext";
 export function renderHome() {
-  return renderToString(<MemoryRouter initialEntries={["/"]}><PublicApp /></MemoryRouter>);
+  return renderWithLayout("/", <Home />);
 }
 // Use the same About component/layout without a lazy boundary in the build-only entry.
 // The first response contains visible content even when JavaScript is unavailable.

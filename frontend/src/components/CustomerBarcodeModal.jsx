@@ -1,3 +1,4 @@
+import BulkBarcodeDialog from "./BulkBarcodeDialog";
 import { notify } from "../services/notifications";
 import { useEffect, useMemo, useRef, useState } from "react";
 import JsBarcode from "jsbarcode";
@@ -101,19 +102,6 @@ return () => {
       );
     }
   }, [customer, resolvedBarcode]);
-  useEffect(() => {
-    if (printingAll && activeCustomers.length > 0) {
-      const timer = setTimeout(() => {
-        document.title = "OM Tiffin Service - Customer Barcode Stickers";
-        window.print();
-        setTimeout(() => {
-          setPrintingAll(false);
-        }, 500);
-      }, 400);
-
-return () => clearTimeout(timer);
-    }
-  }, [printingAll, activeCustomers.length]);
   if (!customer && !isAllMode) return null;
   const printSticker = async () => {
     if (!customer) return;
@@ -310,176 +298,6 @@ return () => clearTimeout(timer);
   const barcodeValue = customer
     ? resolvedBarcode || makeBarcodeValue(customer)
     : "";
-  const handlePrintSingle = () => {
-    window.print();
-  };
-  const handlePrintAll = async () => {
-    if (!activeCustomers.length) {
-      notify("No active customers found.");
-      return;
-    }
-    const printWindow = window.open(
-      "",
-      "_blank",
-      "width=1200,height=900"
-    );
-    if (!printWindow) {
-      notify("Please allow pop-ups for barcode printing.");
-      return;
-    }
-    const createBarcodeSvg = (value) => {
-      const svg = document.createElementNS(
-        "http://www.w3.org/2000/svg",
-        "svg"
-      );
-      try {
-        JsBarcode(svg, value, {
-          format: "CODE128",
-          displayValue: false,
-          height: 55,
-          width: 1.5,
-          margin: 0,
-          background: "#ffffff",
-          lineColor: "#111111",
-        });
-      } catch (error) {
-        console.error("Barcode generation error:", error);
-      }
-      return svg.outerHTML;
-    };
-    const stickersHtml = activeCustomers
-      .map((item) => {
-        const name =
-          item?.customerName ||
-          item?.name ||
-          "Customer";
-        const phone = item?.phone || "";
-        const value = makeBarcodeValue(item);
-        return `
-          <div class="sticker">
-            <div class="customer-name">
-              ${escapeHtml(name)}
-            </div>
-            ${
-              phone
-                ? `<div class="customer-phone">${escapeHtml(phone)}</div>`
-                : ""
-            }
-            <div class="barcode">
-              ${createBarcodeSvg(value)}
-            </div>
-            <div class="barcode-code">
-              ${escapeHtml(value)}
-            </div>
-          </div>
-        `;
-      })
-      .join("");
-    printWindow.document.open();
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>OM Tiffin Service - Customer Barcode Stickers</title>
-          <style>
-            @page {
-              size: A4 portrait;
-              margin: 6mm;
-            }
-            * {
-              box-sizing: border-box;
-            }
-            html,
-            body {
-              margin: 0;
-              padding: 0;
-              background: #ffffff;
-            }
-            body {
-              font-family: Arial, Helvetica, sans-serif;
-            }
-            .sheet {
-              width: 100%;
-              display: grid;
-              grid-template-columns: repeat(3, 1fr);
-              gap: 3mm;
-              align-items: start;
-            }
-            .sticker {
-              width: 100%;
-              min-height: 31mm;
-              border: 0.3mm solid #111111;
-              border-radius: 1.5mm;
-              padding: 2mm;
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-              overflow: hidden;
-              break-inside: avoid;
-              page-break-inside: avoid;
-            }
-            .customer-name {
-              font-size: 11pt;
-              font-weight: 700;
-              line-height: 1.1;
-              word-break: break-word;
-            }
-            .customer-phone {
-              margin-top: 0.8mm;
-              font-size: 8pt;
-              color: #444444;
-              line-height: 1.1;
-            }
-            .barcode {
-              width: 100%;
-              margin-top: 1.5mm;
-            }
-            .barcode svg {
-              width: 100%;
-              height: 15mm;
-              display: block;
-            }
-            .barcode-code {
-              margin-top: 0.8mm;
-              font-size: 8pt;
-              font-weight: 700;
-              text-align: center;
-              letter-spacing: 0.2mm;
-            }
-            @media print {
-              html,
-              body {
-                width: 210mm;
-              }
-              .sticker {
-                break-inside: avoid;
-                page-break-inside: avoid;
-              }
-            }
-          </style>
-        </head>
-        <body>
-          <div class="sheet">
-            ${stickersHtml}
-          </div>
-          <script>
-            window.addEventListener("load", function () {
-              setTimeout(function () {
-                window.focus();
-                window.print();
-              }, 500);
-            });
-            window.addEventListener("afterprint", function () {
-              setTimeout(function () {
-                window.close();
-              }, 300);
-            });
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-  };
   const sticker = (item, index) => {
     const name =
       item?.customerName ||
@@ -776,6 +594,7 @@ return (
           }
         `}
       </style>
+      {printingAll && <BulkBarcodeDialog customers={activeCustomers} onClose={() => setPrintingAll(false)} />}
       <div className="barcode-modal-overlay" role="dialog" aria-modal="true" aria-label={isAllMode ? "Customer barcode stickers" : "Customer barcode sticker"}>
         <div className="barcode-modal">
           <div className="barcode-modal-header">
@@ -827,10 +646,9 @@ return (
                 <button
                   type="button"
                   className="barcode-btn barcode-btn-all"
-                  onClick={handlePrintAll}
-                  disabled={printingAll}
+                  onClick={() => setPrintingAll(true)}
                 >
-                  {printingAll ? "Preparing..." : "Print All Stickers"}
+                  Print All Stickers
                 </button>
               )}
               <button

@@ -2,13 +2,14 @@ import api from "./api";
 import {confirmAction} from "./notifications";
 
 // Get Customers
-export const getCustomersForEntry = async () => {
+export const getCustomersForEntry = async (dailyEntry = false) => {
   const token = sessionStorage.getItem("token");
 
   const response = await api.get("/tiffins", {
   params: {
     page: 1,
     limit: 1000,
+    ...(dailyEntry === true ? { dailyEntry: 1, status: "Active" } : {}),
   },
   headers: {
     Authorization: `Bearer ${token}`,

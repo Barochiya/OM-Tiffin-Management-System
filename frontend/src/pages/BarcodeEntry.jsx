@@ -127,7 +127,7 @@ const [saved, setSaved] = useState(false);
   try {
     const token = sessionStorage.getItem("token");
     const response = await fetch(
-      `${API_BASE}/barcodes/customers/active`,
+      `${API_BASE}/barcodes/customers/active?existingOnly=1`,
       {
         method: "GET",
         headers: {
@@ -156,6 +156,7 @@ const [saved, setSaved] = useState(false);
         };
       })
       .filter((item) => item?.barcode);
+    if (!customers.length) return notify("No active customers with assigned barcodes.");
     setActiveBarcodeCustomers(customers);
     setShowAllBarcodeModal(true);
   } catch (error) {

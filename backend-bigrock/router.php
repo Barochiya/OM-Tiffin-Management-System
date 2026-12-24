@@ -243,7 +243,7 @@ final class Router {
         $this->route('POST','/dashboard/notifications/read','admin',fn($p,$q,$b,$user)=>$notifications->markRead($user['_id'],$b));
         $this->route('GET','/barcodes/lookup/:barcode','admin',fn($p)=>$barcodes->lookup($p['barcode']));
         $this->route('GET','/barcodes/customer/:customerId','admin',fn($p)=>$barcodes->customer($p['customerId']));
-        $this->route('GET','/barcodes/customers/active','admin',fn()=>$barcodes->active());
+        $this->route('GET','/barcodes/customers/active','admin',fn($p,$q)=>$barcodes->active(($q['existingOnly']??'')==='1'));
         $this->route('POST','/admin/login','public',fn($p,$q,$b)=>$a->adminLogin($b));
         $this->route('POST','/customer-auth/login','public',fn($p,$q,$b)=>$a->customerLogin($b));
         $this->route('POST','/customer-auth/change-password','customer-first-login',fn($p,$q,$b,$user)=>$a->changePassword($user['_id'],$b));

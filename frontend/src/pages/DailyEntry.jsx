@@ -23,6 +23,8 @@ import {
   saveDailyEntry,
 } from "../services/dailyEntryService";
 
+const isActive = customer => (customer.status ?? "Active") === "Active";
+
 export default function DailyEntry() {
   const dayTotal = (customer) => {
     const entry = entries[customer._id] || {};
@@ -75,15 +77,33 @@ const [search, setSearch] = useState("");
     loadData();
   }, [date]);
 
+  // Refresh membership when returning from a status edit without clearing meal drafts.
+  useEffect(() => {
+    let live = true;
+    const refresh = async () => {
+      try {
+        const result = await getCustomersForEntry(true);
+        if (live && Array.isArray(result.data)) setCustomers(result.data.filter(isActive));
+      } catch {
+        if (live) notify("Could not refresh active customers. Please reload before saving.");
+      }
+    };
+    window.addEventListener("focus", refresh);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+
   const loadData = async () => {
     try {
       setLoading(true);
 
-      const customerRes = await getCustomersForEntry();
+      const customerRes = await getCustomersForEntry(true);
       const entryRes = await getEntriesByDate(date);
       try { const priceRes = await getPrices(); setPrices(priceRes.data || null); } catch { setPrices(null); }
 
-      const customerList = customerRes?.data || [];
+      const customerList = (customerRes?.data || []).filter(isActive);
       setCustomers(customerList);
 
       const temp = {};

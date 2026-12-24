@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/announcement-parts.php';
+require_once __DIR__.'/daily-entry-order.php';
 final class ReadModels {
     public function __construct(private readonly Store $store){}
     public function hydrate(string $collection,array $doc):array {
@@ -23,6 +24,10 @@ final class ReadModels {
         return (float)($bill['paidAmount']??0)>0?'Partial':'Pending';
     }
     public function customers(array $query):array {
+        if (($query['dailyEntry'] ?? '') === '1') {
+            $rows = (new DailyEntryOrder($this->store))->active();
+            return success(array_map(fn($row) => $this->hydrate('tiffins', $row), $rows));
+        }
         $page=max(1,(int)($query['page']??1));$limit=max(1,(int)($query['limit']??5));
         $search=(string)($query['search']??'');$status=$query['status']??null;
         $items=$this->store->find('tiffins',function($d)use($search,$status){

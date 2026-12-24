@@ -36,7 +36,13 @@ final class Customers {
         if(!$create&&array_key_exists('price',$body)){if(!is_numeric($body['price'])||!is_finite((float)$body['price']))throw new HttpError(400,'Invalid monthly price');$updates['price']=(float)$body['price'];}
         return $this->store->transaction(function()use($create,$id,$updates){
             $doc=$create?['mealType'=>'Lunch','status'=>'Active','price'=>0,'paymentStatus'=>'Pending','pendingAmount'=>0,'advanceBalance'=>0,'paymentDate'=>null,'paymentMonth'=>gmdate('F')]:$this->store->get('tiffins',$id);
-            if(!$doc)throw new HttpError(404,'Customer not found');$doc=$this->store->put('tiffins',array_replace($doc,$updates),$create);
+            if(!$doc)throw new HttpError(404,'Customer not found');
+            $wasActive = !$create && ($doc['status'] ?? 'Active') === 'Active';
+            $doc=$this->store->put('tiffins',array_replace($doc,$updates),$create);
+            $active = ($doc['status'] ?? 'Active') === 'Active';
+            if ($active !== $wasActive) {
+                (new DailyEntryOrder($this->store))->membershipChanged($doc['_id'], $active);
+            }
             if($create){(new Barcodes($this->store,true))->customer($doc['_id']);$doc=$this->store->get('tiffins',$doc['_id']);$wallet=new Wallet($this->store);$proposal=$wallet->preview($doc['_id']);$wallet->activate($doc['_id'],$proposal['fingerprint'],'customer-created');}
             $provision=['success'=>false,'created'=>false,'whatsappSent'=>false];
             try{

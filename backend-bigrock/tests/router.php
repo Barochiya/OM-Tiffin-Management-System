@@ -19,6 +19,7 @@ final class RouterMemoryStore extends OMT\Store {
     }
     public function queue(string $key,array $payload):void{if(isset($this->events[$key]))throw new RuntimeException("Duplicate");$this->events[$key]=$payload;}
     public function __construct(){}
+    public function prepareWalletCollections():void{}
     public function prepareCollections(array $names):void{}
     public function delete(string $collection,string $id):bool{unset($this->records[$collection][$id]);return true;}
     public function all(string $collection):array{return array_values($this->records[$collection]??[]);}
@@ -806,4 +807,57 @@ echo "PASS order pages, counts, filters, redaction and owner isolation.\n";
     check(!(new OMT\WebsiteOffers($s,$now->modify('+10 days')))->wallet($a)['available']);
     check(!$s->all('wallets')&&!$s->events);
     echo "PASS website rewards switch, audit, confirmed delivery, history, expiry, customer isolation, redemption cap and coupon rules.\n";
+})();
+
+(function() use ($writeSettings) {
+    $store = new RouterMemoryStore();
+    $credentials = ['email'=>'fixture@example.invalid','password'=>'test'];
+    $store->put('admins', ['name'=>'Synthetic','email'=>$credentials['email'],'password'=>password_hash('test', PASSWORD_BCRYPT)], true);
+    foreach (['Z','B','C','D','E','I'] as $i=>$name) {
+        $ids[$name] = $store->put('tiffins', [
+            'customerName'=>$name, 'status'=>$name==='I'?'Inactive':'Active',
+            'createdAt'=>"2026-01-0".($i+1), 'barcode'=>'OMT-90000'.($i+1), 'phone'=>'9999999999'
+        ], true)['_id'];
+    }
+    $history = $store->put('dailyentries', ['customer'=>$ids['C'],'lunchQty'=>2], true);
+    $login = fn($r) => $r->dispatch('POST','/api/admin/login',[],$credentials)[1]['token'];
+    $router = new OMT\Router($store,$writeSettings);
+    $token = $login($router);
+    $expect = function($names) use (&$router,&$token) {
+        $rows = $router->dispatch('GET','/api/tiffins',['dailyEntry'=>'1'],[],$token)[1]['data'];
+        check(implode('',array_column($rows,'customerName')) === $names);
+        check(count(array_unique(array_column($rows,'_id'))) === count($rows));
+    };
+    $edit = fn($name,$data) => $router->dispatch('PUT','/api/tiffins/'.$ids[$name],[],$data,$token);
+    $expect('ZBCDE');
+    check(!$store->all('dailyentryorder'));
+    $edit('C',['status'=>'Inactive']);
+    $expect('ZBDE');
+    $edit('C',['status'=>'Active']);
+    $expect('ZBDEC');
+    $router->dispatch('POST','/api/tiffins',[],['customerName'=>'F','phone'=>'9999999998','address'=>'Test'],$token);
+    $expect('ZBDECF');
+    $edit('B',['status'=>'Active','address'=>'Changed']);
+    $expect('ZBDECF');
+    $edit('I',['status'=>'Active']);
+    $edit('C',['status'=>'Inactive']);
+    $edit('C',['status'=>'Active']);
+    $expect('ZBDEFIC');
+    $edit('D',['status'=>'Inactive']);
+    $store->put('tiffins',['customerName'=>'Missing','status'=>'Active'],true);
+    $before=$store->records;
+    $labels=$router->dispatch('GET','/api/barcodes/customers/active',['existingOnly'=>'1'],[],$token)[1]['items'];
+    check(count($labels)===6 && $before===$store->records);
+    foreach ($labels as $label) {
+        $found=$router->dispatch('GET','/api/barcodes/lookup/'.$label['barcode'],[],[],$token)[1]['customer'];
+        check($found['_id']===$label['customer']['_id'] && $found['status']==='Active');
+    }
+    $restored = new RouterMemoryStore();
+    $restored->records=json_decode(json_encode($store->records),true);
+    unset($token);
+    $router=new OMT\Router($restored,$writeSettings);
+    $token=$login($router);
+    $expect('ZBEFICMissing');
+    check($restored->all('dailyentries')===[$history]);
+    echo "PASS Daily Entry activation order, new session, unchanged history and assigned barcode lookup.\n";
 })();

@@ -1,0 +1,46 @@
+.bulk-labels[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  margin: auto;
+  border: 0;
+  border-radius: 18px;
+  padding: 0;
+  background: white;
+  color: #0f172a;
+  font-size: 14px;
+}
+.bulk-labels::backdrop { background: rgba(15,23,42,.72) }
+.bulk-labels > header, .bulk-labels > footer { padding: 14px 20px }
+.bulk-labels > footer { font-weight: 700 }
+.bulk-labels .bulk-tools, .bulk-caption, .bulk-row, .bulk-step {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.bulk-labels .bulk-tools { justify-content: flex-end; flex-wrap: wrap; margin-top: 10px }
+.bulk-labels input, .bulk-step button {
+  border: 1px solid #cbd5e1; border-radius: 10px; height: 42px; background: white;
+}
+.bulk-labels input[type=search] { flex: 1 1 210px; min-width: 0; padding: 0 10px }
+.bulk-caption { margin-top: 12px; font-weight: 700 }
+.bulk-list { overflow: auto; overscroll-behavior: contain; border-block: 1px solid #e5e7eb }
+.bulk-row, .bulk-list p { padding: 9px 20px; overflow-wrap: anywhere }
+.bulk-row + .bulk-row { border-top: 1px solid #e5e7eb }
+.bulk-row > div:first-child > div, .bulk-caption { color: #475569; font-size: 13px }
+.bulk-step { gap: 4px }
+.bulk-step button, .bulk-step input { width: 42px; text-align: center; font-weight: 700 }
+.bulk-step button { font-size: 20px; color: #1d4ed8; background: #f1f5f9; cursor: pointer }
+.bulk-labels button:disabled { opacity: .45; cursor: default }
+@media (max-width: 600px) {
+  .bulk-labels > header, .bulk-labels > footer, .bulk-row { padding: 9px 10px }
+  .bulk-labels .barcode-modal-title { font-size: 16px }
+  .bulk-labels .barcode-btn { flex: 1 1 auto; font-size: 13px; padding: 10px 7px }
+  .bulk-labels input { font-size: 16px }
+  .bulk-labels input[type=search] { flex-basis: 100% }
+  .bulk-labels > footer { font-size: 13px }
+}
+@media (max-height: 550px) {
+  .bulk-labels[open] { display: block; overflow: auto }
+  .bulk-list { max-height: 50vh }
+}

@@ -120,6 +120,11 @@ const closeSidebar = () => {
         <Link to="/customers?view=walk-ins" onClick={closeSidebar} aria-current={walkInsActive ? "page" : undefined} className={`flex items-center gap-3 rounded-lg px-4 py-3 ${walkInsActive ? "bg-white text-blue-700 font-semibold shadow" : "hover:bg-blue-600"}`}><FaWalking aria-hidden="true" />Walk-in Customers</Link>
           </div>
         </section>
+        <section aria-label="Special / Bulk Orders" className="mb-4">
+          <h2 className="px-4 pt-4 pb-2 text-xs font-semibold uppercase tracking-wide text-blue-200">Special / Bulk Orders</h2>
+          {[["/quotations","Quotations"],["/manual-billing","Manual Billing"]].map(([path,label])=>
+            <Link key={path} to={path} onClick={closeSidebar} className={"flex items-center gap-3 rounded-lg px-4 py-3 "+(location.pathname===path?"bg-white text-blue-700":"hover:bg-blue-600")}><FaFileInvoice/>{label}</Link>)}
+        </section>
         <section aria-labelledby="admin-nav-2" className="mb-4">
           <h2 id="admin-nav-2" className="px-4 pt-4 pb-2 text-xs font-semibold uppercase tracking-wide text-blue-200">Daily work</h2>
           <Link to="/customers?view=delivery-locations" onClick={closeSidebar} aria-current={new URLSearchParams(location.search).get("view") === "delivery-locations" ? "page" : undefined} className={`flex items-center gap-3 rounded-lg px-4 py-3 ${new URLSearchParams(location.search).get("view") === "delivery-locations" ? "bg-white text-blue-700 font-semibold shadow" : "hover:bg-blue-600"}`}><FaMapMarkerAlt />Delivery Locations</Link>

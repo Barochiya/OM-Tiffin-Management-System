@@ -9,6 +9,79 @@ function dayKey(mixed $value):string {
     return $text;
 }
 function numeric(mixed $value):float {if($value===null||$value==='')return 0;if(!is_numeric($value)||!is_finite((float)$value))throw new HttpError(400,'Invalid numeric value');return (float)$value;}
+/** Read-only, integer-paise view of open invoices. Never infer debt from attendance. */
+final class BillDues {
+    private array $payments=[], $rolled=[], $bills=[], $periods=[];
+    public function __construct(private Store $store) {
+        foreach ($store->all('payments') as $payment) {
+            if (($payment['status']??'')==='Success') $this->payments[$payment['bill']??''][]=$payment;
+        }
+        foreach ($store->all('bills') as $bill) {
+            $this->bills[$bill['_id']]=$bill;
+            if (!empty($bill['previousPendingBill']) && ($bill['previousPendingAmount']??0)>0)
+                $this->rolled[$bill['previousPendingBill']][]=$bill['_id'];
+            if (isset($bill['year'],$bill['month'],$bill['cycle']) && ($bill['status']??'')!=='Cancelled')
+                $this->periods[$this->periodKey($bill)][]=$bill['_id'];
+        }
+    }
+    private function periodKey(array $b):string {
+        return implode(':',[$b['customer'],$b['year'],$b['month'],$b['cycle']]);
+    }
+    public function amount(array $b, array $seen=[]):int {
+        $id=$b['_id'];
+        if (isset($seen[$id])) throw new HttpError(409,'Circular carry-forward. Review invoice.');
+        if (!$seen && (!empty($b['carriedForward']) || isset($this->rolled[$id]))) return 0;
+        if (in_array($b['status']??'',['Cancelled','Paid'],true)) return 0;
+        $due=Wallet::paise($b['pendingAmount']??null);
+        if ($due<=0) return 0;
+        $total=Wallet::paise($b['totalAmount']??null);
+        $paid=Wallet::paise($b['paidAmount']??0);
+        $carry=Wallet::paise($b['previousPendingAmount']??0);
+        $direct=0;
+        foreach ($this->payments[$id]??[] as $payment) {
+            $applied=$payment['amountAppliedPaise']??null;
+            if (($payment['customer']??null)!==$b['customer'] || !is_int($applied) || $applied<0 || $applied>Wallet::paise($payment['amount']))
+                throw new HttpError(409,'Payment allocation needs review.');
+            $direct+=$applied;
+        }
+        $wallet=$b['walletAppliedPaise']??0;
+        if ($paid<0 || $carry<0 || $carry>$total || $total-$paid!==$due || !is_int($wallet) || $wallet<0 ||
+            $wallet+$direct!==$paid || ($b['directPaymentsAppliedPaise']??$direct)!==$direct ||
+            !in_array($b['status']??'',['Pending','Partial'],true) ||
+            (isset($b['year'],$b['month'],$b['cycle']) && count($this->periods[$this->periodKey($b)]??[])!==1))
+            throw new HttpError(409,'Invoice totals or allocations need review.');
+        if ($carry) {
+            $prev=$this->bills[$b['previousPendingBill']??'']??null;
+            if (!$prev || $prev['customer']!==$b['customer'] || empty($prev['carriedForward']) ||
+                ($prev['carriedForwardTo']??null)!==$id || $this->rolled[$prev['_id']]!==[$id] ||
+                $this->amount($prev,$seen+[$id=>true])!==$carry)
+                throw new HttpError(409,'Carry-forward needs review.');
+        }
+        return $due;
+    }
+    public function open():array {
+        $result=[];
+        foreach ($this->bills as $b) {
+            try { $due=$this->amount($b); }
+            catch (HttpError $e) { $result[$b['customer']]['review']=true; continue; }
+            if (!$due) continue;
+            $result[$b['customer']]['references'][]=$b['invoiceNo']??$b['_id'];
+            $result[$b['customer']]['paise']=($result[$b['customer']]['paise']??0)+$due;
+        }
+        return $result;
+    }
+    public function check(array $bill, string $recipient):int {
+        $amount=$this->amount($bill);
+        if (!$amount) throw new HttpError(409,'Skipped: no open positive balance on this invoice.');
+        $phone=WalletTopUps::phone($recipient);
+        $people=$this->store->find('tiffins',fn($c)=>WalletTopUps::phone($c['phone']??'')===$phone);
+        if (!preg_match('/^91[6-9]\d{9}$/D',$phone) || count($people)!==1 || $people[0]['_id']!==$bill['customer']
+            || !empty($people[0]['whatsappOptOut']) || ($people[0]['whatsappConsent']??true)===false)
+            throw new HttpError(409,'Skipped: invalid, shared, changed or opted-out number.');
+        return $amount;
+    }
+}
+
 final class Billing {
     private ReadModels $read;
     public function __construct(private readonly Store $store){$this->read=new ReadModels($store);}
@@ -49,6 +122,7 @@ final class Billing {
         if(empty($body['customer']))throw new HttpError(400,'Customer, month, year and billing cycle are required.');
         $period=$this->read->period($body);$customer=(string)$body['customer'];
         return $this->store->transaction(function()use($body,$period,$customer){
+            if (!empty($body["onlyNew"]) && $this->store->first("bills",fn($b)=>$b["customer"]===$customer && (int)$b["month"]===$period["month"] && (int)$b["year"]===$period["year"] && (string)$b["cycle"]===$period["cycle"])) throw new HttpError(409,"Bill already generated. Refresh.");
             $person=$this->store->get('tiffins',$customer);if(!$person)throw new HttpError(404,'Customer not found.');
             $price=sorted($this->store->all('prices'),['createdAt'=>-1])[0]??null;if(!$price)throw new HttpError(404,'Price settings not found');
             $custom=($person['pricing']['pricingType']??'default')==='custom';$rates=[];

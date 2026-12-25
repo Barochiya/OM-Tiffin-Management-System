@@ -16,6 +16,7 @@ final class Announcements {
             'festival'=>['om_tiffin_festival_wishes',[$name,$data['festivalName']?:'Festival']],
             'delay'=>['om_tiffin_delivery_delay',[$name,$data['delayReason']?:'an unexpected reason',$data['expectedTime']?:'later today']],
             'menu'=>['om_tiffin_todays_menu',[$name,$data['breakfast']?:'Not available',$data['lunch']?:'Not available',$data['dinner']?:'Not available']],
+            'reminder'=>['om_tiffin_payment_reminder',[$name,number_format(($customer['paise']??0)/100,2,'.','')]],
             'service'=>['om_tiffin_service_update',[$name,trim(preg_replace('/ {5,}/',' ',preg_replace('/[\r\n\t]+/',' ',$data['message']))) ]],
             'custom'=>['om_tiffin_general_announcement',[$name,$data['message']]],
             default=>throw new HttpError(400,'Invalid announcement template type.')
@@ -26,8 +27,30 @@ final class Announcements {
         $delivery=$this->store->put('announcementdeliveries',['customer'=>$customer['_id'],'customerName'=>$customer['customerName']??'Customer','phoneNumber'=>$customer['phone'],'templateName'=>$template['templateName'],'title'=>$title,'message'=>$message,'status'=>'pending','notificationArchived'=>false,'whatsappMessageId'=>'','failureReason'=>'',...$audit],true);
         $key='announcement:'.$delivery['_id'];$this->store->queue($key,[...$template,'kind'=>'announcement','documentId'=>$delivery['_id'],'to'=>$customer['phone']]);return ['customerId'=>$customer['_id'],'customerName'=>$customer['customerName']??'Customer','phone'=>$customer['phone'],'success'=>true,'status'=>'queued','eventKey'=>$key];
     }
-    private function audience(mixed $value): array {
-        if (!in_array($value, ['all','active','lunch','dinner','both'], true)) throw new HttpError(400, 'Choose a valid customer audience.');
+    public static function matches(string $value,array $person,bool $service):bool {
+        $active=($person['status']??'')==='Active';
+        $meal=$person['mealType']??'';
+        return match($value) {
+            'all'=>true,'active'=>$active,
+            'lunch'=>(!$service||$active)&&in_array($meal,['Lunch','Both'],true),
+            'dinner'=>(!$service||$active)&&in_array($meal,['Dinner','Both'],true),
+            'both'=>$service?($active&&in_array($meal,['Lunch','Dinner','Both'],true)):$meal==='Both',
+            'custom','pending'=>$service,default=>false
+        };
+    }
+    private function audience(mixed $value,array $request=[],bool $listing=false): array {
+        $service=in_array($request['templateType']??'service',['service','reminder'],true);
+        $manual=in_array($value,['custom','pending'],true);
+        if ($manual && !$service) throw new HttpError(400,'Selection is only available for Service Update.');
+        if ($value==='pending' && !$listing && ($request['templateType']??'')!=='reminder') throw new HttpError(409,'Service Update is not approved for customized payment requests.');
+        $ids=$request['selectedIds']??[];
+        if ($listing && is_string($ids)) $ids=$ids===''?[]:explode(',',$ids);
+        if (!is_array($ids) || count($ids)>1000 || array_filter($ids,fn($id)=>!is_string($id))) throw new HttpError(400,'Invalid selection.');
+        $selected=array_fill_keys($ids,true);
+        $dues=$value==='pending'?(new BillDues($this->store))->open():[];
+        $options=[];
+        $phoneCounts=array_count_values(array_map(fn($p)=>WalletTopUps::phone($p['phone']??''),$this->store->all('tiffins')));
+        if (!in_array($value, ['all','active','lunch','dinner','both','custom','pending'], true)) throw new HttpError(400, 'Choose a valid customer audience.');
         $customers = $this->store->all('tiffins');
         $groups = [];
         $counts = ['totalCustomers'=>count($customers),'activeCustomers'=>0,'selectedCustomers'=>0,'validNumbers'=>0,
@@ -35,12 +58,14 @@ final class Announcements {
         foreach ($customers as $customer) {
             $active = ($customer['status'] ?? null) === 'Active';
             $counts['activeCustomers'] += (int)$active;
-            $meal = $customer['mealType'] ?? null;
-            $matches = match ($value) {
-                'all' => true, 'active' => $active, 'lunch' => in_array($meal,['Lunch','Both'],true),
-                'dinner' => in_array($meal,['Dinner','Both'],true), 'both' => $meal === 'Both',
-            };
-            if (!$matches) continue;
+            if (!self::matches($value,$customer,$service)) continue;
+            if ($manual) {
+                $id=$customer['_id'];
+                $balance=$dues[$id]??[];
+                if ($value==='pending' && (empty($balance['paise']) || !empty($balance['review']))) continue;
+                if ($listing) $options[]=only($customer,['_id','customerName','phone','barcode','customerId','status'])+$balance;
+                if (!isset($selected[$id])) continue;
+            }
             $counts['selectedCustomers']++;
             $counts['selectedInactive'] += (int)!$active;
             $phone = WalletTopUps::phone((string)($customer['phone'] ?? ''));
@@ -53,22 +78,26 @@ final class Announcements {
                 $counts['optedOut']++;
                 continue;
             }
-            $groups[$phone][$customer['_id']] = only($customer,['_id','customerName','barcode']);
+            if ($value==='pending' && ($phoneCounts[$phone]??0)!==1) continue;
+            $groups[$phone][$customer['_id']] = only($customer,['_id','customerName','barcode'])+($value==='pending'?$balance:[]);
         }
         ksort($groups,SORT_STRING);
         foreach ($groups as &$group) ksort($group,SORT_STRING);
         unset($group);
         $counts['eligibleRecipients'] = count($groups);
         $counts['duplicateNumbers'] = $counts['validNumbers'] - $counts['optedOut'] - count($groups);
+        if ($manual && $listing) $counts['options']=$options;
         return [$counts,$groups];
     }
 
-    public function audienceCounts(mixed $audience): array {
-        return success($this->audience($audience)[0]);
+    public function audienceCounts(mixed $audience,array $query=[]): array {
+        return success($this->audience($audience,$query,true)[0]);
     }
 
     private function draft(array $body): array {
         $type = $body['templateType'] ?? null;
+        if ($type==='reminder' && ($body['audience']??'')==='pending' && empty($body['message']))
+            return ['reminder',['title'=>'Payment Reminder','message'=>'Standard pending tiffin payment reminder']];
         if (!is_string($type) || !isset(self::REQUIRED[$type])) throw new HttpError(400, 'Choose an announcement type.');
         $data = [];
         foreach (['title','message','holidayDate','reason','resumeDate','festivalName','delayReason','expectedTime','breakfast','lunch','dinner'] as $field) {
@@ -104,6 +133,12 @@ final class Announcements {
         $text=$free?trim($data['title']."\n\n".$data['message']):$this->message(...$draft);
         $template=$this->template($type,[],$data);
         $definition=$this->lookup?($this->lookup)($template['templateName']):[];
+        if ($type==='service' && (($definition['category']??'')!=='UTILITY' || ($definition['id']??'')!=='4577724432500720'))
+            throw new HttpError(503,'Service Update is unavailable or its approved category changed.');
+        if ($type==='reminder') {
+            SpecialOrders::verifyTemplate($definition,$template['templateName'],2,false);
+            foreach ($definition['components'] as $part) if ($part['type']==='BODY') return [$part['text']];
+        }
         $parts=AnnouncementParts::plan($template,$definition,$groups,$text,$free);
         if (count($groups)*count($parts)>5000 || strlen($text)*count($groups)>32*1024*1024) {
             throw new HttpError(413,'Delivery batch too large. Reduce the audience or message size before sending.');
@@ -114,14 +149,14 @@ final class Announcements {
     public function preview(array $body, string $actor): array {
         $draft = $this->draft($body);
         $audience = $body['audience'] ?? 'all';
-        [$counts,$groups] = $this->audience($audience);
+        [$counts,$groups] = $this->audience($audience,$body);
         if (!$groups || count($groups) > 1000) throw new HttpError(409, 'Select an audience with 1 to 1,000 eligible recipients.');
         $parts=$this->plan($draft,$groups);
         $nonce = bin2hex(random_bytes(16));
         $expires = time() + 300;
         $recipientPreview = [];
-        foreach (array_slice($groups,0,10,true) as $phone=>$group) {
-            $recipientPreview[] = ['number'=>'••••••'.substr((string)$phone,-4),'customers'=>count($group)];
+        foreach ($groups as $phone=>$group) {
+            $recipientPreview[] = ['number'=>'••••••'.substr((string)$phone,-4),'names'=>implode(', ',array_column($group,'customerName')).($draft[0]==='reminder'?' INR '.number_format(reset($group)['paise']/100,2,'.',''):''),'customers'=>count($group)];
         }
         return success(['parts'=>$parts,'counts'=>$counts,'recipientPreview'=>$recipientPreview,'message'=>$this->message(...$draft),
             'confirmation'=>$nonce.'.'.$expires.'.'.$this->previewSignature($nonce,$expires,$actor,$audience,[$draft,$parts],$groups)]);
@@ -135,12 +170,12 @@ final class Announcements {
         [, $nonce, $expiry, $signature] = $parts;
         $audience = $body['audience'] ?? 'all';
         $draft = $this->draft($body);
-        $groupsAtSend=$this->audience($audience)[1];
+        $groupsAtSend=$this->audience($audience,$body)[1];
         $plan=$this->plan($draft,$groupsAtSend);
         $operation = hash('sha256','announcement-confirmation:'.$actor.':'.$nonce);
         return $this->store->operation($operation, hash('sha256', serialize([$confirmation,$audience,$draft])),
-            function () use ($nonce,$expiry,$signature,$actor,$audience,$draft,$plan,$groupsAtSend) {
-                [$counts,$groups] = $this->audience($audience);
+            function () use ($nonce,$expiry,$signature,$actor,$audience,$draft,$plan,$groupsAtSend,$body) {
+                [$counts,$groups] = $this->audience($audience,$body);
                 if ($groupsAtSend!==$groups) throw new HttpError(409,'Audience changed. Preview again.');
                 $parts=$plan;
                 if ((int)$expiry < time() || !$groups || count($groups) > 1000
@@ -158,8 +193,8 @@ final class Announcements {
                     foreach ($parts as $index=>$part) {
                         $templateData['message']=$part;
                         $result=$this->enqueue($customer,$this->template($type,$customer,$templateData),$data['title']?:'OM Tiffin Announcement',$index===0?$message:$part,[
-                        'partText'=>$part,'partNumber'=>$index+1,'partCount'=>count($parts),'previousPart'=>$previous,
-                        'customerIds'=>array_keys($group),'announcementBatch'=>$nonce,'audience'=>$audience,
+                        'expectedReminderPaise'=>$first['paise']??null,'partText'=>$part,'partNumber'=>$index+1,'partCount'=>count($parts),'previousPart'=>$previous,
+                        'customerIds'=>array_keys($group),'serviceAudience'=>in_array($type,['service','reminder'],true),'announcementBatch'=>$nonce,'audience'=>$audience,
                         'eligibleRecipients'=>$counts['eligibleRecipients'],'queuedAt'=>$sentAt,'initiatedBy'=>$actor,
                         ]);
                         $previous=substr($result['eventKey'],strlen('announcement:'));

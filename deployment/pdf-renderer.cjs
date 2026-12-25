@@ -7,6 +7,7 @@ process.stdin.on('data',chunk=>{size+=chunk.length;if(size>5*1024*1024){process.
 process.stdin.on('end',async()=>{
  try{
   const payload=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if(payload.type==='special-order'){process.stdout.write(await require('./backend/utils/specialOrderPdf')(payload.data));return;}
   if(payload.type==='recovery'){
    process.stdout.write(await require('./backend/utils/recoveryPdf')(payload.data,await require('./backend/node_modules/harfbuzzjs')));return;
   }

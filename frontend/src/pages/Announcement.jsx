@@ -47,6 +47,7 @@ const AUDIENCES = [
   ["dinner", "Dinner Customers", Moon],
   ["both", "Lunch + Dinner Customers", UtensilsCrossed],
 ];
+const SERVICE_AUDIENCES = [...AUDIENCES, ["custom","Custom Selection",Users], ["pending","Pending Bill Customers",Bell]];
 const REQUIRED = {
   service: ["message"],
   festival: ["festivalName"],
@@ -85,17 +86,26 @@ export default function Announcement() {
   const [reload, setReload] = useState(0);
   const dialog = useRef(null);
   const action = useRef(false);
-  const currentAudience = AUDIENCES.find(([key]) => key === audience);
+  const [selectedIds,setSelectedIds] = useState([]);
+  const [filter,setFilter] = useState("");
+  const manual = ["custom","pending"].includes(audience);
+  const visible = (counts?.options || []).filter(c => {
+    const term = filter.trim().toLowerCase();
+    const digits = term.replace(/\D/g,"");
+    return [c.customerName,c.barcode,c.customerId,c._id].some(v => String(v || "").toLowerCase().includes(term))
+      || (digits && ("91"+String(c.phone || "").replace(/\D/g,"").slice(-10)).includes(digits));
+  });
+  const currentAudience = SERVICE_AUDIENCES.find(([key]) => key === audience);
   const selectedType = ANNOUNCEMENT_TYPES.find(item => item.value === templateType);
-  const valid = (REQUIRED[templateType] ?? []).every(key => form[key].trim());
+  const valid = audience==="pending" || (REQUIRED[templateType] ?? []).every(key => form[key].trim());
 
   useEffect(() => {
     const controller = new AbortController();
-    api.get("/announcements/audience", { params: { audience }, signal: controller.signal, timeout: 15000 })
+    api.get("/announcements/audience", { params: { audience, templateType, selectedIds: manual ? selectedIds.join(",") : "" }, signal: controller.signal, timeout: 15000 })
       .then(({ data }) => { if (!controller.signal.aborted) setCounts(data.data); })
       .catch(exception => { if (!controller.signal.aborted) setError(exception.response?.data?.message || "Could not load audience counts."); });
     return () => controller.abort();
-  }, [audience, reload]);
+  }, [audience, reload, templateType, selectedIds, manual]);
 
   useEffect(() => {
     if (preview && !dialog.current.open) dialog.current.showModal();
@@ -116,11 +126,11 @@ export default function Announcement() {
     setBusy("preview");
     setError("");
     setNotice("");
-    const draft = { ...form, templateType, audience };
+    const draft = audience==="pending" ? {templateType:"reminder", audience, selectedIds} : { ...form, templateType, audience, selectedIds };
     try {
       const { data } = await api.post("/announcements/preview", draft, { timeout: 15000 });
       setPreview({ ...data.data, draft });
-      setCounts(data.data.counts);
+      setCounts(old=>({...old,...data.data.counts}));
     } catch (exception) {
       setError(exception.response?.data?.message || "Could not load the announcement preview.");
     } finally {
@@ -439,6 +449,7 @@ export default function Announcement() {
                     type="button"
                     onClick={() => {
                       setTemplateType(item.value);
+                      setAudience("all"); setSelectedIds([]); setCounts(null);
                       resetForm();
                     }}
                     className={`flex min-h-[88px] flex-col items-center justify-center gap-2 rounded-2xl border px-3 py-4 text-center transition ${
@@ -462,11 +473,11 @@ export default function Announcement() {
             <fieldset disabled={Boolean(busy)} className="mb-6 min-w-0">
               <legend className="mb-3 text-sm font-semibold text-slate-800">Customer audience</legend>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                {AUDIENCES.map(([key, label, Icon, cardLabel]) => (
+                {(templateType === "service" ? SERVICE_AUDIENCES : AUDIENCES).map(([key, label, Icon, cardLabel]) => (
                   <button type="button" key={key} aria-pressed={audience === key}
                     onClick={() => {
                       if (audience === key) return;
-                      setAudience(key);
+                      setAudience(key); setSelectedIds([]); setFilter("");
                       setCounts(null);
                       setError("");
                       setNotice("");
@@ -476,7 +487,17 @@ export default function Announcement() {
                   </button>
                 ))}
               </div>
-              <p className="mt-3 text-sm text-slate-600">{audience === "active" ? "Inactive customers are excluded." : "Includes eligible inactive customers in this selection."}</p>
+              {manual ? <div className="mt-4 space-y-2 text-sm">
+                <input type="search" aria-label="Search customer selection" className="w-full rounded-xl border p-3" placeholder="Name, ID or mobile" value={filter} onChange={e=>setFilter(e.target.value)}/>
+                <button type="button" className="p-2 font-bold text-blue-700" onClick={()=>setSelectedIds([...new Set([...selectedIds,...visible.map(c=>c._id)])])}>Select all shown ({visible.length})</button>
+                <button type="button" className="p-2 font-bold" onClick={()=>setSelectedIds([])}>Clear all</button>
+                <div className="max-h-64 overflow-y-auto">{visible.map(c=><label key={c._id} className="flex items-center gap-3 border-b p-3">
+                  <input type="checkbox" checked={selectedIds.includes(c._id)} onChange={e=>setSelectedIds(e.target.checked?[...selectedIds,c._id]:selectedIds.filter(id=>id!==c._id))}/>
+                  <span>{c.customerName} · {c.customerId || c.barcode || c._id} · {c.status} · {c.phone || "Missing number"}
+                    {c.paise>0 && <strong className="block">{c.references.join(", ")} · INR {(c.paise/100).toFixed(2)}</strong>}</span>
+                </label>)}</div>
+                {audience==="pending" && <p role="status">Review only the standard Utility payment reminder. Custom text above will not be sent. Shared numbers are excluded.</p>}
+              </div> : <p className="mt-3 text-sm text-slate-600">{audience==="active" || (templateType==="service" && audience!=="all") ? "Inactive customers are excluded." : "Includes eligible inactive customers in this selection."}</p>}
             </fieldset>
             <dl aria-live="polite" className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
               {COUNTS.map(([label, key]) => (
@@ -496,7 +517,7 @@ export default function Announcement() {
             <button type="button" onClick={prepare} disabled={Boolean(busy) || !valid || !counts?.eligibleRecipients}
               className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-800 px-4 py-3 text-center font-semibold text-white hover:bg-blue-900 disabled:opacity-50">
               <Send size={18} aria-hidden="true" />
-              {busy === "preview" ? "Preparing preview…" : "Preview announcement for " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
+              {busy === "preview" · "Preparing preview…" : "Preview message for " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
             </button>
             <dialog ref={dialog} aria-labelledby="announcement-confirm-title" onCancel={event => {
               event.preventDefault();
@@ -504,20 +525,21 @@ export default function Announcement() {
             }} className="m-auto max-h-[90dvh] w-[min(94vw,560px)] max-w-none overflow-y-auto rounded-2xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/60">
               {preview && <>
                 <h2 id="announcement-confirm-title" className="text-xl font-bold">Confirm announcement</h2>
-                <p className="mt-2 text-sm text-slate-600">{selectedType?.label} ? {currentAudience[1]}</p>
+                <p className="mt-2 text-sm text-slate-600">{audience==="pending"?"Utility payment reminder":selectedType?.label} · {currentAudience[1]}</p>
                 <p className="mt-3 font-semibold">{preview.parts.length} part(s) per recipient · {preview.parts.length * preview.counts.eligibleRecipients} WhatsApp messages</p>
+                {templateType==="service" && audience!=="pending" && <p className="text-sm">Utility · Confirm only operational updates for an existing service. No promotions or private payment details.</p>}
                 <p className="text-sm">Each delivered part may be charged separately. WhatsApp template fields use spaces for line breaks. The original is saved.</p>
                 {preview.parts.map((part,i)=><details key={i} className="my-2 text-sm"><summary>Part {i+1} · {Array.from(part).length} characters</summary><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{part}</p></details>)}
                 <blockquote className="my-4 whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm">{preview.message}</blockquote>
-                <p className="text-sm text-slate-700">{preview.counts.selectedCustomers} selected ? {preview.counts.validNumbers} valid numbers ? {preview.counts.selectedCustomers - preview.counts.eligibleRecipients} excluded ? <strong>{preview.counts.eligibleRecipients} WhatsApp recipients</strong></p>
+                <p className="text-sm text-slate-700">{preview.counts.selectedCustomers} selected · {preview.counts.validNumbers} valid numbers · {preview.counts.selectedCustomers - preview.counts.eligibleRecipients} excluded · <strong>{preview.counts.eligibleRecipients} WhatsApp recipients</strong></p>
                 <p className="mt-4 text-xs font-semibold text-slate-600">Recipient preview</p>
                 <ul className="mt-2 flex flex-wrap gap-2 text-xs">
-                  {preview.recipientPreview.map((recipient, index) => <li key={index} className="rounded-lg bg-slate-100 px-2 py-1">{recipient.number}{recipient.customers > 1 ? " ? " + recipient.customers + " customers" : ""}</li>)}
+                  {preview.recipientPreview.map((recipient, index) => <li key={index} className="rounded-lg bg-slate-100 px-2 py-1">{recipient.names} {recipient.number}{recipient.customers > 1 ? " · " + recipient.customers + " customers" : ""}</li>)}
                 </ul>
                 {error && <p role="alert" className="mt-4 text-sm text-rose-800">{error}</p>}
                 <div className="mt-5 flex flex-wrap justify-end gap-2">
                   <button type="button" disabled={Boolean(busy)} onClick={() => setPreview(null)} className="rounded-xl border border-slate-300 px-4 py-2 font-semibold">Cancel</button>
-                  <button type="button" disabled={Boolean(busy)} onClick={confirmSend} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy === "send" ? "Queueing?" : "Confirm Send"}</button>
+                  <button type="button" disabled={Boolean(busy)} onClick={confirmSend} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy === "send" · "Queueing?" : "Confirm Send"}</button>
                 </div>
               </>}
             </dialog>

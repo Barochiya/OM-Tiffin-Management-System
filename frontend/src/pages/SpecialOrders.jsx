@@ -1,0 +1,184 @@
+import {useEffect,useRef,useState} from "react";
+import api from "../services/api";
+import {confirmAction} from "../services/notifications";
+import {financeCsv,financeXlsx} from "../services/financeExport";
+import logo from "../assets/logo.png";
+import "./special-orders.css";
+
+const item={description:"",quantity:1,unit:"plate",rate:""};
+const empty={items:[item],discountType:"fixed",delivery:0,other:0,discount:0};
+const local=value=>new Date(new Date(value).getTime()+19800000).toISOString().slice(0,16);
+const money=n=>"INR "+(n/100).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const sum=(rows,fn)=>rows.reduce((a,r)=>a+fn(r),0);
+const amount=v=>Math.round(Number(v||0)*100);
+const fields={name:"Customer name",mobile:"Mobile",address:"Address",email:"Email (optional)",company:"Company",businessDetails:"Business details",event:"Event / delivery instructions",eventAt:"Event date and time (IST)",validUntil:"Valid until",delivery:"Delivery (INR)",other:"Other charges (INR)",discount:"Discount",terms:"Terms and conditions",notes:"Notes",date:"Received at (IST)",method:"Method",reference:"Transaction reference",amount:"Received (INR)"};
+function Field({id,values,set,options,required=false,type="text"}){
+  const props={value:values[id]??"",required,onChange:e=>set({...values,[id]:e.target.value})};
+  return <label>{fields[id]||id}
+    {options?<select {...props}>{options.map(o=><option key={o}>{o}</option>)}</select>:
+      ["terms","notes","address"].includes(id)?<textarea {...props}/>:
+      <input {...props} type={type} min={type==="number"?0:undefined} step={type==="number"?"0.01":undefined}/>}
+  </label>;
+}
+function Items({details,set}){
+  const rows=details.items;
+  return <>{rows.map((row,i)=><div className="so-item" key={i}>
+    {["description","quantity","unit","rate"].map(id=><Field key={id} id={id} required values={row} type={["quantity","rate"].includes(id)?"number":"text"} set={next=>set({...details,items:rows.map((r,j)=>j===i?next:r)})}/>)}
+    <button type="button" disabled={rows.length===1} onClick={()=>set({...details,items:rows.filter((_,j)=>i!==j)})}>Remove</button>
+  </div>)}
+  <button type="button" onClick={()=>set({...details,items:[...rows,item]})}>+ Add item</button></>;
+}
+function Paper({order,quotes,receipt,contact,report}){
+  const d=order?.details;
+  const number=receipt?.receipt || (quotes?order?.quotation:order?.invoice);
+  const title=report?"Special order report":receipt?"Payment receipt":quotes?"Quotation":"Manual invoice";
+  const date=receipt?.date || (order?local(quotes?order.createdAt:order.issuedAt):local(Date.now()));
+  const advance=sum(order?.payments||[],r=>r.advance?r.paise:0);
+  return <article className="so-paper">
+    <header><img src={logo} alt="" width="60"/><div><strong>OM TIFFIN SERVICE</strong><p>{contact}</p></div><div><h2>{title}</h2>{number}<p>{date.replace("T"," ")} IST</p></div></header>
+    {report?Object.entries(report).map(([label,rows])=><section key={label}><h3>{label}</h3>
+      <table><tbody>{rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></section>):
+    <><h3>{d.name} · {d.mobile}</h3><p>{[d.company,d.businessDetails,d.address,d.email].filter(Boolean).join(" | ")}</p>
+      <p>Event · {d.eventAt.replace("T"," ")} IST · {d.event}</p>
+      {receipt?<><p>Against {receipt.against} · {receipt.method} · {receipt.reference}</p><h2>Received {money(receipt.paise)}</h2><p>{receipt.notes}</p></>:
+      <>{quotes?<p>Valid through {d.validUntil}</p>:<p>{order.paymentStatus} {order.quotation&&" · From "+order.quotation}</p>}
+        <table><thead><tr>{["Description","Qty","Unit","Rate","Amount"].map(t=><th key={t}>{t}</th>)}</tr></thead>
+          <tbody>{d.items.map((r,i)=><tr key={i}><td>{r.description}</td><td>{r.quantity}</td><td>{r.unit}</td><td>{money(amount(r.rate))}</td><td>{money(amount(r.rate)*r.quantity)}</td></tr>)}</tbody></table>
+        <dl>{[["Subtotal",d.subtotal],["Delivery",amount(d.delivery)],["Other charges",amount(d.other)],["Discount",-d.deduction],[quotes?"Quotation total":"Total bill amount",d.total],...quotes?[]:[["Advance received",advance],["Additional payments",order.received-advance],["Total received",order.received],["Outstanding",order.due]]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{money(v)}</dd></div>)}</dl>
+        {!quotes&&order.payments.map(r=><p key={r.receipt}>{r.receipt} · {r.date.replace("T"," ")} · {r.method} · {money(r.paise)}</p>)}
+        {d.terms&&<><h3>Terms and conditions</h3><p>{d.terms}</p></>}<p>{d.notes}</p>
+      </>}
+    </>}
+  </article>;
+}
+function download(bytes,name){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([bytes]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+
+export default function SpecialOrders({quotes=false}){
+  const [data,setData]=useState({orders:[],customers:[]}),[order,setOrder]=useState(null),[details,setDetails]=useState(null);
+  const [payment,setPayment]=useState(null),[receipt,setReceipt]=useState(null),[report,setReport]=useState(false);
+  const [search,setSearch]=useState(""),[status,setStatus]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState("");
+  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[contact,setContact]=useState("");
+  const paper=useRef(null),lock=useRef(false),request=useRef(null);
+  async function load(){
+    try{const res=await api.get("/special-orders");setData(res.data.data);}
+    catch{setError("Unable to load special orders. Refresh to retry.");}
+  }
+  useEffect(()=>{load();api.get("/document-design").then(r=>setContact(r.data.data.bill.contact)).catch(()=>{});},[]);
+  const reset=()=>{setPayment(null);setReceipt(null);setReport(false);setDetails(null);setOrder(null);setError("");};
+  async function save(action,extra={}){
+    if(lock.current)return;
+    lock.current=true;setBusy(true);setError("");
+    try{
+      const body={action,id:order?._id,revision:order?.revision,...extra};
+      const signature=JSON.stringify(body);
+      if(request.current?.signature!==signature)request.current={signature,id:crypto.randomUUID()};
+      const {data:response}=await api.post("/special-orders",{...body,requestId:request.current.id});
+      request.current=null;
+      reset();setOrder(response.data);await load();
+    }catch(e){setError(e.response?.data?.message||"Save unconfirmed. Retry unchanged or refresh to check.");}
+    finally{lock.current=false;setBusy(false);}
+  }
+  async function send(kind){
+    if(lock.current)return;
+    const reminder=kind==="reminder";
+    const purpose=kind==="quotation"?"I confirm this customer requested the attached quotation.":reminder?"I confirm this is a tiffin order. Send the standard tiffin payment reminder for "+money(order.due)+".":"Send the "+kind+" PDF.";
+    if(!await confirmAction(purpose+"\n"+order.details.name+" · "+order.details.mobile+"\n"+(receipt?.receipt || (quotes?order.quotation:order.invoice))+"\nOne Utility message. Charges may apply. Confirm verified WhatsApp consent and send?"))return;
+    lock.current=true;setBusy(true);setError("");
+    try{
+      await api.post("/special-orders/notify",{id:order._id,revision:order.revision,kind,receipt:receipt?.receipt,requested:kind==="quotation",tiffinOrder:reminder,consentConfirmed:true});
+      const {data}=await api.get("/special-orders");
+      setData(data.data);setOrder(data.data.orders.find(r=>r._id===order._id));
+    }catch(e){setError(e.response?.data?.message || "Delivery unconfirmed. Check status before retrying.");}
+    finally{lock.current=false;setBusy(false);}
+  }
+  async function pdf(print=false){
+    setBusy(true);
+    try{
+      if(order){
+        const kind=receipt?"receipt":quotes?"quotation":"invoice";
+        const response=await api.get("/special-orders/"+order._id+"/pdf",{params:{kind,receipt:receipt?.receipt},responseType:"blob"});
+        if(print){
+          const url=URL.createObjectURL(response.data);
+          const frame=document.createElement("iframe");
+          frame.style.cssText="position:fixed;width:1px;height:1px;bottom:0;right:0";
+          frame.onload=()=>frame.contentWindow.print();
+          frame.src=url;document.body.appendChild(frame);
+          setTimeout(()=>{frame.remove();URL.revokeObjectURL(url);},120000);
+        } else download(response.data,(receipt?.receipt||(quotes?order.quotation:order.invoice))+".pdf");
+        return;
+      }
+      const html2pdf=(await import("html2pdf.js")).default;
+      const name=receipt?.receipt||(quotes?order?.quotation:order?.invoice)||"Special-report";
+      const node=paper.current.firstElementChild.cloneNode(true);
+      node.style.width="186mm";
+      const job=html2pdf().set({margin:12,filename:name+".pdf",html2canvas:{scale:2,windowWidth:1024},jsPDF:{format:"a4",unit:"mm"},pagebreak:{mode:["css"],avoid:["tr","header","dl"]}}).from(node);
+      if(print){const doc=await job.toPdf().get("pdf");doc.autoPrint();window.open(doc.output("bloburl"),"_blank","noopener");}
+      else await job.save();
+    }catch{setError("Document could not be rendered. Please retry.");}finally{setBusy(false);}
+  }
+  const phase=r=>quotes?r.quoteStatus:r.paymentStatus;
+  const inRange=stamp=>(!from||stamp.slice(0,10)>=from)&&(!to||stamp.slice(0,10)<=to);
+  const matches=data.orders.filter(r=>phase(r)&&(!status||phase(r)===status)&&[r.quotation,r.invoice,r.details.name,r.details.mobile,r.details.company].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+  const rows=matches.filter(r=>inRange(local(quotes?r.createdAt:r.issuedAt)));
+  const payments=matches.flatMap(r=>r.payments.filter(v=>inRange(v.date)).map(v=>({...v,name:r.details.name,bill:r.invoice})));
+  const sales=rows.filter(r=>!r.cancelled);
+  const totals=quotes?[["Quoted",sum(rows,r=>r.details.total)]]:[["Invoiced",sum(sales,r=>r.details.total)],["Collected by receipt date",sum(payments,r=>r.paise)],["Open on selected bills",sum(sales,r=>r.due)]];
+  const sheets={Summary:[["Metric","INR"],...totals.map(([k,v])=>[k,v/100])],Orders:[["Number","Customer","Date","Status","Total INR","Due INR"],...rows.map(r=>[quotes?r.quotation:r.invoice,r.details.name,local(quotes?r.createdAt:r.issuedAt).slice(0,10),phase(r),r.details.total/100,quotes?"":r.due/100])],Receipts:[["Receipt","Original","Invoice","Date","Method","INR"],...payments.map(v=>[v.receipt,v.against,v.bill||"",v.date,v.method,v.paise/100])]};
+  const subtotal=sum(details?.items||[],r=>amount(r.rate)*r.quantity);
+  const total=details?subtotal+amount(details.delivery)+amount(details.other)-(details.discountType==="percent"?Math.round(subtotal*details.discount/100):amount(details.discount)):0;
+  const field=(id,type,required,options)=><Field key={id} {...{id,type,required,options}} values={payment||details} set={payment?setPayment:setDetails}/>;
+  const action=(key,label)=><button disabled={busy} onClick={async()=>{if(await confirmAction(label+"?"))save(key);}}>{label}</button>;
+  return <main className="so">
+    <div className="so-bar"><div><small>Special / Bulk Orders</small><h1>{quotes?"Quotations":"Manual Billing"}</h1></div>
+      {details||order||report?<button disabled={busy} onClick={reset}>Back to list</button>:<button className="so-primary" onClick={()=>setDetails(empty)}>+ New {quotes?"quotation":"bill"}</button>}</div>
+    {error&&<p role="alert">{error}</p>}
+    <fieldset disabled={busy}>
+    {details?<form onSubmit={async e=>{e.preventDefault();if(quotes||await confirmAction("Finalize invoice for "+money(total)+"?"))save(order?"edit":quotes?"quote":"bill",{details});}}>
+      <h2>Order details</h2>
+      <select aria-label="Customer" value={details.customerId||""} onChange={e=>{const c=data.customers.find(r=>r._id===e.target.value);setDetails({...details,customerId:c?._id||"",name:c?.customerName||"",mobile:c?.phone||"",address:c?.address||"",email:c?.email||""});}}>
+        <option value="">One-time customer</option>{data.customers.map(c=><option key={c._id} value={c._id}>{c.customerName} · {c.phone}</option>)}</select>
+      <div className="so-grid">{["name","mobile","address","email","company","businessDetails","event"].map(k=>field(k,k==="email"?"email":"text",["name","mobile","address"].includes(k)))}{field("eventAt","datetime-local",true)}{quotes&&field("validUntil","date",true)}</div>
+      <h2>Items</h2><Items details={details} set={setDetails}/>
+      <div className="so-grid">{field("delivery","number")}{field("other","number")}{field("discountType","text",false,["fixed","percent"])}{field("discount","number")}{field("terms")}{field("notes")}</div>
+      <p>Subtotal {money(subtotal)} · Discount applies to items. No configured tax.</p><h2>Total {money(total)}</h2>
+      <button className="so-primary">{quotes?"Save draft":"Finalize invoice"}</button>
+    </form>:payment?<form onSubmit={async e=>{e.preventDefault();if(await confirmAction("Record "+money(amount(payment.amount))+" received by "+payment.method+"?"))save("payment",{payment});}}>
+      <h2>{order.details.name} · Remaining {money(order.due)}</h2>
+      <div className="so-grid">{field("amount","number",true)}{field("date","datetime-local",true)}{field("method","text",true,["Cash","UPI","Bank Transfer","Card"])}{field("reference","text",payment.method!=="Cash")}{field("notes")}</div>
+      <label><input type="checkbox" checked={payment.advance} disabled={!order.invoice} onChange={e=>setPayment({...payment,advance:e.target.checked})}/> Advance</label>
+      <label><input required type="checkbox" onChange={e=>setPayment({...payment,verified:e.target.checked})}/> I verified receipt of this payment</label>
+      <button className="so-primary">Record payment</button><button type="button" onClick={()=>setPayment(null)}>Close</button>
+    </form>:order||report?<><div className="so-actions">
+      <button className="so-primary" onClick={()=>pdf()}>Download PDF</button><button onClick={()=>pdf(true)}>Print</button>
+      {receipt&&<button onClick={()=>setReceipt(null)}>Return to order</button>}
+      {order&&!receipt&&<>
+        {quotes&&order.quoteStatus==="Draft"&&<><button onClick={()=>setDetails(order.details)}>Edit draft</button>{action("sent","Mark sent externally")}</>}
+        {quotes&&["Draft","Sent"].includes(order.quoteStatus)&&<>{action("accept","Record acceptance")}{action("reject","Record rejection")}</>}
+        {quotes&&order.quoteStatus==="Accepted"&&action("convert","Convert to Bill")}
+        {(!quotes||order.quoteStatus==="Accepted")&&order.due>0&&<button onClick={()=>setPayment({date:local(Date.now()),method:"Cash",advance:!order.invoice})}>Record {quotes?"advance":"payment"}</button>}
+        {!quotes&&order.paymentStatus==="Unpaid"&&<button onClick={()=>{const reason=window.prompt("Reason for cancelling this unpaid invoice");if(reason?.trim())save("cancel",{reason});}}>Cancel invoice</button>}
+      </>}</div>
+      {order&&<section>
+        {receipt?<button onClick={()=>send("receipt")}>WhatsApp receipt</button>:quotes?
+          ["Draft","Sent"].includes(order.quoteStatus)&&<button onClick={()=>send("quotation")}>Requested quotation · check approval and send</button>:
+          order.due>0&&<><button onClick={()=>send("invoice")}>WhatsApp invoice</button><button onClick={()=>send("reminder")}>Tiffin payment reminder</button></>}
+        {order.deliveries?.map(v=><p key={v._id}>{v.kind} · {v.status} · {v.createdAt}</p>)}
+      </section>}
+      <div ref={paper} className="so-preview"><Paper {...{order,quotes,receipt,contact}} report={report?sheets:null}/></div>
+      {order&&<><h2>Receipts and history</h2>{order.payments.map(v=><button key={v.receipt} onClick={()=>setReceipt(v)}>{v.receipt} · {money(v.paise)} · {v.method} · {v.date}</button>)}
+      <details><summary>Order history</summary>{order.history.map((h,i)=><p key={i}>{h.at} · {h.action||"Draft snapshot"} · {h.actor}</p>)}</details></>}
+    </>:<>
+      <div className="so-grid"><label>Search<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Customer, mobile or number"/></label>
+        <label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{(quotes?["Draft","Sent","Accepted","Rejected","Expired","Converted to Bill"]:["Unpaid","Partially Paid","Fully Paid","Cancelled"]).map(v=><option key={v}>{v}</option>)}</select></label>
+        <label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>
+      <div className="so-grid">{totals.map(([k,v])=><div className="so-stat" key={k}>{k}<h2>{money(v)}</h2></div>)}</div>
+      <div className="so-actions"><button onClick={()=>setReport(true)}>PDF report</button><button onClick={()=>download(financeXlsx(sheets),"special-orders.xlsx")}>Excel</button><button onClick={()=>download(financeCsv(sheets),"special-orders.csv")}>CSV</button></div>
+      {!rows.length&&<p>No matching orders.</p>}
+      {rows.map(r=><button className="so-row" key={r._id} onClick={()=>setOrder(r)}><strong>{r.details.name}</strong><span>{quotes?r.quotation:r.invoice}</span><span>{phase(r)}</span><strong>{money(r.details.total)}</strong></button>)}
+    </>}
+    </fieldset>
+  </main>;
+}

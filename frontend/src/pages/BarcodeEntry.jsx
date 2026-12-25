@@ -141,6 +141,7 @@ const [saved, setSaved] = useState(false);
         data?.message || "Could not load active customer barcodes."
       );
     }
+    if (data.unassigned) notify(data.unassigned + " active customers have no assigned barcode and are excluded.");
     const items = Array.isArray(data.items)
       ? data.items
       : [];

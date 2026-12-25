@@ -31,12 +31,12 @@ final class Barcodes {
         return [200,['success'=>true,'customer'=>(new ReadModels($this->store))->hydrate('tiffins',$customer),'barcode'=>$customer['barcode']]];
     }
     public function active(bool $existingOnly=false):array {
-        $customers=sorted($this->store->find('tiffins',fn($d)=>($d['status']??'Active')==='Active'),['customerName'=>1]);
+        $customers=(new DailyEntryOrder($this->store))->active();
         $items=[];
         foreach($customers as $customer){
             if ($existingOnly && empty($customer['barcode'])) continue;
             $customer=$this->ensure($customer);$items[]=['customer'=>(new ReadModels($this->store))->hydrate('tiffins',$customer),'barcode'=>$customer['barcode']];}
-        return [200,['success'=>true,'count'=>count($items),'items'=>$items]];
+        return [200,['success'=>true,'count'=>count($items),'unassigned'=>count($customers)-count($items),'items'=>$items]];
     }
     public function lookup(string $code):array {
         $code=strtoupper(trim($code));

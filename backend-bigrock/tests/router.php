@@ -848,6 +848,9 @@ echo "PASS order pages, counts, filters, redaction and owner isolation.\n";
     $before=$store->records;
     $labels=$router->dispatch('GET','/api/barcodes/customers/active',['existingOnly'=>'1'],[],$token)[1]['items'];
     check(count($labels)===6 && $before===$store->records);
+    check(implode('',array_map(fn($l)=>$l['customer']['customerName'],$labels))==='ZBEFIC');
+    rejected(fn()=>$router->dispatch('GET','/api/special-orders'),401);
+    rejected(fn()=>$router->dispatch('GET','/api/whatsapp-inbox',['directory'=>1]),401);
     foreach ($labels as $label) {
         $found=$router->dispatch('GET','/api/barcodes/lookup/'.$label['barcode'],[],[],$token)[1]['customer'];
         check($found['_id']===$label['customer']['_id'] && $found['status']==='Active');

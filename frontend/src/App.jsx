@@ -50,6 +50,7 @@ const ViewBills = lazy(() => import("./pages/ViewBills"));
 const SingleBill = lazy(() => import("./pages/SingleBill"));
 const PaymentReceipt = lazy(() => import("./pages/PaymentReceipt"));
 const Announcement = lazy(() => import("./pages/Announcement"));
+const SpecialOrders = lazy(() => import("./pages/SpecialOrders"));
 const WhatsAppInbox = lazy(() => import("./pages/WhatsAppInbox"));
 const WhatsAppPaymentApproval = lazy(() => import("./pages/WhatsAppPaymentApproval"));
 const AnnouncementDeliveryStatus = lazy(() => import("./pages/AnnouncementDeliveryStatus"));
@@ -246,6 +247,8 @@ export default function App() {
           }
         />
 
+        <Route path="/quotations" element={<ProtectedRoute><SpecialOrders quotes /></ProtectedRoute>} />
+        <Route path="/manual-billing" element={<ProtectedRoute><SpecialOrders /></ProtectedRoute>} />
         <Route
           path="/billing"
           element={

@@ -52,12 +52,124 @@ final class Inbox {
             return [200,['success'=>true,'message'=>'WhatsApp payment rejected successfully.','data'=>(new ReadModels($this->store))->hydrate('whatsappmessages',$doc)]];
         });
     }
-    public function reply(string $id,array $body):array {
-        if(!is_string($body['message']??null)||trim($body['message'])==='')throw new HttpError(400,'Reply message is required.');$text=trim($body['message']);if(strlen($text)>16000)throw new HttpError(400,'Reply message is too long.');
-        return $this->store->transaction(function()use($id,$text){$original=$this->store->get('whatsappmessages',$id);if(!$original)throw new HttpError(404,'WhatsApp message not found.');if(empty($original['phoneNumber']))throw new HttpError(400,'Customer phone number not found.');
-            $reply=$this->store->put('whatsappmessages',['customer'=>$original['customer']??null,'phoneNumber'=>$original['phoneNumber'],'whatsappMessageId'=>'queued_'.bin2hex(random_bytes(12)),'type'=>'text','message'=>$text,'mediaId'=>null,'mediaMimeType'=>null,'mediaFilename'=>null,'mediaCaption'=>'','whatsappTimestamp'=>gmdate('Y-m-d\TH:i:s.000\Z'),'direction'=>'outgoing','inboxStatus'=>'read','paymentStatus'=>'not_payment_related','linkedBill'=>$original['linkedBill']??null,'linkedPayment'=>$original['linkedPayment']??null],true);
-            $key='reply:'.$reply['_id'];$this->store->queue($key,['kind'=>'inbox-reply','documentId'=>$reply['_id'],'to'=>$original['phoneNumber'],'message'=>$text]);$original['inboxStatus']='read';$this->store->put('whatsappmessages',$original);
-            return [200,['success'=>true,'message'=>'WhatsApp reply queued.','data'=>['whatsappResponse'=>['queued'=>true,'eventKey'=>$key],'reply'=>(new ReadModels($this->store))->hydrate('whatsappmessages',$reply)]]];
+    private function directory(string $term):array {
+        $people=$this->store->all('tiffins');
+        $owners=$groups=[];
+        foreach ($people as $p) $owners[WalletTopUps::phone($p['phone']??'')][]=$p['_id'];
+        foreach ($people as $p) {
+            $phone=WalletTopUps::phone($p['phone']??'');
+            $key='c-'.$p['_id'].'-'.$phone;
+            $groups[$key]=['key'=>$key,'name'=>$p['customerName']??'Customer','phone'=>$phone,'id'=>$p['_id'],
+                'code'=>$p['customerId']??$p['barcode']??'','status'=>$p['status']??'','meal'=>$p['mealType']??'',
+                'blocked'=>count($owners[$phone])!==1 || !empty($p['whatsappOptOut']) || ($p['whatsappConsent']??true)===false,
+                'consent'=>($p['whatsappConsent']??false)===true,'unread'=>0,'ids'=>[]];
+        }
+        foreach ($this->store->inboxIndex($term) as $m) {
+            $phone=WalletTopUps::phone($m['phoneNumber']??'');
+            $ids=$owners[$phone]??[];
+            $linked=$m['customer']??null;
+            $id=$linked?: (count($ids)===1?$ids[0]:null);
+            $key='c-'.$id.'-'.$phone;
+            if (!$phone || !$id || !isset($groups[$key])) {
+                $key='u-'.$linked.'-'.($phone?:$m['_id']);
+                $groups[$key]??=['key'=>$key,'phone'=>$phone,'name'=>'Contact '.substr($phone,-4),
+                    'blocked'=>!!$linked || !!$ids,'unread'=>0,'ids'=>[]];
+            }
+            $g=&$groups[$key];
+            $stamp=strtotime($m['whatsappTimestamp']??$m['createdAt']??'1970-01-01')?:0;
+            $rank=sprintf('%012d',$stamp).$m['_id'];
+            $g['ids'][$rank]=$m['_id'];
+            if ($m['matched'] && $rank>($g['match']??'')) $g['match']=$rank;
+            if (($m['direction']??'')==='incoming') {
+                if (($m['inboxStatus']??'')==='unread') $g['unread']++;
+                if (!empty($m['whatsappTimestamp']) && $stamp<=time()) $g['last']=max($g['last']??0,$stamp);
+            }
+            unset($g);
+        }
+        foreach ($groups as &$g) {
+            krsort($g['ids'],SORT_STRING);
+            $g['rank']=array_key_first($g['ids'])??'';
+            $g['mode']=$g['blocked'] || !preg_match('/^91[6-9]\d{9}$/D',$g['phone'])?'blocked':
+                (($g['last']??0)>time()-86400?'reply':(!empty($g['consent'])?'service':'closed'));
+        }
+        return $groups;
+    }
+
+    public function browse(array $q):array {
+        $term=trim(mb_substr((string)($q['search']??''),0,256));
+        $groups=$this->directory($term);
+        $key=$q['chat']??'';
+        $selected=$groups[$key]??null;
+        $offset=max(0,(int)($q['offset']??0));
+        $filter=$q['filter']??'All';
+        $digits=preg_replace('/\D/','',$term);
+        $list=array_filter($groups,function($g)use($filter,$term,$digits){
+            if ($filter==='Unread' && !$g['unread']) return false;
+            if ($filter==='New' && empty($g['id'])) return false;
+            if (in_array($filter,['Active','Inactive'],true) && ($g['status']??'')!==$filter) return false;
+            if ($term==='') return $filter!=='All'||!!$g['ids'];
+            return !empty($g['match']) || ($digits!==''&&str_contains($g['phone'],$digits))
+                || stripos(implode(' ',[$g['name'],$g['id']??'',$g['code']??'']),$term)!==false;
+        });
+        usort($list,fn($a,$b)=>$b['rank']<=>$a['rank'] ?: [$a['name'],$a['key']]<=>[$b['name'],$b['key']]);
+        $page=array_slice($list,$offset,30);
+        $latest=[];
+        foreach ($page as $g) if ($g['ids']) $latest[]=$g['ids'][$g['match']??$g['rank']];
+        $messages=array_column($this->store->inboxPage($latest),null,'_id');
+        foreach ($page as &$g) {
+            $m=$messages[$g['ids'][$g['match']??$g['rank']]??'']??[];
+            $g['latest']=only($m,['message','mediaCaption','direction','type','createdAt','whatsappTimestamp']);
+            unset($g['ids'],$g['rank']);
+        }
+        if ($selected) {
+            $limit=40;
+            $ids=array_values($selected['ids']);
+            $start=max(0,(int)($q['historyOffset']??0));
+            $selected['older']=count($ids)>$start+$limit;
+            $selected['messages']=array_map(fn($m)=>only($m,['_id','direction','message','type','mediaId','mediaFilename','mediaCaption','inboxStatus','paymentStatus','whatsappTimestamp','createdAt','deliveryStatus']),
+                $this->store->inboxPage(array_reverse(array_slice($ids,$start,$limit))));
+            unset($selected['ids'],$selected['rank']);
+            if (!empty($selected['id']) && !$selected['blocked']) {
+                $balance=(new BillDues($this->store))->open()[$selected['id']]??[];
+                if (empty($balance['review'])) $selected['due']=$balance['paise']??0;
+            }
+        }
+        return success(['rows'=>$page,'total'=>count($list),'chat'=>$selected]);
+    }
+
+    public function eligible(array $payload):bool {
+        $g=$this->directory('')[$payload['chat']??'']??null;
+        return $g && $g['phone']===$payload['to'] && $g['name']===$payload['name'] &&
+            ($payload['mode']==='reply'?$g['mode']==='reply':($g['mode']==='service' && ($payload['templateName']??'')==='om_tiffin_service_update'));
+    }
+
+    public function reply(string $id,array $body,string $actor='',?Announcements $announcements=null):array {
+        if (!is_string($body['message']??null) || trim($body['message'])==='') throw new HttpError(400,'Reply message is required.');
+        $text=trim($body['message']);
+        if (AnnouncementParts::length($text)>4096) throw new HttpError(400,'Reply is too long.');
+        $token=$body['requestId']??'';
+        if (!is_string($token)||!preg_match('/^[a-zA-Z0-9-]{16,64}$/D',$token)) throw new HttpError(400,'Preview and confirm before sending.');
+        $mode=$body['mode']??'';
+        $g=$this->directory('')[$id]??null;
+        if (!$g || !in_array($mode,['reply','service'],true) || $g['mode']!==$mode || $g['name']!==($body['name']??null))
+            throw new HttpError(409,'Recipient, permission or messaging window changed. Refresh before sending.');
+        $template=[];
+        if ($mode==='service') {
+            if (!$announcements || ($body['serviceConfirmed']??false)!==true) throw new HttpError(409,'Only a requested service update is permitted.');
+            $draft=['templateType'=>'service','audience'=>'custom','selectedIds'=>[$g['id']],'message'=>$text];
+            $view=$announcements->preview($draft,$actor)[1]['data'];
+            if (count($view['parts'])!==1 || $view['parts'][0]!==$text) throw new HttpError(400,'Use one short single-line service update.');
+            $template=$announcements->template('service',['customerName'=>$g['name']],['message'=>$text]);
+        }
+        $payload=$template+['kind'=>'inbox-reply','chat'=>$id,'to'=>$g['phone'],'message'=>$text,'mode'=>$mode,'name'=>$g['name']];
+        return $this->store->operation(hash('sha256','inbox:'.$actor.':'.$token),hash('sha256',serialize($payload)),function()use($payload,$actor,$g,$text,$mode){
+            if (!$this->eligible($payload)) throw new HttpError(409,'Recipient or window changed.');
+            $reply=$this->store->put('whatsappmessages',['customer'=>$g['id']??null,'phoneNumber'=>$g['phone'],
+                'type'=>'text','message'=>$mode==='reply'?$text:"Hello ".$g['name'].", This is a service update from OM Tiffin Service: ".$text,
+                'direction'=>'outgoing','inboxStatus'=>'read','paymentStatus'=>'not_payment_related','initiatedBy'=>$actor,
+                'deliveryStatus'=>'queued','whatsappMessageId'=>null,'whatsappTimestamp'=>gmdate(DATE_ATOM)],true);
+            $this->store->queue('reply:'.$reply['_id'],$payload+['documentId'=>$reply['_id']]);
+            return success(['queued'=>true,'reply'=>$reply],'WhatsApp message queued.');
         });
     }
 }

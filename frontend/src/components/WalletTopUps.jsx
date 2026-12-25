@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import WalletSuccess from './WalletSuccess';
 import api from '../services/api';
 import customerApi from '../services/customerAuthService';
 import { getWhatsAppMedia } from '../services/whatsappInboxService';
@@ -50,6 +51,9 @@ export default function WalletTopUps({ admin = false, onCredit }) {
   const [checking, setChecking] = useState(false);
   const checkoutActive = useRef(false);
   const statusActive = useRef(false);
+  const [success,setSuccess]=useState(null);
+  const [confirmed,setConfirmed]=useState(null);
+  const creditReads=useRef(0);
   const credited = useRef(new Set());
   const gatewayRequest = useRef(null);
   const request = useRef(null);
@@ -102,7 +106,29 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     if (gatewayRequest.current?.order === id) gatewayRequest.current = null;
     setGatewayNotice('Your wallet recharge was verified.');
     onCredit?.();
-  }, [onCredit]);
+    if (!admin) {creditReads.current=0;setConfirmed(id);}
+  }, [onCredit,admin]);
+  useEffect(()=>{
+    if(!confirmed || admin)return;
+    let stopped=false,timer;
+    const row=rows.find(v=>v._id===confirmed && v.gateway==='razorpay' && v.status==='approved' && v.gatewayStatus==='captured');
+    if(!row?.gatewayVerifiedAt || !row.gatewayPaymentId || !Number.isSafeInteger(row.amountPaise) || row.amountPaise<=0){
+      timer=setTimeout(()=>{
+        if(stopped)return;
+        if(++creditReads.current<=3)refresh().catch(()=>setConfirmed(null));
+        else setConfirmed(null);
+      },1800);
+    }else{
+      client.get('/customer-portal/wallet').then(({data})=>{
+        const balancePaise=data.data.balancePaise;
+        if(!stopped && Number.isSafeInteger(balancePaise)){
+          setSuccess({reference:row.gatewayPaymentId,verifiedAt:row.gatewayVerifiedAt,amountPaise:row.amountPaise,balancePaise});
+          setConfirmed(null);
+        }
+      }).catch(()=>{if(!stopped)setGatewayNotice('Recharge verified. Refresh your wallet to see the updated balance.');});
+    }
+    return ()=>{stopped=true;clearTimeout(timer);};
+  },[confirmed,rows,admin,client,refresh]);
   const checkPayment = useCallback(async (id, announce = false) => {
     if (statusActive.current) return;
     statusActive.current = true;
@@ -274,6 +300,7 @@ export default function WalletTopUps({ admin = false, onCredit }) {
     { label: 'Rejected', value: rows.filter(row => row.status === 'rejected').length, color: 'border-rose-100 bg-rose-50 text-rose-900' },
     { label: 'Approved amount', value: money(rows.reduce((total, row) => total + (row.status === 'approved' ? row.amountPaise : 0), 0)), color: 'border-emerald-100 bg-emerald-50 text-emerald-900' },
   ];
+  if(!admin && success)return <WalletSuccess key={success.reference} credit={success} back={()=>setSuccess(null)}/>;
   return <section className={`${admin ? "" : "cp-recharge "}my-4 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6`}>
     {admin ? <header className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">

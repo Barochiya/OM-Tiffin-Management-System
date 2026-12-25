@@ -5,13 +5,13 @@ import {financeCsv,financeXlsx} from "../services/financeExport";
 import logo from "../assets/logo.png";
 import "./special-orders.css";
 
-const item={description:"",quantity:1,unit:"plate",rate:""};
+const item={description:"",quantity:1,unit:"plate",rate:"",meal:"Special / Bulk",pricing:"item",included:[]};
 const empty={items:[item],discountType:"fixed",delivery:0,other:0,discount:0};
 const local=value=>new Date(new Date(value).getTime()+19800000).toISOString().slice(0,16);
 const money=n=>"INR "+(n/100).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const sum=(rows,fn)=>rows.reduce((a,r)=>a+fn(r),0);
 const amount=v=>Math.round(Number(v||0)*100);
-const fields={name:"Customer name",mobile:"Mobile",address:"Address",email:"Email (optional)",company:"Company",businessDetails:"Business details",event:"Event / delivery instructions",eventAt:"Event date and time (IST)",validUntil:"Valid until",delivery:"Delivery (INR)",other:"Other charges (INR)",discount:"Discount",terms:"Terms and conditions",notes:"Notes",date:"Received at (IST)",method:"Method",reference:"Transaction reference",amount:"Received (INR)"};
+const fields={rate:"Agreed rate (INR)",name:"Customer name",mobile:"Mobile",address:"Address",email:"Email (optional)",company:"Company",businessDetails:"Business details",event:"Event / delivery instructions",eventAt:"Event date and time (IST)",validUntil:"Valid until",delivery:"Delivery (INR)",other:"Other charges (INR)",discount:"Discount",terms:"Terms and conditions",notes:"Notes",date:"Received at (IST)",method:"Method",reference:"Transaction reference",amount:"Received (INR)"};
 function Field({id,values,set,options,required=false,type="text"}){
   const props={value:values[id]??"",required,onChange:e=>set({...values,[id]:e.target.value})};
   return <label>{fields[id]||id}
@@ -21,12 +21,59 @@ function Field({id,values,set,options,required=false,type="text"}){
   </label>;
 }
 function Items({details,set}){
+  const [catalog,setCatalog]=useState([]),[failed,setFailed]=useState(false);
+  useEffect(()=>{api.get("/website-menu").then(r=>setCatalog(r.data.data)).catch(()=>setFailed(true));},[]);
   const rows=details.items;
-  return <>{rows.map((row,i)=><div className="so-item" key={i}>
-    {["description","quantity","unit","rate"].map(id=><Field key={id} id={id} required values={row} type={["quantity","rate"].includes(id)?"number":"text"} set={next=>set({...details,items:rows.map((r,j)=>j===i?next:r)})}/>)}
-    <button type="button" disabled={rows.length===1} onClick={()=>set({...details,items:rows.filter((_,j)=>i!==j)})}>Remove</button>
-  </div>)}
-  <button type="button" onClick={()=>set({...details,items:[...rows,item]})}>+ Add item</button></>;
+  function editor(row,update,meal,part=false){
+    const matches=catalog.filter(v=>meal==="Special / Bulk"||v.mealType==="Both"||v.mealType===meal)
+      .filter(v=>(v.name+" "+(v.description||"")).toLowerCase().includes(row.description.trim().toLowerCase())).slice(0,8);
+    return <>
+      <label>{part?"Included item":"Item or package"}<input required placeholder="Search menu or type a custom name" value={row.description}
+        onChange={e=>update({...row,description:e.target.value})}/></label>
+      <div className="so-choices">{matches.filter(v=>v.name!==row.description).map(v=><button type="button" key={v._id}
+        onClick={()=>update({...row,description:v.name,...part?{}:{rate:v.price}})}>{v.name}{part?"":" / "+money(amount(v.price))}</button>)}</div>
+      <div className="so-measures">
+        <label>{part?"Per package":"Quantity"}<input required type="number" min="1" max="100000" step="1" value={row.quantity} onChange={e=>update({...row,quantity:e.target.value})}/></label>
+        <label>Unit<input required list="so-units" value={row.unit} onChange={e=>update({...row,unit:e.target.value})}/></label>
+        {!part&&<Field id="rate" values={row} set={update} type="number" required/>}
+      </div></>;
+  }
+  return <><datalist id="so-units">{["tiffin","plate","piece","portion","bowl","kg"].map(v=><option key={v} value={v}/>)}</datalist>
+    {failed&&<p role="alert">Catalog unavailable. Custom items are still available.</p>}
+    {rows.map((raw,i)=>{
+      const row={...item,...raw};
+      const update=next=>set({...details,items:rows.map((r,j)=>j===i?next:r)});
+      return <section className="so-line" key={i}>
+        <div className="so-measures">
+          <Field id="meal" values={row} set={update} options={["Special / Bulk","Lunch","Dinner"]}/>
+          <label>Pricing<select value={row.pricing} onChange={e=>{
+            const pricing=e.target.value;
+            update({...row,pricing,included:[],unit:pricing==="package"?"tiffin":row.unit});
+          }} disabled={row.included.length>0}><option value="item">Individual</option><option value="package">Package</option><option value="extra">Extra charge</option></select></label>
+        </div>
+        {editor(row,update,row.meal)}
+        {row.pricing==="package"&&<div className="so-parts"><strong>Included per {row.unit} / no extra charge</strong>
+          {row.included.map((v,k)=><div key={k}>
+            {editor(v,next=>update({...row,included:row.included.map((a,n)=>n===k?next:a)}),row.meal,true)}
+            <button type="button" onClick={()=>update({...row,included:row.included.filter((_,n)=>n!==k)})}>Remove component</button>
+          </div>)}
+          <button type="button" disabled={row.included.length>=40} onClick={()=>update({...row,included:[...row.included,{description:"",quantity:1,unit:"piece"}]})}>+ Include item</button>
+          {!row.included.length&&<p>Add at least one included item.</p>}
+        </div>}
+        <button type="button" disabled={rows.length===1} onClick={()=>set({...details,items:rows.filter((_,j)=>i!==j)})}>Remove</button>
+      </section>;
+    })}
+    {["item","extra"].map(pricing=><button type="button" key={pricing} disabled={rows.length>=100} onClick={()=>set({...details,items:[...rows,{...item,pricing,unit:pricing==="extra"?"piece":"plate"}]})}>{pricing==="item"?"+ Add item":"+ Add extra"}</button>)}
+  </>;
+}
+function Summary({details:d,subtotal,total}){
+  const fees=amount(d.delivery)+amount(d.other);
+  return <aside className="so-summary"><small>Menu &amp; pricing</small>
+    {d.items.map((r,i)=><section key={i}><strong>{r.pricing==="extra"?"Extra / ":""}{r.description||"New item"}</strong>
+      <p>{r.quantity} {r.unit} x {money(amount(r.rate))} = {money(r.quantity*amount(r.rate))}</p>
+      {r.included?.map((v,j)=><p key={j}>{v.description} / {v.quantity} {v.unit} per {r.unit} / {v.quantity*r.quantity} total (included)</p>)}</section>)}
+    {[["Subtotal",subtotal],["Delivery",amount(d.delivery)],["Other charges",amount(d.other)],["Discount",total-subtotal-fees],["Total",total]].map(([k,v])=><div key={k}>{k}<strong>{money(v)}</strong></div>)}
+  </aside>;
 }
 function Paper({order,quotes,receipt,contact,report}){
   const d=order?.details;
@@ -43,7 +90,7 @@ function Paper({order,quotes,receipt,contact,report}){
       {receipt?<><p>Against {receipt.against} · {receipt.method} · {receipt.reference}</p><h2>Received {money(receipt.paise)}</h2><p>{receipt.notes}</p></>:
       <>{quotes?<p>Valid through {d.validUntil}</p>:<p>{order.paymentStatus} {order.quotation&&" · From "+order.quotation}</p>}
         <table><thead><tr>{["Description","Qty","Unit","Rate","Amount"].map(t=><th key={t}>{t}</th>)}</tr></thead>
-          <tbody>{d.items.map((r,i)=><tr key={i}><td>{r.description}</td><td>{r.quantity}</td><td>{r.unit}</td><td>{money(amount(r.rate))}</td><td>{money(amount(r.rate)*r.quantity)}</td></tr>)}</tbody></table>
+          <tbody>{d.items.map((r,i)=><tr key={i}><td>{r.meal} {r.pricing} {r.description}{r.included?.map((v,j)=><p key={j}>{v.description} / {v.quantity} {v.unit} per {r.unit} / {v.quantity*r.quantity} included</p>)}</td><td>{r.quantity}</td><td>{r.unit}</td><td>{money(amount(r.rate))}</td><td>{money(amount(r.rate)*r.quantity)}</td></tr>)}</tbody></table>
         <dl>{[["Subtotal",d.subtotal],["Delivery",amount(d.delivery)],["Other charges",amount(d.other)],["Discount",-d.deduction],[quotes?"Quotation total":"Total bill amount",d.total],...quotes?[]:[["Advance received",advance],["Additional payments",order.received-advance],["Total received",order.received],["Outstanding",order.due]]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{money(v)}</dd></div>)}</dl>
         {!quotes&&order.payments.map(r=><p key={r.receipt}>{r.receipt} · {r.date.replace("T"," ")} · {r.method} · {money(r.paise)}</p>)}
         {d.terms&&<><h3>Terms and conditions</h3><p>{d.terms}</p></>}<p>{d.notes}</p>
@@ -128,7 +175,7 @@ export default function SpecialOrders({quotes=false}){
   const totals=quotes?[["Quoted",sum(rows,r=>r.details.total)]]:[["Invoiced",sum(sales,r=>r.details.total)],["Collected by receipt date",sum(payments,r=>r.paise)],["Open on selected bills",sum(sales,r=>r.due)]];
   const sheets={Summary:[["Metric","INR"],...totals.map(([k,v])=>[k,v/100])],Orders:[["Number","Customer","Date","Status","Total INR","Due INR"],...rows.map(r=>[quotes?r.quotation:r.invoice,r.details.name,local(quotes?r.createdAt:r.issuedAt).slice(0,10),phase(r),r.details.total/100,quotes?"":r.due/100])],Receipts:[["Receipt","Original","Invoice","Date","Method","INR"],...payments.map(v=>[v.receipt,v.against,v.bill||"",v.date,v.method,v.paise/100])]};
   const subtotal=sum(details?.items||[],r=>amount(r.rate)*r.quantity);
-  const total=details?subtotal+amount(details.delivery)+amount(details.other)-(details.discountType==="percent"?Math.round(subtotal*details.discount/100):amount(details.discount)):0;
+  const total=details?subtotal+amount(details.delivery)+amount(details.other)-(details.discountType==="percent"?Math.round(subtotal*amount(details.discount)/10000):amount(details.discount)):0;
   const field=(id,type,required,options)=><Field key={id} {...{id,type,required,options}} values={payment||details} set={payment?setPayment:setDetails}/>;
   const action=(key,label)=><button disabled={busy} onClick={async()=>{if(await confirmAction(label+"?"))save(key);}}>{label}</button>;
   return <main className="so">
@@ -136,15 +183,15 @@ export default function SpecialOrders({quotes=false}){
       {details||order||report?<button disabled={busy} onClick={reset}>Back to list</button>:<button className="so-primary" onClick={()=>setDetails(empty)}>+ New {quotes?"quotation":"bill"}</button>}</div>
     {error&&<p role="alert">{error}</p>}
     <fieldset disabled={busy}>
-    {details?<form onSubmit={async e=>{e.preventDefault();if(quotes||await confirmAction("Finalize invoice for "+money(total)+"?"))save(order?"edit":quotes?"quote":"bill",{details});}}>
+    {details?<form onSubmit={async e=>{e.preventDefault();if(await confirmAction("Confirm the agreed menu, quantities and rates and "+(quotes?"save quotation":"finalize invoice")+" for "+money(total)+"?"))save(order?"edit":quotes?"quote":"bill",{details:{...details,menuConfirmed:true}});}}>
       <h2>Order details</h2>
       <select aria-label="Customer" value={details.customerId||""} onChange={e=>{const c=data.customers.find(r=>r._id===e.target.value);setDetails({...details,customerId:c?._id||"",name:c?.customerName||"",mobile:c?.phone||"",address:c?.address||"",email:c?.email||""});}}>
         <option value="">One-time customer</option>{data.customers.map(c=><option key={c._id} value={c._id}>{c.customerName} · {c.phone}</option>)}</select>
       <div className="so-grid">{["name","mobile","address","email","company","businessDetails","event"].map(k=>field(k,k==="email"?"email":"text",["name","mobile","address"].includes(k)))}{field("eventAt","datetime-local",true)}{quotes&&field("validUntil","date",true)}</div>
-      <h2>Items</h2><Items details={details} set={setDetails}/>
+      <div className="so-builder"><div><h2>Items</h2><Items details={details} set={setDetails}/>
       <div className="so-grid">{field("delivery","number")}{field("other","number")}{field("discountType","text",false,["fixed","percent"])}{field("discount","number")}{field("terms")}{field("notes")}</div>
-      <p>Subtotal {money(subtotal)} · Discount applies to items. No configured tax.</p><h2>Total {money(total)}</h2>
-      <button className="so-primary">{quotes?"Save draft":"Finalize invoice"}</button>
+      </div><Summary {...{details,subtotal,total}}/></div><p>Subtotal {money(subtotal)} · Discount applies to items. No configured tax.</p><h2>Total {money(total)}</h2>
+      <button disabled={details.items.some(r=>r.pricing==="package"&&!r.included.length)} className="so-primary">{quotes?"Save draft":"Finalize invoice"}</button>
     </form>:payment?<form onSubmit={async e=>{e.preventDefault();if(await confirmAction("Record "+money(amount(payment.amount))+" received by "+payment.method+"?"))save("payment",{payment});}}>
       <h2>{order.details.name} · Remaining {money(order.due)}</h2>
       <div className="so-grid">{field("amount","number",true)}{field("date","datetime-local",true)}{field("method","text",true,["Cash","UPI","Bank Transfer","Card"])}{field("reference","text",payment.method!=="Cash")}{field("notes")}</div>

@@ -517,7 +517,7 @@ export default function Announcement() {
             <button type="button" onClick={prepare} disabled={Boolean(busy) || !valid || !counts?.eligibleRecipients}
               className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-800 px-4 py-3 text-center font-semibold text-white hover:bg-blue-900 disabled:opacity-50">
               <Send size={18} aria-hidden="true" />
-              {busy === "preview" · "Preparing preview…" : "Preview message for " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
+              {busy ===  "preview" ? "Preparing preview…" : "Preview message for " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
             </button>
             <dialog ref={dialog} aria-labelledby="announcement-confirm-title" onCancel={event => {
               event.preventDefault();
@@ -539,7 +539,7 @@ export default function Announcement() {
                 {error && <p role="alert" className="mt-4 text-sm text-rose-800">{error}</p>}
                 <div className="mt-5 flex flex-wrap justify-end gap-2">
                   <button type="button" disabled={Boolean(busy)} onClick={() => setPreview(null)} className="rounded-xl border border-slate-300 px-4 py-2 font-semibold">Cancel</button>
-                  <button type="button" disabled={Boolean(busy)} onClick={confirmSend} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy === "send" · "Queueing?" : "Confirm Send"}</button>
+                  <button type="button" disabled={Boolean(busy)} onClick={confirmSend} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy === "send" ? "Queueing..." : "Confirm Send"}</button>
                 </div>
               </>}
             </dialog>

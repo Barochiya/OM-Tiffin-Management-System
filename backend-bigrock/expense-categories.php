@@ -56,6 +56,9 @@ final class ExpenseCategories {
     public function catalog(): array {
         $saved = $this->store->get(self::COLLECTION, self::ID);
         $items = array_replace(self::defaults(), $saved['overrides'] ?? []);
+        if (!array_filter($items,fn($item)=>$item['parent']===null && self::normalized($item['name'])===self::normalized('WhatsApp / Meta Messaging Charges'))) {
+            $items['meta-messaging']=['id'=>'meta-messaging','parent'=>null,'name'=>'WhatsApp / Meta Messaging Charges','order'=>count($items),'active'=>true,'automatic'=>true];
+        }
         $items = sorted(array_values($items), ['order'=>1, 'name'=>1, 'id'=>1]);
         return ['revision'=>$saved['revision'] ?? 0, 'items'=>$items];
     }
@@ -64,7 +67,7 @@ final class ExpenseCategories {
         $items = array_column($this->catalog()['items'], null, 'id');
         $main = $items[$category] ?? null;
         $child = $items[$subcategory] ?? null;
-        if ($category === 'payroll' || !$main || $main['parent'] !== null) {
+        if ($category === 'meta-messaging' || $category === 'payroll' || !$main || $main['parent'] !== null) {
             throw new HttpError(400, 'Choose a valid main category');
         }
         if (($old['category'] ?? null) === $category && ($old['subcategory'] ?? '') === $subcategory) return;
@@ -96,6 +99,7 @@ final class ExpenseCategories {
                 ($parent !== null && (!is_string($parent) || !isset($items[$parent]) || $items[$parent]['parent'] !== null))) {
                 throw new HttpError(400, 'Choose a valid main category');
             }
+            if ($id === 'meta-messaging' || $parent === 'meta-messaging') throw new HttpError(400,'Managed by statement reconciliation');
             if ($id === 'payroll' || $parent === 'payroll') throw new HttpError(400, 'Worker Salary is managed by payroll');
             $name = is_string($body['name'] ?? null) ? trim($body['name']) : '';
             $normalized = self::normalized($name);

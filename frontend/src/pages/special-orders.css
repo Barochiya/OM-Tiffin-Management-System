@@ -31,3 +31,40 @@
 .so-summary>div{display:flex;justify-content:space-between;gap:8px;margin-top:7px}
 .so-summary>div:last-child{color:#096549;font-size:16px;font-weight:bold}
 @media(min-width:1000px){.so-builder{grid-template-columns:minmax(0,1fr) minmax(235px,32%)}.so-summary{position:sticky;top:80px;max-height:75vh;overflow:auto}}
+
+.so-preview .so-paper{min-width:0}
+.so-preview{padding:0}
+.so-paper header{gap:10px;border-bottom:2px solid #d6a533}
+.so-paper header div:last-child{margin-left:auto}
+.so-parties{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;margin-bottom:12px}
+.so-parties h3{font-size:16px;margin:3px 0}
+.so-state{display:inline-block;border-radius:6px;padding:3px 10px;background:#edf4ff;color:#184b97}
+.so-lines th:first-child{width:40%}
+.so-lines th:nth-child(2){width:9%}
+.so-lines :is(th,td):nth-last-child(-n+2){text-align:right;font-variant-numeric:tabular-nums}
+.so-lines tbody tr td{background:white}
+.so-lines td p{color:#13634c;font-size:12px;margin:2px 0}
+.so-paper dl div.so-total{font-size:16px;padding:9px;background:#132e53;color:white;border-radius:6px}
+.so-terms{padding:10px 14px;border-left:3px solid #d6a533;background:#fffbef;margin-top:14px}
+.so-activity{border-top:1px solid #dae4f1;margin-top:18px;padding-top:6px}
+.so-activity ol{margin:14px 8px;border-left:2px solid #deebfa;list-style:none;padding:0}
+.so-activity li{position:relative;padding:0 0 16px 18px;line-height:1.6;--dot:#097453}
+.so-activity li:is([data-status=reject],[data-status=failed],[data-status=cancel]){--dot:#ac313e}
+.so-activity li:is([data-status=queued],[data-status=accepted],[data-status=unknown]){--dot:#955c04}
+.so-activity li:is([data-status=quote],[data-status=edit]){--dot:#1859bc}
+.so-activity li:before{content:"";position:absolute;left:-6px;top:6px;width:10px;height:10px;border-radius:100%;background:var(--dot);box-shadow:0 0 0 3px white}
+.so-activity strong{color:var(--dot)}
+.so-activity details{font-size:12px;color:#445d78;cursor:pointer}
+@container order (max-width:620px){
+ .so-lines,.so-lines tbody{display:block}
+ .so-lines thead{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+ .so-lines tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:8px 0;border-top:1px solid #d4e0ef}
+ .so-lines td:first-child{grid-column:1/-1}
+ .so-lines tr td:nth-child(n){padding:4px;text-align:left;border:0}
+ .so-lines td:before{display:block;font-size:11px;color:#43628a}
+ .so-lines td:nth-child(2):before{content:"Qty"}
+ .so-lines td:nth-child(3):before{content:"Unit"}
+ .so-lines td:nth-child(4):before{content:"Rate"}
+ .so-lines td:nth-child(5):before{content:"Amount"}
+}
+.so-preview{container:order / inline-size}

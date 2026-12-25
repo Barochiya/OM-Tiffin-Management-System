@@ -30,3 +30,12 @@ test('finance exports preserve numeric totals, original bill details and inert d
  assert.doesNotMatch(expenseSheet,/<f>/);
  assert.match(strFromU8(files['xl/worksheets/sheet4.xml']),/<v>99.95<\/v>/);
 });
+
+test('Meta statements keep charges exact and unknown breakdowns blank of numeric values',()=>{
+ const lines=[{from:'2026-12-01',to:'2026-12-15',category:'Utility',currency:'INR',kind:'invoice',paise:1234,free:2}];
+ const sheets=financeSheets({messaging:{lines},dateRange:{},summary:{},entries:[],actualReceipts:[],daily:[],categoryBreakdown:[],pgCharges:[],salaryPayments:[]});
+ assert.equal(sheets['Meta statements'][1][6],12.34);
+ assert.equal(sheets['Meta statements'][1][8],'Unavailable');
+ assert.match(financeCsv(sheets),/12\.34/);
+ assert.match(strFromU8(unzipSync(financeXlsx(sheets))['xl/workbook.xml']),/Meta statements/);
+});

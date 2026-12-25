@@ -12,6 +12,58 @@ class Store {
             && !(bool)$this->pdo->getAttribute(\PDO::ATTR_EMULATE_PREPARES);
     }
     private function outboxKey():string {return $this->outboxSecret??(function_exists(__NAMESPACE__.'\\config')?(config()['JWT_SECRET']??''):'');}
+    /** Return counts only. Never expose recipients, message IDs or payloads. */
+    public function metaUsage(string $from,string $to,array $links):array {
+        $messages=[];
+        $zone=new \DateTimeZone('Asia/Kolkata');
+        if (isset($this->pdo) && $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)==='mysql') {
+            $q=$this->pdo->prepare("SELECT provider_id,completed_at FROM omt_outbox WHERE provider_id IS NOT NULL AND completed_at>=? AND completed_at<?");
+            $utc=new \DateTimeZone('UTC');
+            $q->execute([(new \DateTimeImmutable($from,$zone))->setTimezone($utc)->format('Y-m-d H:i:s'),
+                (new \DateTimeImmutable($to,$zone))->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s')]);
+            foreach ($q as $row) if ($row['provider_id']) {
+                $day=(new \DateTimeImmutable($row['completed_at'],$utc))->setTimezone($zone)->format('Y-m-d');
+                $messages[$row['provider_id']]=[$day,'Unavailable'];
+            }
+        }
+        foreach (['specialorderdeliveries','announcementdeliveries','whatsappmessages','customerloginiddeliveries','employeenotifications','pgnotifications','customerotps','employeeotps','reviewinvitationdeliveries','reviewthankyoudeliveries','bills','payments'] as $table) {
+            foreach ($this->metaFields($table) as $m) {
+                if ($table==='whatsappmessages' && ($m['direction']??'')!=='outgoing') continue;
+                $d=$m['whatsappDelivery']??$m;
+                $id=$d['whatsappMessageId']??$d['messageId']??null;
+                if (!$id) continue;
+                $time=$d['sentAt']??$d['whatsappSentAt']??null;
+                $day=$messages[$id][0]??null;
+                if (!$day && is_string($time) && strtotime($time)!==false)
+                    $day=(new \DateTimeImmutable($time))->setTimezone($zone)->format('Y-m-d');
+                if (!$day || $day<$from || $day>$to) continue;
+                $name=$d['templateName']??$d['template']??'';
+                $messages[$id]=[$day,is_string($name)&&preg_match('/^[a-z_][a-z0-9_]{0,127}$/D',$name)?$name:'Unavailable'];
+            }
+        }
+        $groups=[];
+        foreach($messages as $id=>[$day,$name]) {
+            $category=$links[hash('sha256',$id)]??'Unavailable';
+            $verified=isset($links[hash('sha256',$id)]);
+            $key=$day.'|'.$name.'|'.$category.'|'.(int)$verified;
+            $groups[$key]??=compact('category','verified')+['date'=>$day,'template'=>$name,'count'=>0];
+            $groups[$key]['count']++;
+        }
+        krsort($groups);
+        return array_values($groups);
+    }
+    private function metaFields(string $table):iterable {
+        if (!isset($this->pdo)||$this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)!=='mysql') {
+            yield from $this->all($table);
+            return;
+        }
+        // No message content, OTP, phone or customer details leave the database.
+        $fields=['direction','whatsappMessageId','messageId','sentAt','whatsappSentAt','templateName','template'];
+        $projection=implode(',',array_map(fn($f)=>"COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(document,'$.whatsappDelivery.$f')),'null'),NULLIF(JSON_UNQUOTE(JSON_EXTRACT(document,'$.$f')),'null')) AS `$f`",$fields));
+        $q=$this->pdo->prepare("SELECT $projection FROM omt_documents WHERE collection_name=? AND (document LIKE '%whatsappMessageId%' OR document LIKE '%messageId%')");
+        $q->execute([$table]);
+        while ($row=$q->fetch(\PDO::FETCH_ASSOC)) yield $row;
+    }
     public function all(string $collection): array {
         $q=$this->pdo->prepare('SELECT document FROM omt_documents WHERE collection_name=? ORDER BY id');$q->execute([$collection]);
         return array_map(fn($row)=>json_decode($row,true,512,JSON_THROW_ON_ERROR),$q->fetchAll(\PDO::FETCH_COLUMN));

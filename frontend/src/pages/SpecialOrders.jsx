@@ -8,7 +8,7 @@ import "./special-orders.css";
 const item={description:"",quantity:1,unit:"plate",rate:"",meal:"Special / Bulk",pricing:"item",included:[]};
 const empty={items:[item],discountType:"fixed",delivery:0,other:0,discount:0};
 const local=value=>new Date(new Date(value).getTime()+19800000).toISOString().slice(0,16);
-const money=n=>"INR "+(n/100).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=n=>"₹"+((n||0)/100).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const sum=(rows,fn)=>rows.reduce((a,r)=>a+fn(r),0);
 const amount=v=>Math.round(Number(v||0)*100);
 const fields={rate:"Agreed rate (INR)",name:"Customer name",mobile:"Mobile",address:"Address",email:"Email (optional)",company:"Company",businessDetails:"Business details",event:"Event / delivery instructions",eventAt:"Event date and time (IST)",validUntil:"Valid until",delivery:"Delivery (INR)",other:"Other charges (INR)",discount:"Discount",terms:"Terms and conditions",notes:"Notes",date:"Received at (IST)",method:"Method",reference:"Transaction reference",amount:"Received (INR)"};
@@ -75,7 +75,30 @@ function Summary({details:d,subtotal,total}){
     {[["Subtotal",subtotal],["Delivery",amount(d.delivery)],["Other charges",amount(d.other)],["Discount",total-subtotal-fees],["Total",total]].map(([k,v])=><div key={k}>{k}<strong>{money(v)}</strong></div>)}
   </aside>;
 }
-function Paper({order,quotes,receipt,contact,report}){
+
+const stamp=value=>new Date(value).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true}).replace(/am|pm/i,m=>m.toUpperCase());
+const labels={quote:"Quotation created",sent:"Quotation marked sent externally",accept:"Quotation accepted",reject:"Quotation rejected",edit:"Draft updated",bill:"Invoice generated",convert:"Invoice generated",cancel:"Invoice cancelled",payment:"Payment received"};
+
+export function Activity({order,setReceipt}){
+  const events=order.history.filter(h=>h.action).map(h=>({...h,title:labels[h.action]||"Order updated"}));
+  for(const p of order.payments){
+    if(p.receipt&&p.recordedAt)events.push({...p,at:p.recordedAt,title:"Receipt generated",actorName:order.history.find(h=>h.action==="payment"&&h.at===p.recordedAt&&h.actor===p.actor)?.actorName});
+  }
+  for(const d of order.deliveries||[]){
+    const name=({quotation:"Quotation",invoice:"Invoice",receipt:"Receipt",reminder:"Reminder"})[d.kind]||"Message";
+    const state=({queued:"Queued · delivery pending",accepted:"Provider accepted · delivery pending",sent:"Sent",read:"Read",delivered:"Delivered",failed:"Failed"})[d.status]||"Delivery unconfirmed";
+    events.push({...d,action:d.status,title:name+" via WhatsApp · "+state,at:d[d.status+"At"]||d.updatedAt||d.createdAt});
+  }
+  return <section className="so-activity"><h2>Receipts</h2>
+    {!order.payments.length&&<p>No payments recorded. Receipts will appear here after payment.</p>}
+    {order.payments.map(p=><button key={p.receipt} onClick={()=>{setReceipt(p);window.scrollTo(0,0)}}>View receipt · {money(p.paise)} · {p.method} · {stamp(p.date+"+05:30")}</button>)}
+    <h2>Order history <small>IST</small></h2>
+    <ol>{events.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).map((h,i)=><li key={i} data-status={h.action}>
+      <strong>{h.title}</strong><div>{stamp(h.at)} · {h.kind?"Requested by ":""}{h.actorName||"Actor unavailable"}</div>
+      {(h.actor||h.whatsappMessageId)&&<details><summary>Audit details</summary>{h.actor&&<p>Actor ID · {h.actor}</p>}{h.whatsappMessageId&&<p>Message ID · {h.whatsappMessageId}</p>}</details>}
+    </li>)}</ol></section>;
+}
+export function Paper({order,quotes,receipt,contact,report}){
   const d=order?.details;
   const number=receipt?.receipt || (quotes?order?.quotation:order?.invoice);
   const title=report?"Special order report":receipt?"Payment receipt":quotes?"Quotation":"Manual invoice";
@@ -85,15 +108,16 @@ function Paper({order,quotes,receipt,contact,report}){
     <header><img src={logo} alt="" width="60"/><div><strong>OM TIFFIN SERVICE</strong><p>{contact}</p></div><div><h2>{title}</h2>{number}<p>{date.replace("T"," ")} IST</p></div></header>
     {report?Object.entries(report).map(([label,rows])=><section key={label}><h3>{label}</h3>
       <table><tbody>{rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></section>):
-    <><h3>{d.name} · {d.mobile}</h3><p>{[d.company,d.businessDetails,d.address,d.email].filter(Boolean).join(" | ")}</p>
-      <p>Event · {d.eventAt.replace("T"," ")} IST · {d.event}</p>
+    <><div className="so-parties"><div><small>Customer</small><h3>{d.name}</h3>{[d.mobile,d.email,d.company,d.businessDetails].filter(Boolean).map((v,i)=><div key={i}>{v}</div>)}</div>
+      <div><small>Event & delivery</small><h3>{stamp(d.eventAt+"+05:30")} IST</h3>{d.address}<p>{d.event}</p></div></div>
+      <strong className="so-state">{receipt?"Payment received":quotes?order.quoteStatus:order.paymentStatus}</strong>
       {receipt?<><p>Against {receipt.against} · {receipt.method} · {receipt.reference}</p><h2>Received {money(receipt.paise)}</h2><p>{receipt.notes}</p></>:
-      <>{quotes?<p>Valid through {d.validUntil}</p>:<p>{order.paymentStatus} {order.quotation&&" · From "+order.quotation}</p>}
-        <table><thead><tr>{["Description","Qty","Unit","Rate","Amount"].map(t=><th key={t}>{t}</th>)}</tr></thead>
-          <tbody>{d.items.map((r,i)=><tr key={i}><td>{r.meal} {r.pricing} {r.description}{r.included?.map((v,j)=><p key={j}>{v.description} / {v.quantity} {v.unit} per {r.unit} / {v.quantity*r.quantity} included</p>)}</td><td>{r.quantity}</td><td>{r.unit}</td><td>{money(amount(r.rate))}</td><td>{money(amount(r.rate)*r.quantity)}</td></tr>)}</tbody></table>
-        <dl>{[["Subtotal",d.subtotal],["Delivery",amount(d.delivery)],["Other charges",amount(d.other)],["Discount",-d.deduction],[quotes?"Quotation total":"Total bill amount",d.total],...quotes?[]:[["Advance received",advance],["Additional payments",order.received-advance],["Total received",order.received],["Outstanding",order.due]]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{money(v)}</dd></div>)}</dl>
+      <>{quotes?<p>Valid through {d.validUntil}</p>:order.quotation&&<p>From {order.quotation}</p>}
+        <table className="so-lines"><thead><tr>{["Description","Qty","Unit","Rate","Amount"].map(t=><th key={t}>{t}</th>)}</tr></thead>
+          <tbody>{d.items.map((r,i)=><tr key={i}><td><strong>{r.description}</strong><div>{r.meal} · {r.pricing==="extra"?"Separate extra":r.pricing==="package"?"Package":"Individual"}</div>{r.included?.map((v,j)=><p key={j}>{v.description} / {v.quantity} {v.unit} per {r.unit} / {v.quantity*r.quantity} included</p>)}</td><td>{r.quantity}</td><td>{r.unit}</td><td>{money(amount(r.rate))}</td><td>{money(amount(r.rate)*r.quantity)}</td></tr>)}</tbody></table>
+        <dl>{[["Subtotal",d.subtotal],["Delivery",amount(d.delivery)],["Other charges",amount(d.other)],["Discount",-d.deduction],[quotes?"Quotation total":"Total bill amount",d.total],...quotes?[]:[["Advance received",advance],["Additional payments",order.received-advance],["Total received",order.received],["Outstanding",order.due]]].map(([k,v])=><div className={k==="Quotation total"||k==="Total bill amount"?"so-total":""} key={k}><dt>{k}</dt><dd>{money(v)}</dd></div>)}</dl>
         {!quotes&&order.payments.map(r=><p key={r.receipt}>{r.receipt} · {r.date.replace("T"," ")} · {r.method} · {money(r.paise)}</p>)}
-        {d.terms&&<><h3>Terms and conditions</h3><p>{d.terms}</p></>}<p>{d.notes}</p>
+        {d.terms&&<aside className="so-terms"><strong>Terms and conditions</strong><p>{d.terms}</p></aside>}<p>{d.notes}</p>
       </>}
     </>}
   </article>;
@@ -110,7 +134,7 @@ export default function SpecialOrders({quotes=false}){
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[contact,setContact]=useState("");
   const paper=useRef(null),lock=useRef(false),request=useRef(null);
   async function load(){
-    try{const res=await api.get("/special-orders");setData(res.data.data);}
+    try{const res=await api.get("/special-orders");setData(res.data.data);setOrder(old=>res.data.data.orders.find(o=>o._id===old?._id)||old);}
     catch{setError("Unable to load special orders. Refresh to retry.");}
   }
   useEffect(()=>{load();api.get("/document-design").then(r=>setContact(r.data.data.bill.contact)).catch(()=>{});},[]);
@@ -199,7 +223,7 @@ export default function SpecialOrders({quotes=false}){
       <label><input required type="checkbox" onChange={e=>setPayment({...payment,verified:e.target.checked})}/> I verified receipt of this payment</label>
       <button className="so-primary">Record payment</button><button type="button" onClick={()=>setPayment(null)}>Close</button>
     </form>:order||report?<><div className="so-actions">
-      <button className="so-primary" onClick={()=>pdf()}>Download PDF</button><button onClick={()=>pdf(true)}>Print</button>
+      <button className="so-primary" onClick={()=>pdf()}>{receipt?"Download receipt":"Download PDF"}</button><button onClick={()=>pdf(true)}>Print</button>
       {receipt&&<button onClick={()=>setReceipt(null)}>Return to order</button>}
       {order&&!receipt&&<>
         {quotes&&order.quoteStatus==="Draft"&&<><button onClick={()=>setDetails(order.details)}>Edit draft</button>{action("sent","Mark sent externally")}</>}
@@ -212,11 +236,9 @@ export default function SpecialOrders({quotes=false}){
         {receipt?<button onClick={()=>send("receipt")}>WhatsApp receipt</button>:quotes?
           ["Draft","Sent"].includes(order.quoteStatus)&&<button onClick={()=>send("quotation")}>Requested quotation · check approval and send</button>:
           order.due>0&&<><button onClick={()=>send("invoice")}>WhatsApp invoice</button><button onClick={()=>send("reminder")}>Tiffin payment reminder</button></>}
-        {order.deliveries?.map(v=><p key={v._id}>{v.kind} · {v.status} · {v.createdAt}</p>)}
       </section>}
       <div ref={paper} className="so-preview"><Paper {...{order,quotes,receipt,contact}} report={report?sheets:null}/></div>
-      {order&&<><h2>Receipts and history</h2>{order.payments.map(v=><button key={v.receipt} onClick={()=>setReceipt(v)}>{v.receipt} · {money(v.paise)} · {v.method} · {v.date}</button>)}
-      <details><summary>Order history</summary>{order.history.map((h,i)=><p key={i}>{h.at} · {h.action||"Draft snapshot"} · {h.actor}</p>)}</details></>}
+      {order&&<Activity {...{order,setReceipt}}/>}
     </>:<>
       <div className="so-grid"><label>Search<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Customer, mobile or number"/></label>
         <label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{(quotes?["Draft","Sent","Accepted","Rejected","Expired","Converted to Bill"]:["Unpaid","Partially Paid","Fully Paid","Cancelled"]).map(v=><option key={v}>{v}</option>)}</select></label>

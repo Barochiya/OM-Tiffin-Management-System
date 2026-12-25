@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/special-orders.php';
+require_once __DIR__.'/meta-charges.php';
 require_once __DIR__.'/billing.php';
 require_once __DIR__.'/walk-ins.php';
 require_once __DIR__.'/dashboard.php';
@@ -119,6 +120,7 @@ final class Expenses {
         $data['todayTiffins']+=$days[$today]['websiteQty']??0;
         $this->evidence($data,$days,$query);
         (new SpecialOrders($this->store))->addToDays($days);
+        (new MetaCharges($this->store))->includeIn($data,$days,fn($row)=>$this->expenseMatches($row,$query));
         foreach($days as &$row){
             $row['businessRevenuePaise']=$row['specialRevenuePaise']+$row['liveRevenuePaise']+$row['walkInRevenuePaise']+$row['websiteRevenuePaise']+$row['pgRevenuePaise'];
             $row['operatingResultPaise']=$row['businessRevenuePaise']-$row['expensePaise'];
@@ -564,7 +566,7 @@ final class Expenses {
         foreach($report['collections']as $row)$cycles[$row['cycle']]['collectionPaise']+=Wallet::paise($row['amount']);
         foreach($cycles as &$row)$row['netPaise']=$row['incomePaise']-$row['expensePaise'];unset($row);
         $entries=sorted($report['expenseEntries'],['date'=>-1,'createdAt'=>-1]);
-        return success(['year'=>$year,'month'=>$month,'cycle'=>$cycle,'label'=>$period['label'],'categories'=>self::CATEGORIES,'summary'=>$report['expenseSummary'],'daily'=>$report['daily'],'monthlyAdjustments'=>$report['monthlyAdjustments'],'dateRange'=>$report['dateRange'],'todayTiffins'=>$report['todayTiffins'],'snapshot'=>$report['snapshot'],'cycles'=>array_values(array_filter($cycles,fn($row)=>$cycle===null||$row['cycle']===$cycle)),'invoices'=>$report['revenue'],'receipts'=>$report['collections'],'actualReceipts'=>$report['actualReceipts'],'salaryPayments'=>$report['salaryPayments'],'pgCharges'=>$report['pgCharges'],'customers'=>$report['customers'],'basisWarnings'=>$report['basisWarnings'],'budgets'=>$report['budgets'],'suppliers'=>$report['suppliers'],'websiteActivity'=>$report['websiteActivity'],'gatewayCosts'=>$report['gatewayCosts'],'categoryTotalsPaise'=>$categories,'categoryBreakdown'=>array_merge([], ...array_map('array_values',array_values($breakdown))),'missingExpensePaymentEvidence'=>$report['missingExpensePaymentEvidence'],'expensePaymentEvidenceGaps'=>$report['expensePaymentEvidenceGaps'],'walkInMealEvidenceGaps'=>$report['walkInMealEvidenceGaps'],'entries'=>$entries,'incomeBasis'=>'Original invoice billing month and cycle. Receipt dates are retained unchanged.','expenseBasis'=>'Operating costs follow the applicable expense period. Cash outflow requires recorded payment evidence.']);
+        return success(['year'=>$year,'month'=>$month,'cycle'=>$cycle,'label'=>$period['label'],'categories'=>self::CATEGORIES,'messaging'=>$report['messaging'],'summary'=>$report['expenseSummary'],'daily'=>$report['daily'],'monthlyAdjustments'=>$report['monthlyAdjustments'],'dateRange'=>$report['dateRange'],'todayTiffins'=>$report['todayTiffins'],'snapshot'=>$report['snapshot'],'cycles'=>array_values(array_filter($cycles,fn($row)=>$cycle===null||$row['cycle']===$cycle)),'invoices'=>$report['revenue'],'receipts'=>$report['collections'],'actualReceipts'=>$report['actualReceipts'],'salaryPayments'=>$report['salaryPayments'],'pgCharges'=>$report['pgCharges'],'customers'=>$report['customers'],'basisWarnings'=>$report['basisWarnings'],'budgets'=>$report['budgets'],'suppliers'=>$report['suppliers'],'websiteActivity'=>$report['websiteActivity'],'gatewayCosts'=>$report['gatewayCosts'],'categoryTotalsPaise'=>$categories,'categoryBreakdown'=>array_merge([], ...array_map('array_values',array_values($breakdown))),'missingExpensePaymentEvidence'=>$report['missingExpensePaymentEvidence'],'expensePaymentEvidenceGaps'=>$report['expensePaymentEvidenceGaps'],'walkInMealEvidenceGaps'=>$report['walkInMealEvidenceGaps'],'entries'=>$entries,'incomeBasis'=>'Original invoice billing month and cycle. Receipt dates are retained unchanged.','expenseBasis'=>'Operating costs follow the applicable expense period. Cash outflow requires recorded payment evidence.']);
     }
     private function input(array $body):array {
         $date=dayKey((string)($body['date']??''));$today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');

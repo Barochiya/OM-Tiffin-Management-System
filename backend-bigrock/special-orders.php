@@ -110,10 +110,15 @@ final class SpecialOrders {
         return [200,new PdfResponse($bytes,$number.'.pdf')];
     }
     public function list():array {
-        $rows=array_map([self::class,'view'],$this->store->all(self::TABLE));
+        $rows=array_values(array_map([self::class,'view'],array_filter($this->store->all(self::TABLE),fn($o)=>empty($o['archivedAt']))));
+        $names=array_column($this->store->all('admins'),'name','_id');
+        $named=static fn($event)=>$event+['actorName'=>$names[$event['actor']??'']??null];
         $deliveries=[];
-        foreach ($this->store->all(self::DELIVERY) as $d) $deliveries[$d['order']][]=only($d,['kind','status','createdAt','whatsappMessageId']);
-        foreach ($rows as &$row) $row['deliveries']=$deliveries[$row['_id']]??[];
+        foreach ($this->store->all(self::DELIVERY) as $d) $deliveries[$d['order']][]=$named(only($d,['actor','kind','status','createdAt','updatedAt','sentAt','readAt','deliveredAt','failedAt','whatsappMessageId']));
+        foreach ($rows as &$row) {
+            $row['history']=array_map($named,$row['history']);
+            $row['deliveries']=$deliveries[$row['_id']]??[];
+        }
         unset($row);
         return success(['orders'=>sorted($rows,['updatedAt'=>-1]),'customers'=>array_map(fn($c)=>only($c,['_id','customerName','phone','address','email','barcode']),$this->store->all('tiffins'))]);
     }
@@ -148,7 +153,7 @@ final class SpecialOrders {
                 $id=bin2hex(random_bytes(12));
                 $order=['_id'=>$id,'revision'=>0,'payments'=>[],'createdAt'=>$now,'history'=>[],'details'=>$this->details($body['details'],$action==='quote')];
                 foreach ($this->store->all(self::TABLE) as $other)
-                    if (empty($other['cancelled']) && (
+                    if (empty($other['archivedAt']) && empty($other['cancelled']) && (
                         ($action==='quote' && isset($other['quotation']) && $other['details']==$order['details']) ||
                         ($action==='bill' && (isset($other['invoice']) || ($other['quoteStatus']??null)==='Accepted')
                             && array_diff_key($other['details'],['validUntil'=>true])==$order['details'])))
@@ -159,6 +164,7 @@ final class SpecialOrders {
                 }
             } else {
                 $order=$this->store->get(self::TABLE,self::text($body['id']??''))??throw new HttpError(404,'Order not found.');
+                if (!empty($order['archivedAt'])) throw new HttpError(409,'Archived order.');
                 if (($body['revision']??null)!==$order['revision']) throw new HttpError(409,'Order changed. Reload before continuing.');
                 $state=self::view($order)['quoteStatus']??'';
                 if ($action==='edit' && $state==='Draft' && !$order['payments']) {
@@ -197,7 +203,7 @@ final class SpecialOrders {
         $row=$this->store->get(self::DELIVERY,$payload['specialDelivery']);
         if (!$row || $row['status']!=='queued') return false;
         $order=$this->store->get(self::TABLE,$row['order']);
-        if (!$order || $order['revision']!==$row['revision'] || !empty($order['cancelled'])) return false;
+        if (!$order || !empty($order['archivedAt']) || $order['revision']!==$row['revision'] || !empty($order['cancelled'])) return false;
         if ($row['kind']==='quotation' && !in_array(self::view($order)['quoteStatus'],['Draft','Sent'],true)) return false;
         try { return $this->recipient($order)===$payload['to']; } catch(HttpError) { return false; }
     }
@@ -215,7 +221,7 @@ final class SpecialOrders {
     }
     public function notify(array $body,string $actor,WhatsAppTransport $transport):array {
         $order=self::view($this->store->get(self::TABLE,self::text($body['id']??''))??throw new HttpError(404,'Order not found.'));
-        if (($body['consentConfirmed']??false)!==true || ($body['revision']??null)!==$order['revision'] || !empty($order['cancelled']))
+        if (!empty($order['archivedAt']) || ($body['consentConfirmed']??false)!==true || ($body['revision']??null)!==$order['revision'] || !empty($order['cancelled']))
             throw new HttpError(409,'Verify consent and refresh the order.');
         $kind=$body['kind']??'';
         $to=$this->recipient($order);

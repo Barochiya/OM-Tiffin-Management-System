@@ -67,3 +67,15 @@ check($i['details']===$q['details'] && $i['due']===716000 && $i['payments']===$q
 $check=$zero;$orders->addToDays($check);
 check(array_sum(array_column($check,'specialRevenuePaise'))===2016000 && array_sum(array_column($check,'specialReceiptsPaise'))===1300000,'Conversion recognizes once');
 echo "PASS menu and extra pricing, conversion and accounting isolation.\n";
+
+$s->put('admins',['_id'=>'admin','name'=>'Fixture Admin','email'=>'not-shown@example.invalid'],true);
+$example=$save('quote',[],['details'=>array_replace($details,['name'=>'Archive fixture'])]);
+$example=$save('reject',$example);
+$visible=array_column($orders->list()[1]['data']['orders'],null,'_id')[$example['_id']];
+check($visible['history'][0]['actorName']==='Fixture Admin','Resolve name from authorized admin data');
+$original=$s->get('specialorders',$example['_id']);
+$before=$s->all('specialorderdeliveries');
+$s->put('specialorders',$original+['archivedAt'=>gmdate(DATE_ATOM)]);
+check(!in_array($example['_id'],array_column($orders->list()[1]['data']['orders'],'_id'),true)
+    && $s->get('specialorders',$example['_id'])['history']===$original['history']
+    && $s->all('specialorderdeliveries')===$before,'Archived fixture is hidden without losing audit records');

@@ -6,7 +6,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
   const chunks=[];
   doc.on('data',chunk=>chunks.push(chunk)).on('error',reject).on('end',()=>resolve(Buffer.concat(chunks)));
   const navy='#112d50', blue='#1759ac', green='#11664f', muted='#475d74';
-  const money=n=>'INR '+(n/100).toFixed(2);
+  const money=n=>'₹'+((n||0)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
   const font=s=>path.join(__dirname,'../assets/fonts/NotoSans'+(/[\u0a80-\u0aff]/.test(s)?'Gujarati':/[\u0900-\u097f]/.test(s)?'Devanagari':'')+'-Regular.ttf');
   const date=v=>new Date(v).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'});
   const number=r?.receipt || (quote?order.quotation:order.invoice);
@@ -42,7 +42,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
     cells.forEach((s,i)=>{doc.font(font(s)).fontSize(9).fillColor(heading?'white':navy).text(String(s),x+6,y+6,{width:widths[i]-12,align:i>=3?'right':'left'});x+=widths[i];});
     doc.y=y+height+2;
   }
-  function tableHeader(){row(['Description','Qty','Unit','Rate (INR)','Amount (INR)'],true);}
+  function tableHeader(){row(['Description','Qty','Unit','Rate','Amount'],true);}
   if(r){
     line('Against '+r.against+'    |    '+r.method+'    '+r.reference);
     line('Received    '+money(r.paise),17,green);line(r.notes);
@@ -52,7 +52,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
     tableHeader();
     d.items.forEach(i=>{
       const label=i.pricing?i.meal+' / '+i.pricing+'\n':'';
-      row([label+i.description,i.quantity,i.unit,i.rate.toFixed(2),(Math.round(i.rate*100)*i.quantity/100).toFixed(2)]);
+      row([label+i.description,i.quantity,i.unit,money(Math.round(i.rate*100)),money(Math.round(i.rate*100)*i.quantity)]);
       for(const part of i.included||[]){
         row(['+ '+part.description+' / '+part.quantity+' per '+i.unit,part.quantity*i.quantity,part.unit,'Included','-']);
       }
@@ -64,7 +64,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
     totals.forEach(([k,v],i)=>{
       const y=doc.y,highlight=i===totals.length-1;
       doc.font(highlight?'Helvetica-Bold':'Helvetica').fontSize(highlight?12:10).fillColor(highlight?green:navy)
-        .text(k,270,y,{width:140}).text(money(v),410,y,{width:145,align:'right'});doc.y=y+19;
+        .text(k,270,y,{width:140}).font(font(money(v))).text(money(v),410,y,{width:145,align:'right'});doc.y=y+19;
     });
     if(!quote){line(order.paymentStatus,12,green);order.payments.forEach(p=>line([p.receipt,p.date.replace('T',' '),p.method,money(p.paise)].join('   '),9));}
     if(d.terms){line('Terms and conditions',11,blue);line(d.terms);}

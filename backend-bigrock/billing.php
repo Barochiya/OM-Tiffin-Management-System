@@ -37,6 +37,11 @@ final class BillDues {
         $total=Wallet::paise($b['totalAmount']??null);
         $paid=Wallet::paise($b['paidAmount']??0);
         $carry=Wallet::paise($b['previousPendingAmount']??0);
+        if (!empty($b['dailyDetails'])) {
+            $sum=0;
+            foreach ($b['dailyDetails'] as $line) $sum+=Wallet::paise($line['dailyTotal']??null);
+            if ($sum!==$total-$carry) throw new HttpError(409,'Invoice details need review.');
+        }
         $direct=0;
         foreach ($this->payments[$id]??[] as $payment) {
             $applied=$payment['amountAppliedPaise']??null;

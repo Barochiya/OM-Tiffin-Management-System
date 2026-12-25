@@ -58,3 +58,11 @@ $s->data['tiffins']['person3']['whatsappOptOut']=false;
 $s->data['tiffins']['person0']['phone']='9000000003';
 check($chat()['mode']==='blocked' && count($chat()['messages'])===1,'Shared numbers separated');
 echo "PASS all audiences, selected delivery, inactive and previous-only bills, allocation checks, rename, history, search, template and window, ambiguous contact.\n";
+
+for ($i=0;$i<45;$i++) $s->put('whatsappmessages',['direction'=>'incoming','phoneNumber'=>'9888888888','message'=>'Unknown '.$i,'whatsappTimestamp'=>gmdate('c',time()-$i)],true);
+$page=$inbox->browse(['search'=>'Unknown 44'])[1]['data']['rows'];
+check(count($page)===1 && $page[0]['latest']['message']==='Unknown 44','Unknown history match');
+$first=$inbox->browse(['chat'=>$page[0]['key']])[1]['data']['chat'];
+$second=$inbox->browse(['chat'=>$page[0]['key'],'historyOffset'=>40])[1]['data']['chat'];
+check(count($first['messages'])===40 && count($second['messages'])===5 && !$second['older'],'Older page');
+echo "PASS contact discovery and paginated history.\n";

@@ -92,7 +92,7 @@ export default function Announcement() {
   const visible = (counts?.options || []).filter(c => {
     const term = filter.trim().toLowerCase();
     const digits = term.replace(/\D/g,"");
-    return [c.customerName,c.barcode,c.customerId,c._id].some(v => String(v || "").toLowerCase().includes(term))
+    return [c.customerName,c.barcode,c.customerId,c.userId,c._id].some(v => String(v || "").toLowerCase().includes(term))
       || (digits && ("91"+String(c.phone || "").replace(/\D/g,"").slice(-10)).includes(digits));
   });
   const currentAudience = SERVICE_AUDIENCES.find(([key]) => key === audience);
@@ -101,6 +101,7 @@ export default function Announcement() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setCounts(old=>old ? {...old,eligibleRecipients:null} : null);
     api.get("/announcements/audience", { params: { audience, templateType, selectedIds: manual ? selectedIds.join(",") : "" }, signal: controller.signal, timeout: 15000 })
       .then(({ data }) => { if (!controller.signal.aborted) setCounts(data.data); })
       .catch(exception => { if (!controller.signal.aborted) setError(exception.response?.data?.message || "Could not load audience counts."); });
@@ -493,7 +494,7 @@ export default function Announcement() {
                 <button type="button" className="p-2 font-bold" onClick={()=>setSelectedIds([])}>Clear all</button>
                 <div className="max-h-64 overflow-y-auto">{visible.map(c=><label key={c._id} className="flex items-center gap-3 border-b p-3">
                   <input type="checkbox" checked={selectedIds.includes(c._id)} onChange={e=>setSelectedIds(e.target.checked?[...selectedIds,c._id]:selectedIds.filter(id=>id!==c._id))}/>
-                  <span>{c.customerName} · {c.customerId || c.barcode || c._id} · {c.status} · {c.phone || "Missing number"}
+                  <span>{c.customerName} · {c.customerId || c.userId || c.barcode || c._id} · {c.status} · {c.phone || "Missing number"}
                     {c.paise>0 && <strong className="block">{c.references.join(", ")} · INR {(c.paise/100).toFixed(2)}</strong>}</span>
                 </label>)}</div>
                 {audience==="pending" && <p role="status">Review only the standard Utility payment reminder. Custom text above will not be sent. Shared numbers are excluded.</p>}
@@ -517,7 +518,7 @@ export default function Announcement() {
             <button type="button" onClick={prepare} disabled={Boolean(busy) || !valid || !counts?.eligibleRecipients}
               className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-800 px-4 py-3 text-center font-semibold text-white hover:bg-blue-900 disabled:opacity-50">
               <Send size={18} aria-hidden="true" />
-              {busy ===  "preview" ? "Preparing preview…" : "Preview message for " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
+              {busy === "preview" ? "Preparing preview…" : "Preview message for " + currentAudience[1] + (counts ? " (" + counts.eligibleRecipients + ")" : "")}
             </button>
             <dialog ref={dialog} aria-labelledby="announcement-confirm-title" onCancel={event => {
               event.preventDefault();

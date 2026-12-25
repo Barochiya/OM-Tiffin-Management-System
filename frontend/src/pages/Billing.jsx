@@ -131,8 +131,12 @@ const handleGenerate = async () => {
     });
 
     const generatedBill = res.data;
-
-setBill(generatedBill);
+    setBill(generatedBill);
+    if (Number(generatedBill.pendingAmount)<=0) {
+      notify("Bill saved. WhatsApp skipped because the balance is settled.");
+      return;
+    }
+    if (!await confirmAction("Queue invoice "+generatedBill.invoiceNo+" for one customer on WhatsApp? Payable INR "+Number(generatedBill.pendingAmount).toFixed(2)+". Utility charges may apply.")) return;
 
 setActionsCompleted(false);
 
@@ -420,6 +424,7 @@ const handleSendBillWhatsApp = async () => {
   }
 
   try {
+    if (!await confirmAction("Queue invoice "+bill.invoiceNo+" for this customer on WhatsApp? Utility charges may apply.")) return;
     setSendingBill(true);
 
     const pdfBlob = await createBillPdf();

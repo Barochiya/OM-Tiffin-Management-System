@@ -44,3 +44,25 @@ check($worker->runApproved(['bulk-logged-before-send'])['bulk-logged-before-send
 $s->events['manual-lost-id']=['status'=>'pending','payload'=>[...$login,'pendingLoginOnly'=>false]];
 check($worker->runApproved(['manual-lost-id'])['manual-lost-id']==='accepted');check($calls===$before+1);
 echo "PASS login-ID bulk delivery rechecks login history at dispatch; explicit manual recovery remains allowed. Mock sender only.\n";
+
+require_once dirname(__DIR__).'/router.php';
+$s=new OutboxTestStore();
+$calls=0;
+$worker=new OMT\OutboxWorker($s,$settings,$sender);
+$s->records['tiffins']['demo']=['_id'=>'demo','phone'=>'9999999999','customerName'=>'Customer','status'=>'Inactive'];
+$s->records['bills']['one']=['_id'=>'one','customer'=>'demo','totalAmount'=>100,'pendingAmount'=>100,'paidAmount'=>0,'status'=>'Pending','whatsappDelivery'=>['eventKey'=>'one']];
+$payload=['kind'=>'document-template','to'=>'9999999999','documentType'=>'bill','documentId'=>'one','expectedDue'=>10000];
+$s->events['one']=['status'=>'pending','payload'=>$payload];
+check($worker->runApproved(['one','one'])['one']==='accepted' && $calls===1);
+$s->events['two']=['status'=>'pending','payload'=>$payload];
+$s->records['bills']['one']['whatsappDelivery']['eventKey']='two';
+$s->records['bills']['one']['status']='Paid';
+check($worker->runApproved(['two'])['two']==='cancelled' && $calls===1);
+$free=['kind'=>'inbox-reply','mode'=>'reply','chat'=>'c-demo-919999999999','to'=>'919999999999','name'=>'Customer'];
+$s->records['whatsappmessages']['one']=['_id'=>'one','direction'=>'incoming','phoneNumber'=>'9999999999','whatsappTimestamp'=>gmdate('c',time()-86400)];
+$s->events['closed']=['status'=>'pending','payload'=>$free];
+check($worker->runApproved(['closed'])['closed']==='failed' && $calls===1);
+$s->records['whatsappmessages']['one']['whatsappTimestamp']=gmdate('c');
+$s->events['open']=['status'=>'pending','payload'=>$free];
+check($worker->runApproved(['open'])['open']==='accepted' && $calls===2);
+echo "PASS mock dispatch, inactive payable, duplicate claim, payment before send and window expiry.\n";

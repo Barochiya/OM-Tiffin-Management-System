@@ -61,8 +61,9 @@ final class DocumentNotifications {
         ];
         return $this->store->transaction(function () use ($id, $customer, $filename, $bytes, $link, $key, $values) {
             $current = $this->store->get('bills', $id);
+            if (($current['whatsappDelivery']['eventKey'] ?? null) === $key)
+                throw new HttpError(409,'This payment link already has a notification. Check its delivery status.');
             $this->guard($bill,$customer['phone']);
-            if (($current['whatsappDelivery']['eventKey'] ?? null) === $key) return success(['queued' => true, 'eventKey' => $key]);
             if (!$this->razorpayBills->enabled() || in_array($current['status'] ?? '', ['Cancelled', 'Paid'], true)
                 || !empty($current['carriedForward']) || Wallet::paise($current['pendingAmount'] ?? 0) !== $link['amountPaise']) {
                 throw new HttpError(409, 'Bill payment details changed before sending.');

@@ -58,3 +58,8 @@ check($s->get('customermodificationrequests',$rid)['status']==='REJECTED');
 check($s->get('customermodificationwhatsappactions',$action['_id'])['status']==='USED');
 check($s->events['modification:'.$rid.':rejected:919999999999']['templateName']===OMT\Modifications::DECISION_TEMPLATE&&count($s->events)===2);
 echo "PASS signed modification quick replies, owner binding, one decision notification and replay protection.\n";
+
+$reply=$s->put('whatsappmessages',['whatsappMessageId'=>'synthetic-outbound','direction'=>'outgoing','deliveryStatus'=>'accepted'],true);
+$w->receive($statusBody);
+check($s->get('whatsappmessages',$reply['_id'])['deliveryStatus']==='read');
+echo "PASS outgoing Inbox provider status resists stale delivery callbacks.\n";

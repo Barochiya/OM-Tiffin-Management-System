@@ -55,12 +55,13 @@ final class Inbox {
     private function directory(string $term):array {
         $people=$this->store->all('tiffins');
         $owners=$groups=[];
+        $userIds=array_column($this->store->all('customeraccounts'),'userId','customer');
         foreach ($people as $p) $owners[WalletTopUps::phone($p['phone']??'')][]=$p['_id'];
         foreach ($people as $p) {
             $phone=WalletTopUps::phone($p['phone']??'');
             $key='c-'.$p['_id'].'-'.$phone;
             $groups[$key]=['key'=>$key,'name'=>$p['customerName']??'Customer','phone'=>$phone,'id'=>$p['_id'],
-                'code'=>$p['customerId']??$p['barcode']??'','status'=>$p['status']??'','meal'=>$p['mealType']??'',
+                'code'=>$p['customerId']??$userIds[$p['_id']]??$p['barcode']??'','barcode'=>$p['barcode']??'','status'=>$p['status']??'','meal'=>$p['mealType']??'',
                 'blocked'=>count($owners[$phone])!==1 || !empty($p['whatsappOptOut']) || ($p['whatsappConsent']??true)===false,
                 'consent'=>($p['whatsappConsent']??false)===true,'unread'=>0,'ids'=>[]];
         }
@@ -109,7 +110,7 @@ final class Inbox {
             if (in_array($filter,['Active','Inactive'],true) && ($g['status']??'')!==$filter) return false;
             if ($term==='') return $filter!=='All'||!!$g['ids'];
             return !empty($g['match']) || ($digits!==''&&str_contains($g['phone'],$digits))
-                || stripos(implode(' ',[$g['name'],$g['id']??'',$g['code']??'']),$term)!==false;
+                || stripos(implode(' ',[$g['name'],$g['id']??'',$g['code']??'',$g['barcode']??'']),$term)!==false;
         });
         usort($list,fn($a,$b)=>$b['rank']<=>$a['rank'] ?: [$a['name'],$a['key']]<=>[$b['name'],$b['key']]);
         $page=array_slice($list,$offset,30);

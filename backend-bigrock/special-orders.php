@@ -112,12 +112,16 @@ final class SpecialOrders {
             $action=$body['action']??'';
             $now=gmdate(DATE_ATOM);
             $new=in_array($action,['quote','bill'],true);
+            if (($new || $action==='edit') && !is_array($body['details']??null)) throw new HttpError(400,'Order details required.');
             if ($new) {
                 $this->store->prepareCollections([self::TABLE]);
                 $id=bin2hex(random_bytes(12));
                 $order=['_id'=>$id,'revision'=>0,'payments'=>[],'createdAt'=>$now,'history'=>[],'details'=>$this->details($body['details'],$action==='quote')];
                 foreach ($this->store->all(self::TABLE) as $other)
-                    if (empty($other['cancelled']) && $other['details']==$order['details'] && ($action==='quote'?isset($other['quotation']):isset($other['invoice'])))
+                    if (empty($other['cancelled']) && (
+                        ($action==='quote' && isset($other['quotation']) && $other['details']==$order['details']) ||
+                        ($action==='bill' && (isset($other['invoice']) || ($other['quoteStatus']??null)==='Accepted')
+                            && array_diff_key($other['details'],['validUntil'=>true])==$order['details'])))
                         throw new HttpError(409,'Matching order already exists. Review it first.');
                 if ($action==='quote') {
                     $order['quotation']='SQ-'.strtoupper(substr($id,0,16));

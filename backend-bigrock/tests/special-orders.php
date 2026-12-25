@@ -31,6 +31,7 @@ foreach (['2026-01-01',(new DateTimeImmutable('now',new DateTimeZone('Asia/Kolka
     $days[$date]=['specialRevenuePaise'=>0,'specialReceiptsPaise'=>0,'paymentReceivedPaise'=>0];
 $orders->addToDays($days);
 check(array_sum(array_column($days,'specialRevenuePaise'))===1000000 && array_sum(array_column($days,'paymentReceivedPaise'))===1000000,'Revenue and collections');
+denied(fn()=>$save('bill',[],['details'=>$details]),409);
 $details['event']='Different event';
 $bill=$save('bill',[],compact('details'));
 denied(fn()=>$save('bill',[],['details'=>$details]),409);

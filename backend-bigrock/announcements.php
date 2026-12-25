@@ -52,6 +52,7 @@ final class Announcements {
         $phoneCounts=array_count_values(array_map(fn($p)=>WalletTopUps::phone($p['phone']??''),$this->store->all('tiffins')));
         if (!in_array($value, ['all','active','lunch','dinner','both','custom','pending'], true)) throw new HttpError(400, 'Choose a valid customer audience.');
         $customers = $this->store->all('tiffins');
+        $userIds=$manual && $listing?array_column($this->store->all('customeraccounts'),'userId','customer'):[];
         $groups = [];
         $counts = ['totalCustomers'=>count($customers),'activeCustomers'=>0,'selectedCustomers'=>0,'validNumbers'=>0,
             'invalidNumbers'=>0,'optedOut'=>0,'duplicateNumbers'=>0,'eligibleRecipients'=>0,'selectedInactive'=>0];
@@ -63,7 +64,7 @@ final class Announcements {
                 $id=$customer['_id'];
                 $balance=$dues[$id]??[];
                 if ($value==='pending' && (empty($balance['paise']) || !empty($balance['review']))) continue;
-                if ($listing) $options[]=only($customer,['_id','customerName','phone','barcode','customerId','status'])+$balance;
+                if ($listing) $options[]=only($customer,['_id','customerName','phone','barcode','customerId','status'])+['userId'=>$userIds[$id]??'']+$balance;
                 if (!isset($selected[$id])) continue;
             }
             $counts['selectedCustomers']++;

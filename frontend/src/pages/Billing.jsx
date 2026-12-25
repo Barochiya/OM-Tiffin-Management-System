@@ -131,8 +131,12 @@ const handleGenerate = async () => {
     });
 
     const generatedBill = res.data;
-
-setBill(generatedBill);
+    setBill(generatedBill);
+    if (Number(generatedBill.pendingAmount)<=0) {
+      notify("Bill saved. WhatsApp skipped because the balance is settled.");
+      return;
+    }
+    if (!await confirmAction("Queue invoice "+generatedBill.invoiceNo+" for one customer on WhatsApp? Payable INR "+Number(generatedBill.pendingAmount).toFixed(2)+". Utility charges may apply.")) return;
 
 setActionsCompleted(false);
 
@@ -160,14 +164,19 @@ setBill(generatedBill);
       generatedBill._id
     );
 
-    await sendBillWhatsApp(formData);
-
-    notify(
-      "✅ Bill generated and sent to WhatsApp successfully."
-    );
+    const result = await sendBillWhatsApp(formData);
+    notify(result.message);
   } catch (error) {
-    console.error(error);
-
+    if (error.response?.data?.message === "No meals found for selected billing cycle.") {
+      try {
+        const review = await sendAllBillsWhatsApp({customer,month,year,cycle,prepareOnly:true});
+        if (review.completed && await confirmAction("Queue " + review.completed + " previous outstanding invoice(s)?")) {
+          for (const row of review.completedCustomers) await api.post("/bills/retry/" + row.billId, {});
+          notify("Prior invoices queued.");
+        } else if (!review.completed) notify(review.failedCustomers[0]?.reason || "No payable bills.");
+      } catch (failure) { notify(failure.response?.data?.message || "Check bill delivery status."); }
+      return;
+    }
     notify(
       error.response?.data?.message ||
       error.message ||
@@ -183,152 +192,37 @@ setBill(generatedBill);
 // =====================================
 
 const handleGenerateAllBills = async () => {
-  const confirmGenerate = await confirmAction(
-    "Generate bills for all active customers?"
-  );
-
-  if (!confirmGenerate) {
-    return;
-  }
-
-  const activeCustomers = customers.filter(
-    (customer) => customer.status === "Active"
-  );
-
-  if (activeCustomers.length === 0) {
-    notify("No active customers found.");
-    return;
-  }
-
-  const failedCustomersList = [];
-
-
-
+  if (bulkGenerating || !await confirmAction("Generate missing bills for this cycle, including inactive customers with meals? Existing bills will be preserved.")) return;
   setBulkGenerating(true);
   setProgress(0);
   setCompleted(0);
-  setTotalCustomers(activeCustomers.length);
-
+  setTotalCustomers(customers.length);
   try {
-    for (let i = 0; i < activeCustomers.length; i++) {
-      const currentCustomer = activeCustomers[i];
-
+    const review = await sendAllBillsWhatsApp({month,year,cycle,prepareOnly:true});
+    const reasons = [...review.skippedCustomers,...review.failedCustomers].map(row => row.customer + ": " + row.reason);
+    const summary = review.completed + " eligible bills including prior balances. " + review.skipped + " skipped. " + review.failed + " need review.";
+    if (!review.completed) return notify([summary,...reasons].join("\n"));
+    if (!await confirmAction([summary,"Queue these invoices on WhatsApp?",...reasons].join("\n"))) return;
+    let queued=0, done=0;
+    setTotalCustomers(review.completed);
+    for (const row of review.completedCustomers) {
       try {
-  await generateBill({
-  customer: currentCustomer._id,
-  month,
-  year,
-  cycle,
-});
-
-} catch (error) {
-  failedCustomersList.push(
-    `${currentCustomer.customerName} - ${
-      error.response?.data?.message ||
-      error.message
-    }`
-  );
-}
-
-      const current = i + 1;
-
-      setCompleted(current);
-
-      setProgress(
-        Math.round(
-          (current / activeCustomers.length) * 100
-        )
-      );
-
-      await new Promise((resolve) =>
-        setTimeout(resolve, 100)
-      );
+        const {data} = await api.post("/bills/retry/" + row.billId, {});
+        if (data.data?.queued) queued++;
+        else reasons.push(row.customer + ": " + data.message);
+      } catch (error) {
+        reasons.push(row.customer + ": " + (error.response?.data?.message || "Status unknown. Check delivery before retrying."));
+      }
+      setCompleted(++done);
+      setProgress(Math.round(done * 100 / review.completed));
     }
-
-    setCompleted(activeCustomers.length);
-
-setProgress(100);
-
-await new Promise((resolve) =>
-  setTimeout(resolve, 500)
-);
-
-const sendWhatsApp = await confirmAction(
-  "All bills generated successfully.\n\nSend all bills to WhatsApp?"
-);
-
-setBulkGenerating(false);
-
-if (!sendWhatsApp) {
-  return;
-}
-
-let successCount = 0;
-let failedCount = 0;
-
-for (const currentCustomer of activeCustomers) {
-  try {
-    const response = await generateBill({
-      customer: currentCustomer._id,
-      month,
-      year,
-      cycle,
-    });
-
-    const generatedBill = response.data;
-
-    const pdfBlob =
-      await createBulkPdf(generatedBill);
-
-    const formData = new FormData();
-
-    formData.append(
-      "pdf",
-      pdfBlob,
-      `OM-Tiffin-${generatedBill.invoiceNo}.pdf`
-    );
-
-    formData.append(
-      "billId",
-      generatedBill._id
-    );
-
-    await sendBillWhatsApp(formData);
-
-    successCount++;
+    notify([queued + " queued of " + done + " reviewed bills.",...reasons].join("\n"));
   } catch (error) {
-    console.error(error);
-
-    failedCount++;
-  }
-}
-
-notify(
-  `WhatsApp bills sent successfully.\n\nSuccess: ${successCount}\nFailed: ${failedCount}`
-);
-
-    await new Promise((resolve) =>
-      setTimeout(resolve, 200)
-    );
-
-    if (failedCustomersList.length > 0) {
-      notify(
-        `Completed.\n\nFailed Customers:\n${failedCustomersList.join(
-          "\n"
-        )}`
-      );
-    } else {
-      notify("All bills generated successfully.");
-    }
-  } catch (error) {
-    console.error(error);
-
+    notify(error.response?.data?.message || "Could not prepare bills.");
+  } finally {
     setBulkGenerating(false);
-
-    notify("Failed to generate bills.");
   }
 };
-    // =====================================
   // BILLING PERIOD
   // =====================================
 
@@ -530,6 +424,7 @@ const handleSendBillWhatsApp = async () => {
   }
 
   try {
+    if (!await confirmAction("Queue invoice "+bill.invoiceNo+" for this customer on WhatsApp? Utility charges may apply.")) return;
     setSendingBill(true);
 
     const pdfBlob = await createBillPdf();

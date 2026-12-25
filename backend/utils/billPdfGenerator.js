@@ -881,31 +881,21 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
           Number(bill.previousPendingAmount || 0);
         const previousPending =
           Number(bill.previousPendingAmount || 0);
-        const totalPayable =
-          Number(bill.totalAmount || 0);
         const paidAmount =
           Number(bill.paidAmount || 0);
         const pendingAmount =
           Number(bill.pendingAmount || 0);
         const paymentRows = [
           [
-            "Current Cycle",
+            "Current Bill Amount",
             formatMoney(currentAmount),
           ],
           [
-            "Previous Pending",
+            "Previous Outstanding",
             formatMoney(previousPending),
           ],
           [
             "Total Payable",
-            formatMoney(totalPayable),
-          ],
-          [
-            "Paid",
-            formatMoney(paidAmount),
-          ],
-          [
-            "Pending",
             formatMoney(pendingAmount),
           ],
         ];

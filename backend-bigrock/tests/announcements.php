@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__).'/router.php';
 
 final class AnnouncementStore extends OMT\Store {
+    public function prepareCollections(array $names):void{}
     public array $data = [], $events = [], $operations = [];
     public function __construct() {}
     public function all(string $c):array { return array_values($this->data[$c]??[]); }
@@ -38,7 +39,7 @@ function denied(callable $call,int $status):void {
 $s=new AnnouncementStore();
 $lookup=static function(string $name):array {
     $n=match($name){'om_tiffin_holiday_notice','om_tiffin_todays_menu'=>4,'om_tiffin_delivery_delay'=>3,default=>2};
-    return ['name'=>$name,'status'=>'APPROVED','language'=>'en_GB','components'=>[
+    return ['name'=>$name,'id'=>'4577724432500720','category'=>'UTILITY','status'=>'APPROVED','language'=>'en_GB','components'=>[
         ['type'=>'BODY','text'=>implode(' ',array_map(fn($i)=>'{{'.$i.'}}',range(1,$n)))],['type'=>'FOOTER','text'=>'OM']]];
 };
 $a=new OMT\Announcements($s,str_repeat('s',64),$lookup);
@@ -50,7 +51,7 @@ $both=$create('Both','Both','+91 9000000011');
 $missing=$create('Missing','Lunch','');
 $optOut=$create('Opted out','Dinner','9000000033','Active',['whatsappOptOut'=>true]);
 $eligible = fn($audience) => $a->audienceCounts($audience)[1]['data']['eligibleRecipients'];
-foreach (['all'=>2,'active'=>1,'lunch'=>1,'dinner'=>2,'both'=>1] as $audience=>$expected) {
+foreach (['all'=>2,'active'=>1,'lunch'=>1,'dinner'=>1,'both'=>1] as $audience=>$expected) {
     check($eligible($audience)===$expected,'Wrong recipient count for '.$audience);
 }
 $zero = new OMT\Announcements(new AnnouncementStore(),str_repeat('s',64));

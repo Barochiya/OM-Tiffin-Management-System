@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/special-orders.php';
 require_once __DIR__.'/billing.php';
 require_once __DIR__.'/walk-ins.php';
 require_once __DIR__.'/dashboard.php';
@@ -117,8 +118,9 @@ final class Expenses {
         $this->websiteActivity($days,$data,$query);
         $data['todayTiffins']+=$days[$today]['websiteQty']??0;
         $this->evidence($data,$days,$query);
+        (new SpecialOrders($this->store))->addToDays($days);
         foreach($days as &$row){
-            $row['businessRevenuePaise']=$row['liveRevenuePaise']+$row['walkInRevenuePaise']+$row['websiteRevenuePaise']+$row['pgRevenuePaise'];
+            $row['businessRevenuePaise']=$row['specialRevenuePaise']+$row['liveRevenuePaise']+$row['walkInRevenuePaise']+$row['websiteRevenuePaise']+$row['pgRevenuePaise'];
             $row['operatingResultPaise']=$row['businessRevenuePaise']-$row['expensePaise'];
             $row['cashResultPaise']=$row['paymentReceivedPaise']-$row['cashOutflowPaise'];
         }
@@ -422,7 +424,7 @@ final class Expenses {
     private function emptyDay(string $day):array {
         return ['date'=>$day,'breakfastQty'=>0,'lunchQty'=>0,'dinnerQty'=>0,'totalQty'=>0,'chargedExtraItems'=>0,
             'liveRevenuePaise'=>0,'unbilledRevenuePaise'=>0,'unpricedEntries'=>0,'uncertainCoverageEntries'=>0,
-            'websiteQty'=>0,'websiteRefundPaise'=>0,'websiteReceiptsPaise'=>0,'websiteAdvanceChangePaise'=>0,'websiteRevenuePaise'=>0,'regularQty'=>0,'walkInQty'=>0,'walkInOrders'=>0,'walkInMissingMeals'=>0,'walkInRevenuePaise'=>0,'walkInReceiptsPaise'=>0,'pgRevenuePaise'=>0,'pgReceiptsPaise'=>0,'businessRevenuePaise'=>0,
+            'specialRevenuePaise'=>0,'specialReceiptsPaise'=>0,'websiteQty'=>0,'websiteRefundPaise'=>0,'websiteReceiptsPaise'=>0,'websiteAdvanceChangePaise'=>0,'websiteRevenuePaise'=>0,'regularQty'=>0,'walkInQty'=>0,'walkInOrders'=>0,'walkInMissingMeals'=>0,'walkInRevenuePaise'=>0,'walkInReceiptsPaise'=>0,'pgRevenuePaise'=>0,'pgReceiptsPaise'=>0,'businessRevenuePaise'=>0,
             'estimatedPaise'=>0,'salaryRows'=>0,'salaryExpensePaise'=>0,'salaryCashPaise'=>0,'salaryAdvanceCashPaise'=>0,'cashOutflowPaise'=>0,
             'paymentReceivedPaise'=>0,'expensePaise'=>0,'operatingResultPaise'=>0,'cashResultPaise'=>0];
     }

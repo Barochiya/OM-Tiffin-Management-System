@@ -1,0 +1,21 @@
+ .so{max-width:1100px;margin:auto;color:#142e53;padding:clamp(10px,3vw,32px);font-size:14px;overflow-wrap:anywhere}
+.so fieldset,.so form,.so-preview{min-width:0}
+.so fieldset,.so-preview{background:white;border-radius:18px;padding:clamp(12px,2vw,24px)}
+.so-bar,.so-actions,.so-row,.so-paper header,.so-paper dl div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.so h1,.so h2,.so-paper h2,.so-paper h3{font-weight:750;font-size:20px;margin:10px 0}
+.so h1{font-size:26px}.so small{color:#2363c7;font-weight:bold;text-transform:uppercase;letter-spacing:1px}
+.so-grid,.so-item{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:14px;margin:16px 0}
+.so label{font-size:13px;font-weight:600;min-width:0;display:block;text-transform:capitalize}
+.so input:not([type=checkbox]),.so select,.so textarea{display:block;width:100%;min-width:0;border:1px solid #cbd5e1;padding:10px;border-radius:9px;background:white;margin-top:5px;font-weight:400}
+.so button{padding:10px 14px;background:#eff5ff;color:#1c50a5;border-radius:10px;font-weight:600;margin:3px;max-width:100%}
+.so button:hover{box-shadow:inset 0 0 0 2px #3373dc}.so button:disabled{opacity:.5}.so button.so-primary{background:#1554bb;color:white}
+.so button.so-row{width:100%;background:white;border:1px solid #dde6f2;text-align:left;padding:16px}.so-stat{padding:15px;background:#edf7f5;color:#10574b;border-radius:14px}
+.so-actions{justify-content:flex-start}.so [role=alert]{color:#9c231d;padding:12px;background:#fff1eb}
+.so-paper{margin:auto;color:#142f51;font:13px/1.6 Arial,sans-serif;background:white;overflow-wrap:anywhere;max-width:100%}
+.so-paper header{border-bottom:3px solid #1861be;padding:14px 0}.so-paper header div:last-child{text-align:right}
+.so-paper p{white-space:pre-wrap;margin:6px 0}.so-paper table{width:100%;table-layout:fixed;margin:18px 0;border-collapse:collapse}
+.so-paper th,.so-paper td{padding:7px;border-bottom:1px solid #dbe4ed;text-align:left;vertical-align:top}
+.so-paper th,.so-paper tr:first-child td{background:#edf5ff}.so-paper dl{margin-left:auto;max-width:340px}
+.so-paper dl div{margin-bottom:4px}.so-paper dl div:last-child{padding:10px;background:#e5f6ef;font-weight:bold;color:#135949}
+@media(min-width:850px){.so-item{grid-template-columns:2fr 1fr 1fr 1fr auto;align-items:end}}
+@media(max-width:600px){.so-preview{overflow:auto;padding:0}.so-preview .so-paper{min-width:560px}.so button.so-row{display:grid}}

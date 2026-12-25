@@ -35,6 +35,7 @@ final class DocumentNotifications {
     }
     public function send(string $type,string $id,string $bytes):array {
         $collection=$type==='bill'?'bills':'payments';$record=$this->store->get($collection,$id);if(!$record)throw new HttpError(404,ucfirst($type).' not found.');$customer=$this->store->get('tiffins',$record['customer']);if(!$customer)throw new HttpError(404,'Customer not found.');if(empty($customer['phone']))throw new HttpError(400,'Customer phone number not found.');
+        if ($type==='bill') $this->guard($record,$customer['phone']);
         $this->requirePdf($bytes);
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('d/m/Y');
         $number=$type==='bill'?($record['invoiceNo']??$id):($record['receiptNo']??strtoupper(substr($id,-6)));$filename='OM-Tiffin-'.($type==='bill'?'Bill-':'Payment-Receipt-').preg_replace('/[^A-Za-z0-9_-]/','_',$number).'.pdf';
@@ -43,8 +44,10 @@ final class DocumentNotifications {
             $link = $this->razorpayBills->link($id, $record['customer'])[1]['data'];
             return $this->sendPayableBill($id, $record, $customer, $number, $filename, $bytes, $link);
         }
-        $variables=$type==='bill'?[$customer['customerName']??'Customer',$number,(string)($record['totalAmount']??0),$today]:[$customer['customerName']??'Customer',$number,(string)($record['amount']??0),$record['paymentMethod']??'Cash',(new \DateTimeImmutable($record['paymentDate']??'now'))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('d/m/Y')];
-        return $this->store->transaction(function()use($type,$id,$record,$customer,$bytes,$filename,$variables){$file=$this->storePdf($bytes);$key=$type.'-pdf:'.$id.':'.bin2hex(random_bytes(12));$this->store->queue($key,['kind'=>'document-template','documentType'=>$type,'documentId'=>$id,'to'=>$customer['phone'],'attachment'=>$file,'filename'=>$filename,'templateName'=>$type==='bill'?'om_tiffin_bill':'om_tiffin_payment_receipt','languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>$v],$variables)]]]);
+        $variables=$type==='bill'?[$customer['customerName']??'Customer',$number,(string)$record['pendingAmount'],$today]:[$customer['customerName']??'Customer',$number,(string)($record['amount']??0),$record['paymentMethod']??'Cash',(new \DateTimeImmutable($record['paymentDate']??'now'))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('d/m/Y')];
+        return $this->store->transaction(function()use($type,$id,$record,$customer,$bytes,$filename,$variables){
+            if ($type==='bill') $this->guard($record,$customer['phone']);
+            $file=$this->storePdf($bytes);$key=$type.'-pdf:'.$id.':'.bin2hex(random_bytes(12));$this->store->queue($key,['kind'=>'document-template','documentType'=>$type,...($type==='bill'?['expectedDue'=>Wallet::paise($record['pendingAmount'])]:[]),'documentId'=>$id,'to'=>$customer['phone'],'attachment'=>$file,'filename'=>$filename,'templateName'=>$type==='bill'?'om_tiffin_bill':'om_tiffin_payment_receipt','languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>$v],$variables)]]]);
             {$record=$this->store->get($type==='bill'?'bills':'payments',$id);$record['whatsappDelivery']=['messageId'=>null,'status'=>'pending','delivered'=>false,'sentAt'=>null,'deliveredAt'=>null,'readAt'=>null,'failedAt'=>null,'reason'=>'Notification queued','eventKey'=>$key];$this->store->put($type==='bill'?'bills':'payments',$record);}
             return [200,['success'=>true,'message'=>ucfirst($type).' PDF notification queued.','data'=>['queued'=>true,'eventKey'=>$key]]];
         });
@@ -58,7 +61,9 @@ final class DocumentNotifications {
         ];
         return $this->store->transaction(function () use ($id, $customer, $filename, $bytes, $link, $key, $values) {
             $current = $this->store->get('bills', $id);
-            if (($current['whatsappDelivery']['eventKey'] ?? null) === $key) return success(['queued' => true, 'eventKey' => $key]);
+            if (($current['whatsappDelivery']['eventKey'] ?? null) === $key)
+                throw new HttpError(409,'This payment link already has a notification. Check its delivery status.');
+            $this->guard($bill,$customer['phone']);
             if (!$this->razorpayBills->enabled() || in_array($current['status'] ?? '', ['Cancelled', 'Paid'], true)
                 || !empty($current['carriedForward']) || Wallet::paise($current['pendingAmount'] ?? 0) !== $link['amountPaise']) {
                 throw new HttpError(409, 'Bill payment details changed before sending.');
@@ -98,13 +103,71 @@ final class DocumentNotifications {
         return ['kind'=>'document-template','documentType'=>'receipt','documentId'=>$id,'to'=>$customer['phone'],
             ...($pilot?['pilotBillReceipt'=>true]:[]),'attachment'=>$this->storePdf($this->documents->receipt($id,pilot:$pilot)[1]->bytes),'filename'=>'OM-Tiffin-Payment-Receipt-'.preg_replace('/[^A-Za-z0-9_-]/','_',$number).'.pdf','templateName'=>'om_tiffin_payment_receipt','languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>$v],$variables)]]];
     }
-    public function retry(string $id):array{return $this->send('bill',$id,$this->documents->bill($id)[1]->bytes);}
+    private function guard(array $bill,string $phone):void {
+        $current=$this->store->get('bills',$bill['_id']);
+        if (!$current || $current!==$bill) throw new HttpError(409,'Invoice changed. Refresh before sending.');
+        (new BillDues($this->store))->check($current,$phone);
+        if (($current['whatsappDelivery']['status']??'')==='pending' && !empty($current['whatsappDelivery']['eventKey']))
+            throw new HttpError(409,'Skipped: notification already queued or awaiting confirmation.');
+    }
+    public function retry(string $id):array {
+        $bill=$this->store->get('bills',$id)??throw new HttpError(404,'Bill not found.');
+        $this->guard($bill,$this->store->get('tiffins',$bill['customer'])['phone']??'');
+        $bytes=$this->documents->bill($id)[1]->bytes;
+        $this->guard($bill,$this->store->get('tiffins',$bill['customer'])['phone']??'');
+        return $this->send('bill',$id,$bytes);
+    }
+
     public function all(array $body):array {
-        (new ReadModels($this->store))->period($body);$completed=[];$failed=[];
-        foreach($this->store->find('tiffins',fn($c)=>($c['status']??'Active')==='Active')as $customer){
-            try{$bill=(new Billing($this->store))->generate([...$body,'customer'=>$customer['_id']])[1]['data'];$result=$this->retry($bill['_id']);$completed[]=['customer'=>$customer['customerName'],'billId'=>$bill['_id'],'invoiceNo'=>$bill['invoiceNo'],'status'=>'queued','eventKey'=>$result[1]['data']['eventKey']];}
-            catch(HttpError $e){$failed[]=['customer'=>$customer['customerName'],'reason'=>$e->getMessage()];}
+        $period=(new ReadModels($this->store))->period($body);
+        $completed=[];$failed=[];$skipped=[];
+        $prepare=($body['prepareOnly']??false)===true;
+        $index=fn($b)=>[(int)$b['year'],(int)$b['month'],(int)$b['cycle']];
+        $target=$index($period);
+        $byCustomer=[];
+        foreach ($this->store->all('bills') as $b) {
+            if (isset($b['year'],$b['month'],$b['cycle']) && $index($b)<=$target)
+                $byCustomer[$b['customer']][]=$b;
         }
-        return [200,['success'=>true,'message'=>'Bulk bill generation completed; notifications queued.','completedCustomers'=>$completed,'failedCustomers'=>$failed,'total'=>count($completed)+count($failed),'completed'=>count($completed),'failed'=>count($failed),'sent'=>0,'queued'=>count($completed)]];
+        foreach ($this->store->all('tiffins') as $person) {
+            $id=$person['_id'];
+            if (isset($body['customer']) && $body['customer']!==$id) continue;
+            $name=$person['customerName']??$id;
+            $history=$byCustomer[$id]??[];
+            $current=array_filter($history,fn($b)=>$index($b)===$target);
+            if (!$current && empty($body['sendOnly'])) {
+                try {
+                    $created=(new Billing($this->store))->generate([...$body,'customer'=>$id,'onlyNew'=>true])[1]['data'];
+                    $history[]=$this->store->get('bills',$created['_id']);
+                } catch(HttpError $e) {
+                    if ($e->getMessage()!=='No meals found for selected billing cycle.') {
+                        $failed[]=['customer'=>$name,'reason'=>$e->getMessage()];
+                        continue;
+                    }
+                }
+            }
+            $found=false;
+            foreach ($history as $bill) {
+                if ($index($bill)!==$target && (!empty($bill['carriedForward']) || ($bill['pendingAmount']??0)<=0)) continue;
+                $found=true;
+                $row=['customer'=>$name,'billId'=>$bill['_id'],'invoiceNo'=>$bill['invoiceNo']??$bill['_id']];
+                try {
+                    $this->guard($bill,$person['phone']??'');
+                    if ($prepare) $completed[]=$row;
+                    else {
+                        $result=$this->retry($bill['_id']);
+                        $completed[]=$row+['status'=>'queued','eventKey'=>$result[1]['data']['eventKey']];
+                    }
+                } catch(HttpError $e) {
+                    if (str_starts_with($e->getMessage(),'Skipped:')) $skipped[]=$row+['reason'=>$e->getMessage()];
+                    else $failed[]=$row+['reason'=>$e->getMessage()];
+                }
+            }
+            if (!$found) $skipped[]=['customer'=>$name,'reason'=>'No billable meals or previous open bill'];
+        }
+        return [200,['success'=>true,'message'=>'Bill eligibility checked.','completedCustomers'=>$completed,
+            'failedCustomers'=>$failed,'skippedCustomers'=>$skipped,'skipped'=>count($skipped),
+            'total'=>count($completed)+count($failed)+count($skipped),'completed'=>count($completed),
+            'failed'=>count($failed),'sent'=>0,'queued'=>$prepare?0:count($completed)]];
     }
 }

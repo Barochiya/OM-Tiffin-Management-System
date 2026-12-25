@@ -16,6 +16,34 @@ class Store {
         $q=$this->pdo->prepare('SELECT document FROM omt_documents WHERE collection_name=? ORDER BY id');$q->execute([$collection]);
         return array_map(fn($row)=>json_decode($row,true,512,JSON_THROW_ON_ERROR),$q->fetchAll(\PDO::FETCH_COLUMN));
     }
+    /** Project conversation keys and match flags only. Fetch bodies for the requested page separately. */
+    public function inboxIndex(string $term):iterable {
+        if (!isset($this->pdo) || $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)!=='mysql') {
+            foreach ($this->all('whatsappmessages') as $m) {
+                $m['matched']=$term!=='' && stripos(($m['message']??'').' '.($m['mediaCaption']??''),$term)!==false;
+                yield $m;
+            }
+            return;
+        }
+        $fields=['customer','phoneNumber','direction','inboxStatus','whatsappTimestamp','createdAt'];
+        $projection=implode(',',array_map(fn($f)=>"NULLIF(JSON_UNQUOTE(JSON_EXTRACT(document,'$.$f')),'null') AS $f",$fields));
+        $match=$term===''?'0':"LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',JSON_UNQUOTE(JSON_EXTRACT(document,'$.message')),JSON_UNQUOTE(JSON_EXTRACT(document,'$.mediaCaption')))))";
+        $q=$this->pdo->prepare("SELECT id AS _id,$projection,$match AS matched FROM omt_documents WHERE collection_name='whatsappmessages'");
+        $q->execute($term===''?[]:[$term]);
+        while ($row=$q->fetch(\PDO::FETCH_ASSOC)) yield $row;
+    }
+    public function inboxPage(array $ids):array {
+        if (!$ids) return [];
+        if (!isset($this->pdo)) return array_map(fn($id)=>$this->get('whatsappmessages',$id),$ids);
+        $q=$this->pdo->prepare("SELECT document FROM omt_documents WHERE collection_name='whatsappmessages' AND id IN (".implode(',',array_fill(0,count($ids),'?')).")");
+        $q->execute($ids);
+        $rows=[];
+        foreach ($q->fetchAll(\PDO::FETCH_COLUMN) as $raw) {
+            $m=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+            $rows[$m['_id']]=$m;
+        }
+        return array_values(array_filter(array_map(fn($id)=>$rows[$id]??null,$ids)));
+    }
     public function get(string $collection,string $id): ?array {
         $q=$this->pdo->prepare('SELECT document FROM omt_documents WHERE collection_name=? AND id=?');$q->execute([$collection,$id]);
         $row=$q->fetchColumn();return $row===false?null:json_decode($row,true,512,JSON_THROW_ON_ERROR);
@@ -169,7 +197,7 @@ class Store {
         $q=$this->pdo->prepare('SELECT payload FROM omt_outbox WHERE event_key=?');$q->execute([$eventKey]);$existing=$q->fetchColumn();
         if($existing!==false){if(OutboxCrypto::decode($eventKey,$existing,$this->outboxKey())!=$payload)throw new HttpError(409,'Notification event already exists with different data');return;}
         $q=$this->pdo->prepare('INSERT INTO omt_outbox(event_key,payload,available_at) VALUES(?,?,UTC_TIMESTAMP(3))');$q->execute([$eventKey,OutboxCrypto::encode($eventKey,$payload,$this->outboxKey())]);
-        if(in_array($payload['kind']??null,['website-otp','website-order','website-action-reply','walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you','modification-admin','modification-approved','modification-rejected'],true))$this->instantDocumentEvents[]=$eventKey;
+        if(in_array($payload['kind']??null,['special-reminder','inbox-reply','website-otp','website-order','website-action-reply','walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you','modification-admin','modification-approved','modification-rejected'],true))$this->instantDocumentEvents[]=$eventKey;
     }
     public function claimOutbox(string $eventKey):?array {
         if(!$this->pdo->inTransaction())throw new \LogicException('Outbox claim requires a business transaction');
@@ -265,6 +293,12 @@ class Store {
               if(!empty($p['pilotBillReceipt'])){require_once __DIR__.'/razorpay-pilot-bill.php';$collection=RazorpayPilotBill::RECEIPTS;}
               $bill=$this->get($collection,$p['documentId']);if(!$bill)throw new \RuntimeException('Bill notification target missing');
               if(($bill['whatsappDelivery']['eventKey']??null)===$event['event_key']){$bill['whatsappDelivery']=array_replace($bill['whatsappDelivery'],['messageId'=>$notification['messageId']??null,'status'=>$status==='accepted'?'sent':($status==='failed'?'failed':'pending'),'reason'=>$status==='accepted'?'Message sent to Meta':($notification['error']??'Provider acknowledgement uncertain')]);$bill['whatsappDelivery'][$status==='accepted'?'sentAt':'failedAt']=gmdate('Y-m-d\TH:i:s.000\Z');$this->put($collection,$bill);}
+          }
+          if (isset($p['specialDelivery'])) {
+              $row=$this->get('specialorderdeliveries',$p['specialDelivery']);
+              $row['status']=$status;
+              $row['whatsappMessageId']=$notification['messageId']??null;
+              $this->put('specialorderdeliveries',$row);
           }
           if(($p['kind']??null)==='inbox-reply'){
               $reply=$this->get('whatsappmessages',$p['documentId']);if(!$reply)throw new \RuntimeException('Reply record missing');

@@ -75,6 +75,20 @@ final class OutboxWorker {
             // Claim commits BEFORE HTTP. A crash or ambiguous provider response must never auto-resend.
             try{
                 $eligible=true;
+                if (($payload['documentType']??'')==='bill') {
+                    require_once __DIR__.'/router.php';
+                    $bill=$this->store->get('bills',$payload['documentId']);
+                    try {
+                        $amount=$bill?(new BillDues($this->store))->check($bill,$payload['to']):0;
+                        $eligible=$amount>0 && $amount===($payload['expectedDue']??$payload['payOnlineAmountPaise']??null)
+                            && ($bill['whatsappDelivery']['eventKey']??null)===$key;
+                    } catch (HttpError) { $eligible=false; }
+                    if (!$eligible) {
+                        $this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Skipped: invoice balance or recipient changed.']));
+                        $outcomes[$key]='cancelled';
+                        continue;
+                    }
+                }
                 if (($payload['kind']??null)==='website-otp') {
                     require_once __DIR__.'/router.php';
                     $challenge=$this->store->get('websitechallenges',$payload['documentId']);
@@ -96,20 +110,18 @@ final class OutboxWorker {
                         require_once __DIR__.'/router.php';
                         $eligible=false;
                         foreach ($row['customerIds'] as $id) {
+                            if (($row['audience']??'')==='pending') {
+                                $balance=(new BillDues($this->store))->open()[$id]??[];
+                                if (!empty($balance['review']) || ($balance['paise']??0)!==$row['expectedReminderPaise']
+                                    || count($this->store->find('tiffins',fn($p)=>WalletTopUps::phone($p['phone']??'')===$payload['to']))!==1) break;
+                            }
                             $person=$this->store->get('tiffins',$id);
                             if (!$person||WalletTopUps::phone((string)($person['phone']??''))!==$payload['to']) continue;
                             if (!empty($person['whatsappOptOut'])||($person['whatsappConsent']??true)===false) {
                                 $eligible=false;
                                 break;
                             }
-                            $meal=$person['mealType']??'';
-                            if (match($row['audience']) {
-                                'active'=>($person['status']??'')==='Active',
-                                'lunch'=>in_array($meal,['Lunch','Both'],true),
-                                'dinner'=>in_array($meal,['Dinner','Both'],true),
-                                'both'=>$meal==='Both',
-                                default=>$row['audience']==='all'
-                            }) $eligible=true;
+                            if (Announcements::matches($row['audience'],$person,$row['serviceAudience']??false)) $eligible=true;
                         }
                     }
                 }
@@ -203,6 +215,14 @@ final class OutboxWorker {
                     $eligible=$customer&&$account&&!empty($account['loginEnabled'])&&($account['customer']??null)===$customer['_id']&&($account['userId']??null)===$payload['userId']&&preg_replace('/\D/','',$customer['phone']??'')===preg_replace('/\D/','',$payload['to']??'');
                     if($eligible&&!empty($payload['pendingLoginOnly']))$eligible=empty($account['lastLoginAt'])&&empty($account['firstLoginAt'])&&$this->store->first('customerfirstloginlogs',fn($log)=>($log['customerAccount']??null)===$payload['accountId']||($log['customer']??null)===$payload['customerId'])===null;
                 }
+                if (($payload['kind']??'')==='inbox-reply') {
+                    require_once __DIR__.'/router.php';
+                    $eligible=(new Inbox($this->store))->eligible($payload);
+                }
+                if (isset($payload['specialDelivery'])) {
+                    require_once __DIR__.'/router.php';
+                    $eligible=(new SpecialOrders($this->store))->stillEligible($payload);
+                }
                 $notification=$eligible?($this->send)($payload):['status'=>'failed','error'=>'Notification target expired, was removed, or changed before delivery.'];
             }
             catch(\Throwable){$notification=['status'=>'unknown','error'=>'Provider acknowledgement could not be confirmed. Check provider logs before any resend.'];}
@@ -247,7 +267,7 @@ final class WhatsAppTransport {
     public function announcementDefinition(string $name):array {
         if (!preg_match('/^om_tiffin_[a-z_]+$/D',$name)) return [];
         $account=$this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450';
-        $result=$this->templateDefinition($account,'name,status,language,components','/message_templates','&name='.$name);
+        $result=$this->templateDefinition($account,'id,name,status,category,language,components','/message_templates','&name='.$name);
         foreach ($result['data']??[] as $row) if (($row['name']??null)===$name && ($row['language']??null)==='en_GB') return $row;
         return [];
     }
@@ -301,7 +321,7 @@ final class WhatsAppTransport {
                 array_unshift($payload['components'],['type'=>'header','parameters'=>[['type'=>'image','image'=>['id'=>$media['id']]]]]);
             } finally {fclose($image);}
         }
-        $body=in_array($payload['kind']??null,['text','inbox-reply','website-action-reply'],true)
+        $body=in_array($payload['kind']??null,['text','website-action-reply'],true) || (($payload['kind']??null)==='inbox-reply' && empty($payload['templateName']))
             ?['messaging_product'=>'whatsapp','to'=>$phone,'type'=>'text','text'=>['preview_url'=>false,'body'=>$payload['message']]]
             :['messaging_product'=>'whatsapp','to'=>$phone,'type'=>'template','template'=>['name'=>$payload['templateName'],'language'=>['code'=>$payload['languageCode']],'components'=>$payload['components']]];
         $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$phoneId.'/messages');

@@ -1,0 +1,70 @@
+const PDFDocument=require('pdfkit');
+const path=require('path');
+module.exports=({order,kind,receipt,contact})=>new Promise((resolve,reject)=>{
+  const d=order.details, quote=kind==='quotation', r=order.payments.find(p=>p.receipt===receipt);
+  const doc=new PDFDocument({size:'A4',margin:40,bufferPages:true});
+  const chunks=[];
+  doc.on('data',chunk=>chunks.push(chunk)).on('error',reject).on('end',()=>resolve(Buffer.concat(chunks)));
+  const navy='#112d50', blue='#1759ac', green='#11664f', muted='#475d74';
+  const money=n=>'INR '+(n/100).toFixed(2);
+  const font=s=>path.join(__dirname,'../assets/fonts/NotoSans'+(/[\u0a80-\u0aff]/.test(s)?'Gujarati':/[\u0900-\u097f]/.test(s)?'Devanagari':'')+'-Regular.ttf');
+  const date=v=>new Date(v).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'});
+  const number=r?.receipt || (quote?order.quotation:order.invoice);
+  const title=r?'Payment receipt':quote?'Quotation':'Manual invoice';
+  function header(){
+    doc.image(path.join(__dirname,'../../frontend/src/assets/logo.png'),40,35,{fit:[56,56]});
+    doc.fillColor(navy).font('Helvetica-Bold').fontSize(15).text('OM TIFFIN SERVICE',110,46);
+    doc.font('Helvetica').fontSize(10).fillColor(muted).text(contact||'',110,68,{width:210});
+    doc.fillColor(blue).font('Helvetica-Bold').fontSize(19).text(title,310,40,{width:245,align:'right'});
+    doc.fillColor(navy).fontSize(10).text(number,310,67,{width:245,align:'right'});
+    doc.rect(40,97,515,2).fill(blue);doc.y=115;
+  }
+  function room(h){if(doc.y+h>765){doc.addPage();header();}}
+  function line(s,size=10,color=navy){
+    if(!s)return;
+    for(const part of String(s).split(/\r?\n/)){
+      doc.font(font(part)).fontSize(size);
+      room(doc.heightOfString(part,{width:515})+6);
+      doc.font(font(part)).fontSize(size).fillColor(color).text(part,40,doc.y,{width:515});doc.y+=5;
+    }
+  }
+  header();
+  line((r?'Received '+r.date.replace('T',' ')+' IST':'Issued '+date(quote?order.createdAt:order.issuedAt))+
+    (quote&&!r?'    |    Valid through '+d.validUntil:'')+(!quote&&order.quotation?'    |    Quote '+order.quotation:''),10,muted);
+  line(d.name+'    '+d.mobile,14);line([d.company,d.businessDetails,d.address,d.email].filter(Boolean).join('  |  '));
+  line('Event   '+d.eventAt.replace('T',' ')+' IST   '+d.event,10,muted);
+  const widths=[211,45,63,89,107];
+  function row(cells,heading=false){
+    const height=Math.max(...cells.map((s,i)=>doc.font(font(s)).fontSize(9).heightOfString(String(s),{width:widths[i]-12})))+15;
+    if(doc.y+height>765){doc.addPage();header();if(!heading)tableHeader();}
+    const y=doc.y;let x=40;
+    doc.rect(x,y,515,height).fill(heading?navy:'#f1f6fb');
+    cells.forEach((s,i)=>{doc.font(font(s)).fontSize(9).fillColor(heading?'white':navy).text(String(s),x+6,y+6,{width:widths[i]-12,align:i>=3?'right':'left'});x+=widths[i];});
+    doc.y=y+height+2;
+  }
+  function tableHeader(){row(['Description','Qty','Unit','Rate (INR)','Amount (INR)'],true);}
+  if(r){
+    line('Against '+r.against+'    |    '+r.method+'    '+r.reference);
+    line('Received    '+money(r.paise),17,green);line(r.notes);
+  }else{
+    tableHeader();
+    d.items.forEach(i=>row([i.description,i.quantity,i.unit,i.rate.toFixed(2),(Math.round(i.rate*100)*i.quantity/100).toFixed(2)]));
+    const advance=order.payments.reduce((n,v)=>n+(v.advance?v.paise:0),0);
+    const totals=[['Subtotal',d.subtotal],['Delivery',Math.round(d.delivery*100)],['Other charges',Math.round(d.other*100)],['Discount',-d.deduction],[quote?'Quotation total':'Invoice total',d.total]];
+    if(!quote)totals.push(['Advance',advance],['Additional payments',order.received-advance],['Total received',order.received],['Outstanding',order.due]);
+    room(totals.length*19+32);doc.y+=12;
+    totals.forEach(([k,v],i)=>{
+      const y=doc.y,highlight=i===totals.length-1;
+      doc.font(highlight?'Helvetica-Bold':'Helvetica').fontSize(highlight?12:10).fillColor(highlight?green:navy)
+        .text(k,270,y,{width:140}).text(money(v),410,y,{width:145,align:'right'});doc.y=y+19;
+    });
+    if(!quote){line(order.paymentStatus,12,green);order.payments.forEach(p=>line([p.receipt,p.date.replace('T',' '),p.method,money(p.paise)].join('   '),9));}
+    if(d.terms){line('Terms and conditions',11,blue);line(d.terms);}
+    line(d.notes);
+  }
+  const pages=doc.bufferedPageRange().count;
+  for(let i=0;i<pages;i++){
+    doc.switchToPage(i);doc.font('Helvetica').fontSize(9).fillColor(muted).text('OM TIFFIN SERVICE     /     '+number+'     /     '+(i+1)+' of '+pages,40,784,{width:515,align:'center'});
+  }
+  doc.end();
+});

@@ -1,48 +1,104 @@
 import {useState} from 'react';
+import './messaging-summary.css';
 
-const types=['Utility','Marketing','Authentication','Other','Unavailable'];
-const unknown='Unavailable';
-const money=v=>v==null?unknown:'₹'+(v/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
-const total=(rows,key)=>rows.length&&rows.every(r=>Number.isInteger(r[key]))?rows.reduce((n,r)=>n+r[key],0):null;
+const categories=['Utility','Marketing','Authentication','Other','Unavailable'];
+const missing='Not available';
+const money=v=>Number.isInteger(v)?'₹'+(v/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}):missing;
+const sum=(rows,key)=>rows.length&&rows.every(r=>Number.isInteger(r[key]))?rows.reduce((n,r)=>n+r[key],0):null;
 const time=s=>new Date(s).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).replace(/am|pm/i,m=>m.toUpperCase())+' IST';
+const day=s=>new Date(s+'T00:00:00+05:30').toLocaleDateString('en-GB',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric'});
+const period=r=>r.from===r.to?day(r.from):day(r.from)+' – '+day(r.to);
+const known=s=>s&&s!=='Unavailable'?s:missing;
+const label=name=>known(name)===missing?missing:name.replace(/^om_tiffin_/i,'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase()).replace(/\bOtp\b/g,'OTP');
+const statuses={verified:'Verified',pending:'Pending verification',free:'Free',unavailable:missing};
+const status=r=>r.verified===true?(r.free===true?'free':'verified'):r.verified===false?'pending':'unavailable';
+const columns=['Sr. No.','Date','Template name','Message category','Message count','Verified charges','Billing status'];
+const empty={search:'',from:'',to:'',template:'',category:'',status:''};
+
+function History({rows,range}){
+ const [filters,setFilters]=useState(empty);
+ const [size,setSize]=useState(10);
+ const [index,setIndex]=useState(0);
+ function field(key){
+  return {value:filters[key],onChange:e=>{setIndex(0);setFilters({...filters,[key]:e.target.value})}};
+ }
+ const templates=[...new Set(rows.map(r=>r.template))].sort();
+ const query=filters.search.trim().toLowerCase();
+ const filtered=rows.filter(r=>
+  (!filters.template||r.template===filters.template)&&
+  (!filters.category||(r.category||'Unavailable')===filters.category)&&
+  (!filters.status||status(r)===filters.status)&&
+  (!filters.from||r.date>=filters.from)&&(!filters.to||r.date<=filters.to)&&
+  [r.template,label(r.template),known(r.category),statuses[status(r)],r.date,day(r.date)].join(' ').toLowerCase().includes(query));
+ const pages=Math.max(1,Math.ceil(filtered.length/size));
+ const page=Math.min(index,pages-1);
+ const start=page*size;
+ return <details className="wa-history">
+  <summary>View Message History</summary>
+  <p>Grouped by dispatch or send date and template. Statement totals are never split across messages.</p>
+  <div className="wa-filters">
+   <label>Search<input type="search" placeholder="Name, date or status" {...field('search')}/></label>
+   <label>From<input type="date" min={range.from} max={range.to} {...field('from')}/></label>
+   <label>To<input type="date" min={range.from} max={range.to} {...field('to')}/></label>
+   <label>Template<select {...field('template')}><option value="">All templates</option>{templates.map(t=><option key={t} value={t}>{label(t)}</option>)}</select></label>
+   <label>Category<select {...field('category')}><option value="">All categories</option>{categories.map(t=><option key={t} value={t}>{known(t)}</option>)}</select></label>
+   <label>Billing status<select {...field('status')}><option value="">All statuses</option>{Object.entries(statuses).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+   <button type="button" onClick={()=>{setFilters(empty);setIndex(0)}}>Clear Filters</button>
+  </div>
+  {filtered.length?<table aria-label="WhatsApp message history"><thead><tr>{columns.map(c=><th key={c} scope="col">{c}</th>)}</tr></thead>
+   <tbody>{filtered.slice(start,start+size).map((r,i)=>{
+    const state=status(r);
+    const cells=[start+i+1,day(r.date),known(r.template)===missing?missing:
+      <details><summary>{label(r.template)}</summary><code>{r.template}</code></details>,
+      known(r.category),r.count??missing,r.verified?money(r.paise):missing,
+      <span className={'wa-badge '+state}>{statuses[state]}</span>];
+    return <tr key={[r.date,r.template,r.category,state,i].join(':')}>{cells.map((v,j)=><td key={columns[j]} data-label={columns[j]}>{v}</td>)}</tr>
+   })}</tbody></table>:<p role="status">{filters.to&&filters.from>filters.to?'Choose an end date on or after the start date.':'No messages match these filters.'}</p>}
+  <div className="wa-pagination">
+   <label>Rows <select value={size} onChange={e=>{setSize(Number(e.target.value));setIndex(0)}}>{[10,25,50].map(n=><option key={n}>{n}</option>)}</select></label>
+   <span aria-live="polite">{filtered.length?start+1:0}–{Math.min(start+size,filtered.length)} of {filtered.length}</span>
+   <button type="button" disabled={!page} onClick={()=>setIndex(page-1)}>Previous</button>
+   <button type="button" disabled={page+1>=pages} onClick={()=>setIndex(page+1)}>Next</button>
+  </div>
+ </details>
+}
 
 export default function MessagingSummary({data,range}){
- const [category,set]=useState('');
- const lines=data.lines.filter(r=>!category||r.category===category);
- const invoices=lines.filter(r=>r.kind==='invoice');
- const usage=data.usage.filter(r=>!category||r.category===category);
- const pending=usage.filter(r=>!r.verified);
+ const invoices=data.lines.filter(r=>r.kind==='invoice');
+ const pending=data.usage.filter(r=>!r.verified);
  const stats=[
-  ['Tracked',total(usage,'count')??(category?unknown:0)],
-  ['Verified billable',total(invoices,'billable')??unknown],
-  ['Verified free',total(invoices,'free')??unknown],
-  ['Pending ID checks',category&&category!=='Unavailable'&&!usage.length?unknown:pending.reduce((n,r)=>n+r.count,0)],
-  ['Confirmed expense',money(total(lines,'paise'))]
+  ['Tracked messages',sum(data.usage,'count'),'tracked'],
+  ['Verified billable',sum(invoices,'billable'),'verified'],
+  ['Verified free',sum(invoices,'free'),'free'],
+  ['Pending verification',pending.length?sum(pending,'count'):data.usage.length?0:null,'pending'],
+  ['Confirmed expense',money(sum(data.lines,'paise')),'expense']
  ];
- return <section aria-label="WhatsApp billing" className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-800 shadow-sm sm:p-5">
-  <header className="flex flex-wrap items-center justify-between gap-3">
-   <div><h2 className="text-lg font-bold text-blue-950">WhatsApp / Meta Messaging Charges</h2>
-    <p className="text-slate-600">{range.from} – {range.to} · IST</p></div>
-   <select aria-label="Applied message category" className="rounded-lg border border-blue-200 bg-blue-50 p-2 text-blue-900" value={category} onChange={e=>set(e.target.value)}>
-    <option value="">All categories</option>{types.map(t=><option key={t}>{t}</option>)}
-   </select>
-  </header>
-  <dl className="my-4 grid grid-cols-2 gap-2 lg:grid-cols-5">{stats.map(([label,value],i)=><div key={label} className={i===4?'col-span-2 rounded-xl bg-emerald-50 p-3 text-emerald-900 lg:col-span-1':'rounded-xl bg-slate-50 p-3'}>
-   <dt>{label}</dt><dd className="mt-1 text-base font-bold wrap-anywhere">{value}</dd></div>)}</dl>
-  <div className="flex flex-wrap gap-x-5 gap-y-2">{types.filter(t=>category?t===category:t!==unknown||lines.some(r=>r.category===t)).map(t=><span key={t}>{t} <b>{money(total(lines.filter(r=>r.category===t),'paise'))}</b></span>)}</div>
-  {data.partial&&<p className="mt-3">A statement covers a wider period. Select the full period to include it. No daily split is available.</p>}
-  <p className="mt-3 font-medium text-emerald-800">{data.latest?'Last reconciliation in range · '+time(data.latest):'No verified statement in range'}</p>
-  {(pending.length>0||!lines.length)&&<p className="my-3 rounded-lg border-l-4 border-amber-500 bg-amber-50 p-3 text-amber-950">Pending verification · {lines.length?'Aggregate evidence does not identify individual messages.':'No matching final billing evidence.'} Unverified charges are excluded. Reconcile the official statement privately.</p>}
-  {lines.map((r,i)=><div key={i} className="border-t border-slate-200 py-3">
-   <strong>{r.category} · {r.kind} · {r.currency} {money(r.paise)}</strong>
-   <div>{r.from} – {r.to} · Issued {r.sourceDate} · Verified {time(r.verifiedAt)}</div>
-   <div>Tax ({r.taxTreatment}) {money(r.taxPaise)} · Fees {money(r.feePaise)} · Market {r.market}</div>
-  </div>)}
-  {!category&&data.cash?.map((r,i)=><p key={i} className="py-2 text-slate-700">{r.date} · Verified {r.kind} · {money(r.paise)} · Cash only</p>)}
-  <details className="mt-2"><summary className="cursor-pointer font-semibold text-blue-800">Tracked messages by date and template</summary>
-   <p className="my-2 text-slate-600">Provider IDs counted once by dispatch completion or recorded send date. Statement counts are separate. Category filters require provider evidence.</p>
-   {usage.map((r,i)=><div key={i} className="border-t py-2 wrap-anywhere">{r.date} · {r.template} · {r.count} · {r.category||unknown} · {r.verified?'Verified in statement':'Pending verification'} · Individual charge unavailable</div>)}
-   {!usage.length&&<p>No matching message records.</p>}
-  </details>
- </section>;
+ const periods=[...new Set(data.lines.map(period))];
+ return <section aria-label="WhatsApp billing" className="wa-panel">
+  <div className="wa-heading"><h2>WhatsApp / Meta Messaging Charges</h2><span>{period(range)} · IST</span></div>
+  <dl className="wa-stats">{stats.map(([title,value,tone])=><div className={tone} key={title}>
+   <dt>{title}</dt><dd className={value==null||value===missing?'wa-na':''}>{value??missing}</dd>
+  </div>)}</dl>
+  <dl className="wa-categories">{categories.map(type=>{
+   const rows=data.lines.filter(r=>r.category===type);
+   if(type==='Unavailable'&&!rows.length)return null;
+   return <div key={type}><dt>{type==='Unavailable'?'Category unavailable':type}</dt><dd>{money(sum(rows,'paise'))}</dd></div>
+  })}</dl>
+  <div className="wa-reconcile">
+   <span className={'wa-badge '+(data.lines.length?'verified':'pending')}>{data.lines.length?'Verified statement':'Pending verification'}</span>
+   <span>{periods.length?periods.join(', '):'No official statement in range. Unverified charges excluded.'}</span>
+   {data.latest&&<span>Last reconciliation · {time(data.latest)}</span>}
+  </div>
+  {data.partial&&<p>Select the complete billing period to include the wider statement.</p>}
+  {(data.lines.length>0||data.cash?.length>0)&&<details>
+   <summary>Statement and settlement details</summary>
+   {data.lines.map((r,i)=><div className="wa-line" key={i}>
+    <strong>{known(r.category)} · {r.kind} · {r.currency} {money(r.paise)}</strong>
+    <div>{period(r)} · Issued {day(r.sourceDate)} · Verified {time(r.verifiedAt)}</div>
+    <div>Tax ({r.taxTreatment}) {money(r.taxPaise)} · Fees {money(r.feePaise)} · Market {known(r.market)}</div>
+   </div>)}
+   {data.cash?.map((r,i)=><p key={i}>{day(r.date)} · Verified {r.kind} · {money(r.paise)} · Cash only</p>)}
+  </details>}
+  <History key={range.from+range.to} rows={data.usage} range={range}/>
+ </section>
 }

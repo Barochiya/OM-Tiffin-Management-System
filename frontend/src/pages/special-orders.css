@@ -45,6 +45,7 @@
 .so-lines tbody tr td{background:white}
 .so-lines td p{color:#13634c;font-size:12px;margin:2px 0}
 .so-paper dl div.so-total{font-size:16px;padding:9px;background:#132e53;color:white;border-radius:6px}
+.so-terms p{margin:3px 0 0;overflow-wrap:anywhere}
 .so-terms{padding:10px 14px;border-left:3px solid #d6a533;background:#fffbef;margin-top:14px}
 .so-activity{border-top:1px solid #dae4f1;margin-top:18px;padding-top:6px}
 .so-activity ol{margin:14px 8px;border-left:2px solid #deebfa;list-style:none;padding:0}

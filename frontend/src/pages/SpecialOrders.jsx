@@ -117,7 +117,8 @@ export function Paper({order,quotes,receipt,contact,report}){
           <tbody>{d.items.map((r,i)=><tr key={i}><td><strong>{r.description}</strong><div>{r.meal} · {r.pricing==="extra"?"Separate extra":r.pricing==="package"?"Package":"Individual"}</div>{r.included?.map((v,j)=><p key={j}>{v.description} / {v.quantity} {v.unit} per {r.unit} / {v.quantity*r.quantity} included</p>)}</td><td>{r.quantity}</td><td>{r.unit}</td><td>{money(amount(r.rate))}</td><td>{money(amount(r.rate)*r.quantity)}</td></tr>)}</tbody></table>
         <dl>{[["Subtotal",d.subtotal],["Delivery",amount(d.delivery)],["Other charges",amount(d.other)],["Discount",-d.deduction],[quotes?"Quotation total":"Total bill amount",d.total],...quotes?[]:[["Advance received",advance],["Additional payments",order.received-advance],["Total received",order.received],["Outstanding",order.due]]].map(([k,v])=><div className={k==="Quotation total"||k==="Total bill amount"?"so-total":""} key={k}><dt>{k}</dt><dd>{money(v)}</dd></div>)}</dl>
         {!quotes&&order.payments.map(r=><p key={r.receipt}>{r.receipt} · {r.date.replace("T"," ")} · {r.method} · {money(r.paise)}</p>)}
-        {d.terms&&<aside className="so-terms"><strong>Terms and conditions</strong><p>{d.terms}</p></aside>}<p>{d.notes}</p>
+        <section className="so-terms"><strong>Terms and conditions</strong><p>{d.terms?.trim()?d.terms:"No terms specified"}</p></section>
+        {d.notes&&<p>{d.notes}</p>}
       </>}
     </>}
   </article>;

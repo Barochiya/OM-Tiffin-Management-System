@@ -48,8 +48,27 @@ final class SpecialOrders {
             if (!$qty || $qty<1 || $qty>100000) throw new HttpError(400,'Enter a positive whole quantity.');
             $rate=self::money($row['rate']??'');
             $subtotal+=$qty*$rate;
-            $data['items'][]=['description'=>self::text($row['description']??'',500,true),'quantity'=>$qty,
+            $line=['description'=>self::text($row['description']??'',500,true),'quantity'=>$qty,
                 'unit'=>self::text($row['unit']??'',40,true),'rate'=>$rate/100];
+            if (isset($row['pricing'])) {
+                $pricing=$row['pricing'];
+                $meal=$row['meal']??'';
+                if (!in_array($pricing,['package','item','extra'],true) || !in_array($meal,['Lunch','Dinner','Special / Bulk'],true)
+                    || ($input['menuConfirmed']??false)!==true) throw new HttpError(400,'Confirm the agreed menu and pricing.');
+                $parts=$row['included']??[];
+                if (!is_array($parts) || count($parts)>40 || ($pricing==='package')!==(!empty($parts)))
+                    throw new HttpError(400,'Packages require 1 to 40 included items.');
+                $line+=compact('pricing','meal');
+                $line['included']=[];
+                foreach ($parts as $part) {
+                    $count=filter_var($part['quantity']??null,FILTER_VALIDATE_INT);
+                    if (!$count || $count<1 || $count>100000 || isset($part['rate']))
+                        throw new HttpError(400,'Included items need a positive quantity and no separate rate.');
+                    $line['included'][]=['description'=>self::text($part['description']??'',150,true),
+                        'quantity'=>$count,'unit'=>self::text($part['unit']??'',40,true)];
+                }
+            } elseif (!empty($row['included'])) throw new HttpError(400,'Choose package pricing for included items.');
+            $data['items'][]=$line;
         }
         $data['subtotal']=$subtotal;
         foreach (['delivery','other','discount'] as $key) $data[$key]=self::money($input[$key]??0)/100;
@@ -75,8 +94,19 @@ final class SpecialOrders {
             'receipt'=>in_array($receipt,array_column($order['payments'],'receipt'),true)?$receipt:null,default=>null
         };
         if (!$number) throw new HttpError(404,'Document not found.');
-        $contact=(new Documents($this->store))->settings()[1]['data']['bill']['contact']??'';
-        $bytes=(new PdfRenderer())->run(['type'=>'special-order','data'=>compact('order','kind','receipt','contact')]);
+        $bill=(new Documents($this->store))->settings()[1]['data']['bill'];
+        $contact=$bill['contact']??'';
+        $assets=$this->store->all('recoveryassets')[0]??[];
+        $images=[];
+        foreach (['signature','stamp'] as $key) {
+            $images[$key]=match($assets['sources'][$key]??'invoice') {
+                'invoice'=>$bill[$key.'Image']??'',
+                'upload'=>$assets['uploads'][$key]??'',
+                default=>''
+            };
+            if (!$images[$key]) throw new HttpError(409,'Check the authorized signature and stamp before issuing documents.');
+        }
+        $bytes=(new PdfRenderer())->run(['type'=>'special-order','data'=>compact('order','kind','receipt','contact','images')]);
         return [200,new PdfResponse($bytes,$number.'.pdf')];
     }
     public function list():array {

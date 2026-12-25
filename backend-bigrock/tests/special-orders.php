@@ -42,3 +42,28 @@ OMT\SpecialOrders::verifyTemplate($def,$def['name'],1,true);
 foreach ([['category'=>'MARKETING'],['status'=>'PENDING'],['components'=>[]]] as $override)
     denied(fn()=>OMT\SpecialOrders::verifyTemplate($override+$def,$def['name'],1,true),409);
 echo "PASS quotation lifecycle, advance, conversion, immutable receipts, partial/excess/duplicate controls, revenue and collection separation, Utility approval guard.\n";
+
+$menu=['description'=>'Lunch','quantity'=>100,'unit'=>'tiffin','rate'=>100,'meal'=>'Lunch','pricing'=>'package',
+    'included'=>array_map(fn($name,$quantity)=>compact('quantity')+['description'=>$name,'unit'=>'portion'],['Roti','Sabji','Dal','Rice'],[6,2,1,1])];
+$extra=['description'=>'Extra roti','quantity'=>20,'unit'=>'piece','rate'=>8,'meal'=>'Lunch','pricing'=>'extra'];
+$details=array_replace($details,['items'=>[$menu,$extra],'delivery'=>0,'discount'=>0]);
+denied(fn()=>$save('quote',[],['details'=>$details]),400);
+$details['menuConfirmed']=true;
+$details['items'][0]['included'][0]['rate']=8;
+denied(fn()=>$save('quote',[],['details'=>$details]),400);
+unset($details['items'][0]['included'][0]['rate']);
+$before=$days;
+$q=$save('quote',[],compact('details'));
+check($q['details']['total']===1016000 && !$q['paymentStatus'],'Package contents free');
+$q=$save('accept',$save('sent',$q));
+$zero=array_map(fn()=>['specialRevenuePaise'=>0,'specialReceiptsPaise'=>0,'paymentReceivedPaise'=>0],$days);
+$check=$zero;$orders->addToDays($check);
+check($check===$before,'Accepted quote has no accounting effect');
+$q=$pay($q,3000,'advance2');
+$check=$zero;$orders->addToDays($check);
+check(array_sum(array_column($check,'specialRevenuePaise'))===1000000 && array_sum(array_column($check,'specialReceiptsPaise'))===1300000,'Advance only');
+$i=$save('convert',$q);
+check($i['details']===$q['details'] && $i['due']===716000 && $i['payments']===$q['payments'],'Conversion preserves menu and payment');
+$check=$zero;$orders->addToDays($check);
+check(array_sum(array_column($check,'specialRevenuePaise'))===2016000 && array_sum(array_column($check,'specialReceiptsPaise'))===1300000,'Conversion recognizes once');
+echo "PASS menu and extra pricing, conversion and accounting isolation.\n";

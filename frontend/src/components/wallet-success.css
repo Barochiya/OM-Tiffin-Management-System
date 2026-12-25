@@ -1,0 +1,19 @@
+.om-credit{max-width:450px;margin:16px auto;padding:clamp(14px,4vw,30px);border-radius:24px;background:linear-gradient(#effbf6,#fff 48%);border:1px solid #cde9df;color:#123153;text-align:center;box-shadow:0 12px 28px #112f5310;font-size:14px;overflow-wrap:anywhere}
+.om-credit .om-brand{display:flex;gap:10px;align-items:center;justify-content:center;letter-spacing:.09em;font-size:12px;font-weight:800}
+.om-credit img{width:44px;height:44px;object-fit:contain}
+.om-credit svg{width:94px;margin:20px auto 12px;display:block}
+.om-credit h2{font-size:21px;font-weight:750}
+.om-credit strong{display:block;color:#07674c;font-size:clamp(26px,5vw,36px);letter-spacing:-.035em}
+.om-credit dl{font-size:13px;background:#f4f7fb;padding:12px;border-radius:14px;margin:18px 0}
+.om-credit dl div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:5px}
+.om-credit dd{font-weight:700}
+.om-credit button,.om-credit a{padding:10px;color:#174f98;font-weight:600}
+.om-credit a{text-decoration:underline}
+.om-credit button:disabled{opacity:.5}
+.om-credit button.om-return{margin:14px 0 3px;display:block;width:100%;color:white;background:#113969;border-radius:12px;padding:13px}
+@media(prefers-reduced-motion:no-preference){
+.om-credit.celebrate svg{animation:om-pop .62s ease-out}
+.om-credit.celebrate path{stroke-dasharray:60;animation:om-draw .48s .14s both}
+@keyframes om-pop{0%{transform:scale(.58);opacity:0}65%{transform:scale(1.08)}100%{transform:scale(1)}}
+@keyframes om-draw{from{stroke-dashoffset:60}to{stroke-dashoffset:0}}
+}

@@ -61,7 +61,7 @@ export default function PublicWebsiteLayout() {
     return () => observer.disconnect();
   }, [settings.websiteEnabled]);
   const closeMobileMenu = () => setMobileMenuOpen(false);
-  const menuPanel = useOverlayFocus(mobileMenuOpen && (settings.websiteEnabled || isPolicyPage), closeMobileMenu, "(min-width: 768px)");
+  const menuPanel = useOverlayFocus(mobileMenuOpen && (settings.websiteEnabled || isPolicyPage), closeMobileMenu, "(min-width: 68rem)");
 
   if (!settings.websiteEnabled && !isPolicyPage) {
     return (
@@ -91,13 +91,13 @@ export default function PublicWebsiteLayout() {
     );
   }
   return (
-    <div className="om-website-shell min-h-screen bg-white text-slate-800" style={{ paddingTop: headerHeight }}>
-      <header ref={headerRef} className="fixed inset-x-0 top-0 z-50 border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
+    <div className="om-website-shell min-h-screen bg-white text-slate-800" style={{ "--website-header-height": headerHeight + "px", paddingTop: headerHeight }}>
+      <header ref={headerRef} className="fixed inset-x-0 top-0 z-50 border-b border-slate-200/80 bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 whitespace-nowrap px-4 py-3 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className="order-first inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-md transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 active:scale-95 md:hidden"
+            className="order-first inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-md transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 active:scale-95 min-[68rem]:hidden"
             aria-label="Open website menu"
             aria-expanded={mobileMenuOpen}
           >
@@ -109,7 +109,7 @@ export default function PublicWebsiteLayout() {
           </button>
           <Link
             to="/"
-            className="order-last flex items-center gap-3 md:order-none"
+            className="order-last flex shrink-0 items-center gap-3 min-[68rem]:order-none"
           >
             <img
               src={logo}
@@ -126,7 +126,7 @@ export default function PublicWebsiteLayout() {
               </div>
             </div>
           </Link>
-          <nav className="hidden items-center gap-7 md:flex">
+          <nav className="hidden shrink-0 items-center gap-7 min-[68rem]:flex">
             <Link
               to="/"
               className="text-sm font-semibold text-slate-700 hover:text-blue-600"
@@ -170,7 +170,7 @@ export default function PublicWebsiteLayout() {
               </Link>
             )}
           </nav>
-          <div className="hidden items-center gap-3 md:flex">
+          <div className="hidden shrink-0 items-center gap-3 min-[68rem]:flex">
             {settings.onlineOrdersEnabled && (
               <Link
                 to="/cart"
@@ -199,7 +199,7 @@ export default function PublicWebsiteLayout() {
         </div>
       </header>
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-[100] md:hidden">
+        <div className="fixed inset-0 z-[100] min-[68rem]:hidden">
           <button
             type="button"
             aria-label="Close website menu"

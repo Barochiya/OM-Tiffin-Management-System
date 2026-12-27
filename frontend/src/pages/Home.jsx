@@ -130,6 +130,32 @@ function HomeContent() {
     observer.observe(section);
     return () => observer.disconnect();
   }, [settings.testimonialsEnabled]);
+  // The browser can resolve a fragment before the lazy home route mounts.
+  // Keep it aligned across menu/image reflow only until the visitor interacts.
+  useEffect(() => {
+    let observer;
+    const stop = () => observer?.disconnect();
+    const align = () => {
+      stop();
+      const id = window.location.hash.slice(1);
+      if (!id) return;
+      const target = document.getElementById(id === "reviews" ? "testimonials" : id);
+      if (!target?.matches(".om-website-shell main section")) return;
+      const position = () => target.scrollIntoView({ block: "start", behavior: "instant" });
+      position();
+      observer = new ResizeObserver(position);
+      observer.observe(target.closest("main"));
+    };
+    align();
+    window.addEventListener("hashchange", align);
+    const interactions = ["wheel", "touchstart", "pointerdown", "keydown"];
+    interactions.forEach(type => window.addEventListener(type, stop, { passive: true }));
+    return () => {
+      stop();
+      window.removeEventListener("hashchange", align);
+      interactions.forEach(type => window.removeEventListener(type, stop));
+    };
+  }, []);
   const [filters,setFilters] = useState({page:1});
   const [summary,setSummary] = useState(null);
   const [reviewError,setReviewError] = useState(false);

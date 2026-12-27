@@ -1,3 +1,4 @@
+import ScreenBoundary from "../components/ScreenBoundary";
 import { Suspense } from "react";
 import PageLoading from "../components/PageLoading";
 ﻿import { useEffect, useRef, useState } from "react";
@@ -321,7 +322,7 @@ export default function PublicWebsiteLayout() {
         </div>
       )}
       <main>
-        <Suspense fallback={<PageLoading />}><Outlet context={settings} /></Suspense>
+        <ScreenBoundary><Suspense fallback={<PageLoading />}><Outlet context={settings} /></Suspense></ScreenBoundary>
       </main>
       <nav aria-label="Website policies" className="border-t border-slate-800 bg-slate-950 px-5 py-5 text-sm text-slate-200">
         <ul className="mx-auto flex max-w-7xl flex-wrap justify-center gap-x-6 gap-y-3">

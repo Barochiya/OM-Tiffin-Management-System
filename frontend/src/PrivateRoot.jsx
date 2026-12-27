@@ -1,3 +1,4 @@
+import ScreenBoundary from "./components/ScreenBoundary";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
@@ -13,7 +14,7 @@ const application = (
   <BrowserRouter>
     <SearchMetadata />
     <VisitorTracker />
-    <CartProvider><App /></CartProvider>
+    <CartProvider><ScreenBoundary><App /></ScreenBoundary></CartProvider>
     <NotificationCenter />
   </BrowserRouter>
 );

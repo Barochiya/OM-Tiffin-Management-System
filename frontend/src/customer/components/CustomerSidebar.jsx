@@ -8,6 +8,7 @@ const groups = [
   { title: "Service", links: [
     ["Dashboard", "/customer/dashboard", House],
     ["Tiffin plan", "/customer/tiffin-plan", Utensils],
+    ["My reviews", "/customer/reviews", ClipboardList],
     ["Announcements", "/customer/announcements", Bell],
   ] },
   { title: "Payments", links: [

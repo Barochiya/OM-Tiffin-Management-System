@@ -64,6 +64,20 @@ class Store {
         $q->execute([$table]);
         while ($row=$q->fetch(\PDO::FETCH_ASSOC)) yield $row;
     }
+    /** Ordered, approved rows only. Never load moderation history into public responses. */
+    public function publishedReviews(bool $highest):iterable {
+        if (!isset($this->pdo) || $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)!=='mysql') {
+            yield from sorted($this->find('websitereviews',fn($r)=>($r['status']??'')==='Approved'),
+                ($highest?['rating'=>-1]:[])+['createdAt'=>-1,'_id'=>1]);
+            return;
+        }
+        $order=$highest?"JSON_EXTRACT(document,'$.rating')+0 DESC,":'';
+        $q=$this->pdo->query("SELECT JSON_REMOVE(document,'$.history','$.invitation') FROM omt_documents
+            WHERE collection_name='websitereviews' AND JSON_UNQUOTE(JSON_EXTRACT(document,'$.status'))='Approved'
+            ORDER BY $order JSON_UNQUOTE(JSON_EXTRACT(document,'$.createdAt')) DESC,id");
+        while (($row=$q->fetchColumn())!==false) yield json_decode($row,true,32,JSON_THROW_ON_ERROR);
+    }
+
     public function all(string $collection): array {
         $q=$this->pdo->prepare('SELECT document FROM omt_documents WHERE collection_name=? ORDER BY id');$q->execute([$collection]);
         return array_map(fn($row)=>json_decode($row,true,512,JSON_THROW_ON_ERROR),$q->fetchAll(\PDO::FETCH_COLUMN));

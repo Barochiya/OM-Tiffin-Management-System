@@ -262,11 +262,13 @@ final class Router {
         $this->route('POST','/website-menu','admin',fn($p,$q,$b,$u)=>is_array($b['items']??null)?$c->saveMenuBatch($b['items'],$u['_id']):$c->saveMenu($b,null,$u['_id']));
         $this->route('PUT','/website-menu/:id','admin',fn($p,$q,$b,$u)=>$c->saveMenu($b,$p['id'],$u['_id']));
         $this->route('DELETE','/website-menu/:id','admin',fn($p,$q,$b,$u)=>$c->deleteMenu($p['id'],$b,$u['_id']));
-        $this->route('GET','/website-reviews/public','public',fn()=>$c->reviews(true));
+        $this->route('GET','/website-reviews/public','public',fn($p,$q)=>$c->withSnapshot(ReviewSnapshot::read())->reviews(true,$q));
         $this->route('POST','/website-reviews/public','public',fn()=>throw new HttpError(403,'A personal review invitation link is required.'));
-        $this->route('GET','/website-reviews','admin',fn()=>$c->reviews(false));
-        $this->route('PUT','/website-reviews/:id','admin',fn($p,$q,$b)=>$c->saveReview($b,$p['id']));
-        $this->route('DELETE','/website-reviews/:id','admin',fn($p)=>$c->remove('websitereviews',$p['id'],'Review'));
+        $this->route('GET','/website-reviews','admin',fn()=>$c->withSnapshot(ReviewSnapshot::read())->reviews(false));
+        $this->route('PUT','/website-reviews/:id','admin',fn($p,$q,$b,$user)=>$c->moderate($p['id'],$b,$user['_id']));
+        $this->route('DELETE','/website-reviews/:id','admin',fn($p,$q,$b,$user)=>$c->moderate($p['id'],['status'=>'Hidden'],$user['_id']));
+        $this->route('GET','/customer-portal/reviews','customer',fn($p,$q,$b,$user)=>$c->withSnapshot(ReviewSnapshot::read())->ownReviews($user['customer']));
+        $this->route('PUT','/customer-portal/reviews','customer',fn($p,$q,$b,$user)=>$c->withSnapshot(ReviewSnapshot::read())->customerReview($user['customer'],$b));
         $checkout=new WebsiteCheckout($store);
         $fulfillment=new WebsiteFulfillment($store,$settings);
         $guest=new WebsiteGuest($store,$settings,$razorpayWallet,$checkout,$fulfillment);

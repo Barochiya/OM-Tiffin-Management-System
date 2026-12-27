@@ -1,3 +1,4 @@
+import ScreenBoundary from "../components/ScreenBoundary";
 import { Suspense } from "react";
 import PageLoading from "../components/PageLoading";
 import { Outlet } from "react-router-dom";
@@ -12,7 +13,7 @@ const CustomerLayout = () => {
     <div className="om-customer-shell min-h-screen bg-slate-50 text-slate-800">
       <CustomerSidebar />
       <div className="cp-content">
-        <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
+        <ScreenBoundary><Suspense fallback={<PageLoading />}><Outlet /></Suspense></ScreenBoundary>
       </div>
     </div>
   );

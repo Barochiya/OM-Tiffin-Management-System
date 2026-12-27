@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from "react";
 import { BadgeCheck, Check, Clock3, MessageSquareText, Search, Star, Utensils, UsersRound } from "lucide-react";
 import "../styles/reviews.css";
 
@@ -81,6 +82,33 @@ export function Reply({ text }) {
   return text && <div className="rv-reply"><b>OM Tiffin Service</b><p>{text}</p></div>;
 }
 
+function ReviewText({ text }) {
+  const id = useId();
+  const paragraph = useRef(null);
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+
+  useEffect(() => {
+    const node = paragraph.current;
+    const measure = () => {
+      const limit = 4 * parseFloat(getComputedStyle(node).lineHeight);
+      if (node.clientWidth) setLong(node.scrollHeight > limit + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text]);
+
+  return <div className="rv-copy">
+    <p id={id} ref={paragraph} className={expanded ? "rv-text" : "rv-text rv-preview"}>{text}</p>
+    {(long || expanded) && <button type="button" className="rv-toggle"
+      aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? "Read Less" : "Read More"}
+    </button>}
+  </div>;
+}
+
 export function ReviewCard({ review:r, children }) {
   return <article className="rv-card">
     <div className="rv-author">
@@ -92,9 +120,9 @@ export function ReviewCard({ review:r, children }) {
     <div className="rv-meta"><Stars value={r.rating}/><span>{r.meal || "Service"}</span>
       {r.createdAt && <time>{new Date(r.createdAt).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"})}</time>}
     </div>
-    <p className="rv-text">{r.reviewText}</p>
+    <ReviewText key={r.reviewText} text={r.reviewText}/>
     {r.counts ? <MealTotals counts={r.counts}/> : r.total>0 && <div className="rv-total"><Utensils size={15}/>Lifetime tiffins recorded <b>{r.total}</b></div>}
     <Reply text={r.reply}/>
-    {children}
+    {children && <div className="rv-moderation">{children}</div>}
   </article>;
 }

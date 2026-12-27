@@ -60,6 +60,9 @@ export default function PublicWebsiteLayout() {
     observer.observe(header);
     return () => observer.disconnect();
   }, [settings.websiteEnabled]);
+  const closeMobileMenu = () => setMobileMenuOpen(false);
+  const menuPanel = useOverlayFocus(mobileMenuOpen && (settings.websiteEnabled || isPolicyPage), closeMobileMenu, "(min-width: 768px)");
+
   if (!settings.websiteEnabled && !isPolicyPage) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
@@ -87,8 +90,6 @@ export default function PublicWebsiteLayout() {
       </div>
     );
   }
-  const closeMobileMenu = () => setMobileMenuOpen(false);
-  const menuPanel = useOverlayFocus(mobileMenuOpen, closeMobileMenu, "(min-width: 768px)");
   return (
     <div className="om-website-shell min-h-screen bg-white text-slate-800" style={{ paddingTop: headerHeight }}>
       <header ref={headerRef} className="fixed inset-x-0 top-0 z-50 border-b border-slate-200/80 bg-white/95 backdrop-blur">

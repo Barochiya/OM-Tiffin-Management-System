@@ -212,10 +212,10 @@ final class SpecialOrders {
         }
         return $details;
     }
-    public function save(array $body,string $actor):array {
+    public function save(array $body,string $actor,?\stdClass $paymentEvent=null):array {
         $token=self::text($body['requestId']??'',70,true);
         if (!preg_match('/^[a-zA-Z0-9-]{16,70}$/D',$token)) throw new HttpError(400,'Missing request identity.');
-        return $this->store->operation(hash('sha256','special:'.$actor.':'.$token),hash('sha256',serialize($body)),function()use($body,$actor){
+        return $this->store->operation(hash('sha256','special:'.$actor.':'.$token),hash('sha256',serialize($body)),function()use($body,$actor,$paymentEvent){
             $action=$body['action']??'';
             $now=gmdate(DATE_ATOM);
             $new=in_array($action,['quote','bill'],true);
@@ -264,6 +264,7 @@ final class SpecialOrders {
                 $order['payments'][]=$payment;
                 $order['history'][]=['action'=>'payment','at'=>$now,'actor'=>$actor];
             }
+            if ($paymentEvent && ($action==='payment'||($action==='bill'&&isset($payment)))) $paymentEvent->created=true;
             $order['revision']++;
             $order['history'][]=['action'=>$action,'at'=>$now,'actor'=>$actor];
             return success(self::view($this->store->put(self::TABLE,$order,$new)));

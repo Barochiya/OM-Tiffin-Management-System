@@ -106,7 +106,12 @@ final class OutboxWorker {
                 }
                 if (($payload['kind']??null)==='announcement') {
                     $row=$this->store->get('announcementdeliveries',$payload['documentId']);
-                    if (isset($row['announcementBatch'])) {
+                    if (isset($payload['campaignDigest']) && (empty($row['marketingCampaign']) ||
+                        empty($row['announcementBatch']) || ($row['status']??'')!=='pending' ||
+                        ($row['templateName']??'')!==$payload['templateName'] ||
+                        ($row['customerIds']??[])!==[$row['customer']??null])) {
+                        $eligible=false;
+                    } elseif (isset($row['announcementBatch'])) {
                         require_once __DIR__.'/router.php';
                         $eligible=false;
                         foreach ($row['customerIds'] as $id) {
@@ -304,7 +309,16 @@ final class WhatsAppTransport {
         if(!$token||!preg_match('/^\d+$/D',$phoneId)||!preg_match('/^v\d+\.\d+$/D',$version))throw new \RuntimeException('WhatsApp configuration unavailable');
         $phone=preg_replace('/\D/','',(string)($payload['to']??''));if(strlen($phone)===10)$phone='91'.$phone;
         if(strlen($phone)<11||strlen($phone)>15)throw new \InvalidArgumentException('Invalid notification recipient');
-        if(($payload['kind']??null)==='document-template'){
+        $campaign=isset($payload['campaignDigest']);
+        if ($campaign) {
+            $current=Announcements::campaignOptions([$this->announcementDefinition($payload['templateName'])])[0]??null;
+            if (!$current || $current['header']!==($payload['campaignMedia']??'TEXT') ||
+                !hash_equals($payload['campaignDigest'],Announcements::templateDigest($current)))
+                return ['status'=>'failed','error'=>'Marketing approval or template changed. Review before creating another campaign.'];
+        }
+        if(($payload['kind']??null)==='document-template'||($campaign && isset($payload['campaignMedia']))){
+            $format=strtolower($payload['campaignMedia']??'DOCUMENT');
+            $mime=$payload['mediaMime']??'application/pdf';
             $name=$payload['templateName']??'';
             if (str_starts_with($name,'om_manual_')) {
                 try {
@@ -318,11 +332,13 @@ final class WhatsAppTransport {
             $base=realpath(getenv('OMTIFFIN_UPLOADS')?:'/home1/maapn1f6/omtiffin-private/private/uploads');$file=realpath($payload['attachment']['path']??'');
             if(!$base||!$file||dirname($file)!==$base||filesize($file)>10*1024*1024||!hash_equals($payload['attachment']['sha256']??'',hash_file('sha256',$file)))throw new \RuntimeException('Private document integrity check failed');
             $upload=curl_init('https://graph.facebook.com/'.$version.'/'.$phoneId.'/media');
-            curl_setopt_array($upload,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>60,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token],CURLOPT_POSTFIELDS=>['messaging_product'=>'whatsapp','type'=>'application/pdf','file'=>new \CURLFile($file,'application/pdf',$payload['filename'])]]);
+            curl_setopt_array($upload,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>60,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token],CURLOPT_POSTFIELDS=>['messaging_product'=>'whatsapp','type'=>$mime,'file'=>new \CURLFile($file,$mime,$payload['filename'])]]);
             $raw=curl_exec($upload);$http=(int)curl_getinfo($upload,CURLINFO_RESPONSE_CODE);$failed=curl_errno($upload)!==0;curl_close($upload);$uploaded=is_string($raw)?json_decode($raw,true):null;
-            if($failed)return ['status'=>'unknown','error'=>'PDF upload acknowledgement uncertain; check provider logs before resending.'];
-            if($http<200||$http>=300||empty($uploaded['id']))return ['status'=>'failed','error'=>'WhatsApp PDF upload failed.'];
-            array_unshift($payload['components'],['type'=>'header','parameters'=>[['type'=>'document','document'=>['id'=>$uploaded['id'],'filename'=>$payload['filename']]]]]);
+            if($failed)return ['status'=>'unknown','error'=>'Media upload acknowledgement uncertain; check provider logs before resending.'];
+            if($http<200||$http>=300||empty($uploaded['id']))return ['status'=>'failed','error'=>'WhatsApp Media upload failed.'];
+            $media=['id'=>$uploaded['id']];
+            if ($format==='document') $media['filename']=$payload['filename'];
+            array_unshift($payload['components'],['type'=>'header','parameters'=>[['type'=>$format,$format=>$media]]]);
         }
         if(($payload['kind']??null)==='wallet-qr'){
             $bytes=$payload['imageBytes']??'';

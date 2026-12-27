@@ -144,15 +144,54 @@ final class Announcements {
         }
         return $result;
     }
+    private const MEDIA_HEADERS=[
+        'om_tiffin_seasonal_poster'=>'IMAGE',
+        'om_tiffin_seasonal_menu_pdf'=>'DOCUMENT',
+        'om_tiffin_seasonal_video'=>'VIDEO'
+    ];
+    public static function mediaInfo(string $bytes,string $header):array {
+        if ($bytes==='' || strlen($bytes)>5242880 || stripos($bytes,'<?php')!==false)
+            throw new HttpError(400,'Choose a valid campaign file up to 5 MB.');
+        if (!class_exists(\finfo::class)) throw new HttpError(503,'Media validation unavailable.');
+        $mime=(new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        $extension=null;
+        if ($header==='DOCUMENT' && $mime==='application/pdf' && str_starts_with($bytes,'%PDF-')
+            && str_ends_with(rtrim($bytes),'%%EOF') && str_contains($bytes,'startxref')
+            && !preg_match('~/(?:JS|JavaScript|OpenAction|AA|Launch|EmbeddedFile|RichMedia|XFA|Encrypt|ObjStm)\b|/[a-z]*#[0-9a-f]{2}~i',$bytes))
+            $extension='pdf';
+        if ($header==='IMAGE' && in_array($mime,['image/jpeg','image/png'],true)) {
+            $size=@getimagesizefromstring($bytes);
+            if ($size && $size['mime']===$mime && $size[0]*$size[1]<=24000000) {
+                if ($mime==='image/png' && str_ends_with($bytes,"IEND\xae\x42\x60\x82")) $extension='png';
+                if ($mime==='image/jpeg' && str_ends_with($bytes,"\xff\xd9")) $extension='jpg';
+            }
+        }
+        if ($header==='VIDEO' && $mime==='video/mp4' && substr($bytes,4,4)==='ftyp' && str_contains($bytes,'avc1')
+            && str_contains($bytes,'moov') && str_contains($bytes,'mdat') && str_contains($bytes,'vide')) $extension='mp4';
+        if (!$extension) throw new HttpError(400,'Use a matching JPEG, PNG, plain PDF or H.264 MP4.');
+        return compact('mime','extension')+['hash'=>hash('sha256',$bytes)];
+    }
+    public static function templateDigest(array $template):string {
+        return hash('sha256',json_encode([$template['name'],$template['language'],$template['category'],
+            $template['header'],$template['body'],$template['footer']],JSON_THROW_ON_ERROR));
+    }
     public function campaign(array $request,string $actor,bool $send):array {
         $name=$request['template']??'';
         $allowed=['om_tiffin_general_announcement'=>2,'om_tiffin_custom_announcement'=>2,
             'om_tiffin_todays_menu'=>4,'om_tiffin_festival_wishes'=>2,'om_tiffin_holiday_notice'=>4];
+        $allowed+=array_fill_keys(array_keys(self::MEDIA_HEADERS),2);
         if (!is_string($name)||!isset($allowed[$name])||!$this->lookup||isset($request['attachment']))
-            throw new HttpError(400,'Choose a supported Marketing text template.');
+            throw new HttpError(400,'Choose a supported Marketing template.');
         $template=self::campaignOptions([($this->lookup)($name)])[0]??null;
-        if (!$template||$template['name']!==$name||$template['header']!=='TEXT'||$template['language']!=='en_GB'||$template['variables']!==$allowed[$name])
+        if (!$template||$template['name']!==$name||$template['header']!==(self::MEDIA_HEADERS[$name]??'TEXT')||$template['language']!=='en_GB'||$template['variables']!==$allowed[$name])
             throw new HttpError(409,'Template unavailable or changed.');
+        $bytes=$media=null;
+        if ($template['header']!=='TEXT') {
+            $encoded=$request['media']??null;
+            if (!is_string($encoded)||strlen($encoded)>6990508||($bytes=base64_decode($encoded,true))===false||base64_encode($bytes)!==$encoded)
+                throw new HttpError(400,'Choose a valid media file.');
+            $media=self::mediaInfo($bytes,$template['header']);
+        } elseif (isset($request['media'])) throw new HttpError(400,'Text templates do not accept media.');
         $title=$request['name']??'';
         $values=$request['values']??null;
         if (!is_string($title)||!trim($title)||mb_strlen($title)>100||!is_array($values)||!array_is_list($values)||count($values)!==$allowed[$name]-1)
@@ -169,7 +208,7 @@ final class Announcements {
         $groups=$this->campaignAudience($request,true);
         if (!$groups||count($groups)>1000) throw new HttpError(409,'Select between 1 and 1,000 eligible customers.');
         $audience=$request['audience'];
-        $draft=compact('template','title','values','due');
+        $draft=compact('template','title','values','due','media');
         $messages=[];
         foreach ($groups as $id=>$item) {
             $params=[AnnouncementParts::parameter($item['name']),...$values];
@@ -188,14 +227,19 @@ final class Announcements {
             throw new HttpError(400,'Review and confirm the recipients first.');
         [, $nonce,$expiry,$signature]=$m;
         return $this->store->operation(hash('sha256','campaign:'.$actor.':'.$nonce),hash('sha256',serialize([$draft,$token,$audience,$groups])),
-            function()use($request,$actor,$nonce,$expiry,$signature,$audience,$draft,$groups,$name,$title,$messages,$due){
+            function()use($request,$actor,$nonce,$expiry,$signature,$audience,$draft,$groups,$name,$title,$messages,$due,$bytes){
                 if ($expiry<time()||($due!==null&&$due<=time())||$groups!==$this->campaignAudience($request,true)
                     ||!hash_equals($this->previewSignature($nonce,(int)$expiry,$actor,$audience,$draft,$groups),$signature))
                     throw new HttpError(409,'Preview expired or changed. Check recipients again.');
+                $attachment=$bytes===null?null:(new DocumentNotifications($this->store,new Documents($this->store)))
+                    ->storeCampaignMedia($bytes,$draft['template']['header']);
                 foreach ($groups as $id=>$person) {
                     [$params,$message]=$messages[$id];
                     $template=['templateName'=>$name,'languageCode'=>'en_GB','components'=>[['type'=>'body',
                         'parameters'=>array_map(fn($text)=>['type'=>'text','text'=>$text],$params)]]];
+                    $template['campaignDigest']=self::templateDigest($draft['template']);
+                    if ($attachment) $template+=['attachment'=>$attachment,'campaignMedia'=>$draft['template']['header'],
+                        'filename'=>'OM-Tiffin-Menu.'.$draft['media']['extension'],'mediaMime'=>$draft['media']['mime']];
                     if ($due!==null) $template['campaignDue']=$due;
                     $this->enqueue(['_id'=>$id,'phone'=>$person['phone'],'customerName'=>$person['name']],$template,$title,$message,[
                         'customerIds'=>[$id],'marketingCampaign'=>true,'serviceAudience'=>true,'announcementBatch'=>$nonce,'audience'=>$audience,

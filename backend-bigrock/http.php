@@ -31,6 +31,7 @@ final class HttpApplication {
             if($raw!==''){
                 $type=strtolower(trim(explode(';',$headers['content-type']??'')[0]));
                 $limit=str_starts_with($path,'/api/document-design')?1200*1024:100*1024;
+                if ($method==='POST' && $type==='application/json' && in_array($path,['/api/announcements/campaign-preview','/api/announcements/campaign-confirm'],true)) $limit=7*1024*1024;
                 if (in_array($path,['/api/announcements/preview','/api/announcements/send'],true)) $limit=10*1024*1024;
                 if ($method==='POST' && preg_match('~^/api/expenses/[a-f0-9]{24}/receipts$~D',$path) && $type==='application/json') $limit=3*1024*1024;
                 if (in_array($method,['POST','PUT'],true)&&preg_match('~^/api/website-menu(?:/[a-f0-9]{24})?$~D',$path)) $limit=256*1024;

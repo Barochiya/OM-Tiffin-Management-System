@@ -97,3 +97,12 @@ foreach ([
 }
 denied(fn()=>OMT\SpecialOrders::paymentMessage($final,$stored['payments'][0]),409);
 echo "PASS four payment scenarios, invoice vs receipt, seven positional values and blocked unapproved or altered definitions.\n";
+
+$event=(object)['created'=>false];
+$rows[0]['description']='Event scope fixture';
+$newBill=$bill($rows,41775,['payment'=>['notify'=>true,'reference'=>'once-only']+$payment],$fields);
+$first=$service->save($newBill,'fixture',$event);
+check($event->created,'First notification can be considered only after commit');
+$retry=(object)['created'=>false];
+check($first===$service->save($newBill,'fixture',$retry)&&!$retry->created,'Idempotent replay cannot trigger a historical receipt');
+echo "PASS payment replay cannot trigger delivery after later template approval.\n";

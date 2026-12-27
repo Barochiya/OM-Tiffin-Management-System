@@ -212,7 +212,7 @@ final class Router {
         $this->route('POST','/special-orders/notify','admin',fn($p,$q,$b,$user)=>$special->notify($b,$user['_id'],new WhatsAppTransport($settings)));
         $this->route('GET','/special-orders/:id/pdf','admin',fn($p,$q)=>$special->pdf($p['id'],$q['kind']??'',$q['receipt']??''));
         $this->route('GET','/special-orders','admin',fn()=>$special->list());
-        $this->route('POST','/special-orders','admin',fn($p,$q,$b,$user)=>$special->save($b,$user['_id']));
+        $this->route('POST','/special-orders','admin',fn($p,$q,$b,$user,$context)=>$special->save($b,$user['_id'],$context['paymentEvent']));
         $inbox=new Inbox($store);
         $this->route('GET','/whatsapp-inbox/payment-reviews','admin',fn()=>$inbox->messages(false,false,true));
         $this->route('GET','/whatsapp-inbox/unread','admin',fn()=>$inbox->messages(false,true));
@@ -372,6 +372,8 @@ final class Router {
             if($route['access']==='customer-first-login')$user=requireCustomer($this->store,false,$this->settings,$token??'');
             if($route['access']==='visitor'&&$token){try{$user=requireCustomer($this->store,true,$this->settings,$token);}catch(HttpError){$user=null;}}
             if(!in_array($method,['GET','HEAD','OPTIONS'],true)&&!in_array($path,['/admin/login','/document-design/preview','/visitor-analytics/track'],true)&&empty($this->settings['migration']['writesEnabled']))throw new HttpError(503,'Migration staging is read-only. Please use the current service.');
+            // This flag is request-local and never included in either idempotency response.
+            if ($route['path']==='/special-orders' && $method==='POST') $context['paymentEvent']=(object)['created'=>false];
             $call=fn()=>($route['handler'])($params,$query,$body,$user,$context);
             if($idempotency!==null&&!in_array($method,['GET','HEAD','OPTIONS'],true)){
                 if(!preg_match('/^[A-Za-z0-9._:-]{16,100}$/D',$idempotency))throw new HttpError(400,'Invalid idempotency key.');
@@ -387,7 +389,7 @@ final class Router {
                 $result=$this->store->operation($key,hash('sha256',serialize([$query,$body])),$call);
             } else $result=$call();
             if ($method==='POST' && $route['path']==='/special-orders' && in_array($body['action']??'',['bill','payment'],true)
-                && ($body['payment']['notify']??false)===true) {
+                && $context['paymentEvent']->created && ($body['payment']['notify']??false)===true) {
                 $special=new SpecialOrders($this->store);
                 return $special->afterPayment($result,$user['_id'],fn($request)=>
                     $special->notify($request,$user['_id'],new WhatsAppTransport($this->settings),true));

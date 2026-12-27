@@ -7,6 +7,16 @@ const types={TEXT:"Text",IMAGE:"Photo or poster",DOCUMENT:"PDF document",VIDEO:"
 const formats={IMAGE:["image/jpeg","image/png"],DOCUMENT:["application/pdf"],VIDEO:["video/mp4"]};
 const groups={active:"All eligible customers",lunch:"Lunch customers",dinner:"Dinner customers",custom:"Selected customers"};
 
+const mediaNames={IMAGE:"om_tiffin_seasonal_poster",DOCUMENT:"om_tiffin_seasonal_menu_pdf",VIDEO:"om_tiffin_seasonal_video"};
+function readMedia(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result.split(",")[1]);
+    reader.onerror=reader.onabort=()=>reject(new Error("Cannot read the selected file"));
+    reader.readAsDataURL(file);
+  });
+}
+
 function usePreviewData(path,payload,delay=0){
   const [attempt,retry]=useState(0),[state,set]=useState({});
   const key=JSON.stringify([path,payload,attempt]);
@@ -31,16 +41,17 @@ export default function CampaignDesk(){
   const [audience,choose]=useState({audience:"active",selectedIds:[]}),[later,plan]=useState(false),[date,schedule]=useState("");
   const [file,attach]=useState(null),[review,open]=useState(null),[query,search]=useState("");
   const catalog=usePreviewData("/announcements/templates"),people=usePreviewData("/announcements/campaign-audience",audience,250);
-  const options=catalog.data?.templates.filter(t=>t.header===kind)||[];
+  const options=catalog.data?.templates.filter(t=>t.header===kind && t.language==="en_GB" &&
+    (kind==="TEXT"||t.name===mediaNames[kind]&&t.variables===2))||[];
   const template=options.find(t=>t.name+"/"+t.language===selected);
   const validFile=file&&formats[kind]?.includes(file.type)&&file.size>0&&file.size<=5*1024*1024;
   const [image,preview]=useState("");
   useEffect(()=>{
-    const url=kind==="IMAGE"&&validFile?URL.createObjectURL(file):"";
+    const url=validFile?URL.createObjectURL(file):"";
     preview(url);
     return ()=>{if(url)URL.revokeObjectURL(url)};
   },[file,validFile,kind]);
-  const customerFirst=kind==="TEXT"&&template?.language==="en_GB"&&["om_tiffin_general_announcement","om_tiffin_custom_announcement","om_tiffin_todays_menu","om_tiffin_festival_wishes","om_tiffin_holiday_notice"].includes(template?.name);
+  const customerFirst=template?.language==="en_GB"&&(kind==="TEXT"?["om_tiffin_general_announcement","om_tiffin_custom_announcement","om_tiffin_todays_menu","om_tiffin_festival_wishes","om_tiffin_holiday_notice"].includes(template?.name):template.name===mediaNames[kind]&&template.variables===2);
   const offset=customerFirst?1:0;
   const message=template?.body.replace(/\{\{(\d+)\}\}/g,(match,i)=>customerFirst&&i==="1"?"[Customer name]":values[i-1-offset]?.trim()||match);
   const ready=!!(name.trim()&&template&&Array.from({length:template.variables-offset},(_,i)=>values[i]?.trim()).every(Boolean)
@@ -52,6 +63,7 @@ export default function CampaignDesk(){
     if(!customerFirst)return open({local:true});
     wait(true);report("");
     try{
+      if(kind!=="TEXT")draft.media=await readMedia(file);
       if(!review){
         const {data}=await api.post("/announcements/campaign-preview",draft,{timeout:15000});
         open(data.data);confirm(false);
@@ -80,8 +92,8 @@ export default function CampaignDesk(){
           {catalog.data.limited&&<p>Showing compatible templates from the first 100 results.</p>}
           {!options.length&&<p>No compatible approved Marketing template found for this format.</p>}</>}
         {template&&<><span className="mc-badge"><ShieldCheck size={16}/>Approved · Marketing · {template.language}</span>
-          {Array.from({length:template.variables-offset},(_,i)=><label key={i}>Variable {i+1+offset}<input maxLength={200} value={values[i]||""} onChange={e=>{const next=[...values];next[i]=e.target.value;fill(next)}}/></label>)}</>}
-        {kind!=="TEXT"&&<label>Local preview · up to 5 MB<input key={kind} type="file" accept={formats[kind].join(",")} onChange={e=>attach(e.target.files[0])}/>
+          {Array.from({length:template.variables-offset},(_,i)=><label key={i}>{kind!=="TEXT"&&customerFirst?"Seasonal menu or offer":"Variable "+(i+1+offset)}<input maxLength={200} value={values[i]||""} onChange={e=>{const next=[...values];next[i]=e.target.value;fill(next)}}/></label>)}</>}
+        {kind!=="TEXT"&&<label>Campaign file · up to 5 MB<input key={kind} type="file" accept={formats[kind].join(",")} onChange={e=>attach(e.target.files[0])}/>
           {file&&!validFile&&<strong role="alert">Check file size and format.</strong>}</label>}
       </section>
       <section>
@@ -105,15 +117,16 @@ export default function CampaignDesk(){
     <aside><section>
       <h2>WhatsApp preview</h2>
       <div className="mc-preview"><strong>OM Tiffin Service</strong>
-        {image?<img src={image} alt="Selected campaign"/>:validFile&&<p>{file.name}</p>}
+        {!validFile?null:image&&kind==="VIDEO"?<video controls muted playsInline style={{width:"100%"}} src={image+"#t=0.5"} aria-label="Selected campaign video"/>:image&&kind==="DOCUMENT"?<a href={image} target="_blank" rel="noopener noreferrer">Review PDF ({file.name})</a>:image?<img src={image} alt="Selected campaign"/>:<p>{file.name}</p>}
         <div>{review?.message||message||"Choose an approved Marketing template to preview the message."}</div>
         {(review?.footer||template?.footer)&&<small>{review?.footer||template.footer}</small>}
       </div>
-      <p>{customerFirst?"The first field uses each recipient's name. Review the first personalized message and all recipients before queueing.":"Local preview only. Files stay on your device. This format has no verified sending workflow."}</p>
+      <p>{customerFirst?"Review the personalized sample and every recipient before queueing.":"Local preview only. Files stay on your device. This format has no verified sending workflow."}</p>
+      {customerFirst&&kind!=="TEXT"&&<p>Review checks the file on the server. Confirmation saves it privately and queues delivery.</p>}
       {notice&&<p role="status">{notice}</p>}
       {!review?<button className="mc-primary" disabled={!ready||busy||(customerFirst&&!recipients?.count)} onClick={submit}>{busy?"Checking...":"Review campaign"}</button>:<div className="mc-review">
         <strong>{name}</strong><p>{groups[audience.audience]} / {later?date.replace("T"," ")+" IST":"Immediate"}</p>
-        {(review.recipients||recipients.preview).length} recipients shown
+        {(review.recipients||recipients.preview).length} {(review.recipients||recipients.preview).length===1?"recipient":"recipients"} shown
         <div className="mc-people">{(review.recipients||recipients.preview).map((o,i)=><div key={i}>{o.name} / **** {o.ending}</div>)}</div>
         {!review.local&&<>
           <label><input type="checkbox" disabled={busy} checked={confirmed} onChange={e=>confirm(e.target.checked)}/> I reviewed the recipients and approve this Marketing campaign and any provider charges.</label>

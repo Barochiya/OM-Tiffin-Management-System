@@ -10,12 +10,19 @@ final class DocumentNotifications {
     }
     public function storePdf(string $bytes):array {
         $this->requirePdf($bytes);
+        return $this->publish($bytes,'pdf');
+    }
+    public function storeCampaignMedia(string $bytes,string $header):array {
+        $media=Announcements::mediaInfo($bytes,$header);
+        return $this->publish($bytes,$media['extension']);
+    }
+    private function publish(string $bytes,string $extension):array {
         $configured=$this->uploads??(getenv('OMTIFFIN_UPLOADS')?:'/home1/maapn1f6/omtiffin-private/private/uploads');
         if (!is_dir($configured) && !is_link($configured)) @mkdir($configured,0700,true);
         $directory=realpath($configured);
         if ($directory===false || is_link($configured) || !is_dir($directory)) throw new HttpError(503,'Private uploads are unavailable.');
         $hash=hash('sha256',$bytes);
-        $path=$directory.DIRECTORY_SEPARATOR.$hash.'.pdf';
+        $path=$directory.DIRECTORY_SEPARATOR.$hash.'.'.$extension;
         if (!file_exists($path) && !is_link($path)) {
             $temporary=tempnam($directory,'upload-');
             if ($temporary===false) throw new HttpError(503,'Unable to save document.');

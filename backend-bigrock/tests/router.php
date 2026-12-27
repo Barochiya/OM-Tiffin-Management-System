@@ -850,6 +850,9 @@ echo "PASS order pages, counts, filters, redaction and owner isolation.\n";
     check(count($labels)===6 && $before===$store->records);
     check(implode('',array_map(fn($l)=>$l['customer']['customerName'],$labels))==='ZBEFIC');
     rejected(fn()=>$router->dispatch('GET','/api/special-orders'),401);
+    rejected(fn()=>$router->dispatch('GET','/api/announcements/templates'),401);
+    foreach (['campaign-preview','campaign-confirm','campaign-audience'] as $path)
+        rejected(fn()=>$router->dispatch('POST','/api/announcements/'.$path),401);
     rejected(fn()=>$router->dispatch('GET','/api/whatsapp-inbox',['directory'=>1]),401);
     foreach ($labels as $label) {
         $found=$router->dispatch('GET','/api/barcodes/lookup/'.$label['barcode'],[],[],$token)[1]['customer'];

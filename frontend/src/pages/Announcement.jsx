@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import CampaignDesk from "./CampaignDesk";
+import {Link} from "react-router-dom";
 import api from "../services/api";
 import "./announcement-center.css";
 import {
@@ -84,6 +86,7 @@ export default function Announcement() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [reload, setReload] = useState(0);
+  const [media,setMedia]=useState(false);
   const dialog = useRef(null);
   const action = useRef(false);
   const [selectedIds,setSelectedIds] = useState([]);
@@ -406,7 +409,13 @@ export default function Announcement() {
     <div className="min-h-screen w-full bg-slate-100">
       <main className="w-full px-3 py-4 sm:px-5 sm:py-6 lg:px-8 lg:py-8">
         <div className="mx-auto w-full max-w-5xl">
-          {/* HEADER */}
+          <nav aria-label="Announcement tools" className="mc-tabs">
+            <button aria-pressed={!media} onClick={()=>setMedia(false)}>Announcements</button>
+            <button aria-pressed={media} onClick={()=>setMedia(true)}>Media &amp; Templates</button>
+            <Link to="/announcement-delivery-status">Delivery status</Link>
+          </nav>
+          {media&&<CampaignDesk/>}
+          <div hidden={media}>
           <div className="announcement-hero mb-6 rounded-2xl p-5 shadow-sm sm:p-7">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
@@ -544,6 +553,7 @@ export default function Announcement() {
                 </div>
               </>}
             </dialog>
+          </div>
           </div>
         </div>
       </main>

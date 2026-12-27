@@ -91,6 +91,164 @@ final class Announcements {
         return [$counts,$groups];
     }
 
+    // Preview only. Never infer marketing permission from a valid service number.
+    public function campaignAudience(array $request,bool $internal=false):array {
+        $group=$request['audience']??'';
+        $ids=$request['selectedIds']??[];
+        if (!in_array($group,['active','all','lunch','dinner','both','custom'],true) ||
+            !is_array($ids) || count($ids)>1000 || array_filter($ids,fn($v)=>!is_string($v)))
+            throw new HttpError(400,'Invalid audience.');
+        $selected=array_fill_keys($ids,true);
+        $people=$this->store->all('tiffins');
+        $frequency=array_count_values(array_map(fn($p)=>WalletTopUps::phone($p['phone']??''),$people));
+        $groups=$options=$recipients=[];
+        foreach ($people as $person) {
+            $phone=WalletTopUps::phone($person['phone']??'');
+            if (($person['status']??'')!=='Active'||($person['marketingConsent']??false)!==true
+                || ($person['whatsappConsent']??false)!==true || ($person['whatsappOptOut']??false)!==false
+                || !preg_match('/^91[6-9][0-9]{9}$/D',$phone) || $frequency[$phone]!==1
+                || !self::matches($group,$person,true)) continue;
+            $id=$person['_id'];
+            $item=['id'=>$id,'name'=>$person['customerName']??'','ending'=>substr($phone,-4)];
+            if ($group==='custom') {
+                $options[]=$item;
+                if (!isset($selected[$id])) continue;
+            }
+            $recipients[]=$item;
+            $groups[$id]=$item+['phone'=>$phone];
+
+        }
+        if ($internal) {ksort($groups);return $groups;}
+        return success(['count'=>count($recipients),'preview'=>array_slice($recipients,0,20),'options'=>array_slice($options,0,1000),'limited'=>count($options)>1000]);
+    }
+    public static function campaignOptions(array $rows):array {
+        $result=[];
+        foreach ($rows as $row) {
+            if (($row['status']??'')!=='APPROVED'||($row['category']??'')!=='MARKETING'
+                || ($row['parameter_format']??'POSITIONAL')!=='POSITIONAL'
+                || !preg_match('/^[a-z0-9_]{1,512}$/D',$row['name']??'')
+                || !preg_match('/^[a-z]{2,3}(?:_[A-Z]{2})?$/D',$row['language']??'')) continue;
+            $header='TEXT';$body=$footer='';
+            foreach ($row['components']??[] as $component) {
+                $type=$component['type']??'';
+                if ($type==='BODY' && !$body) $body=$component['text']??'';
+                elseif ($type==='FOOTER' && !$footer) $footer=$component['text']??'';
+                elseif ($type==='HEADER' && $header==='TEXT' && in_array($component['format']??'',['IMAGE','DOCUMENT','VIDEO'],true))
+                    $header=$component['format'];
+                else continue 2;
+            }
+            if (!$body||str_contains($footer,'{{')) continue;
+            preg_match_all('/\{\{([1-9][0-9]?)\}\}/',$body,$matches);
+            if (str_contains(str_replace($matches[0],'',$body),'{{') || ($matches[1] && array_map('intval',$matches[1])!==range(1,count($matches[1])))) continue;
+            $result[]=only($row,['name','language','category'])+compact('header','body','footer')+['variables'=>count($matches[1])];
+        }
+        return $result;
+    }
+    private const MEDIA_HEADERS=[
+        'om_tiffin_seasonal_poster'=>'IMAGE',
+        'om_tiffin_seasonal_menu_pdf'=>'DOCUMENT',
+        'om_tiffin_seasonal_video'=>'VIDEO'
+    ];
+    public static function mediaInfo(string $bytes,string $header):array {
+        if ($bytes==='' || strlen($bytes)>5242880 || stripos($bytes,'<?php')!==false)
+            throw new HttpError(400,'Choose a valid campaign file up to 5 MB.');
+        if (!class_exists(\finfo::class)) throw new HttpError(503,'Media validation unavailable.');
+        $mime=(new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        $extension=null;
+        if ($header==='DOCUMENT' && $mime==='application/pdf' && str_starts_with($bytes,'%PDF-')
+            && str_ends_with(rtrim($bytes),'%%EOF') && str_contains($bytes,'startxref')
+            && !preg_match('~/(?:JS|JavaScript|OpenAction|AA|Launch|EmbeddedFile|RichMedia|XFA|Encrypt|ObjStm)\b|/[a-z]*#[0-9a-f]{2}~i',$bytes))
+            $extension='pdf';
+        if ($header==='IMAGE' && in_array($mime,['image/jpeg','image/png'],true)) {
+            $size=@getimagesizefromstring($bytes);
+            if ($size && $size['mime']===$mime && $size[0]*$size[1]<=24000000) {
+                if ($mime==='image/png' && str_ends_with($bytes,"IEND\xae\x42\x60\x82")) $extension='png';
+                if ($mime==='image/jpeg' && str_ends_with($bytes,"\xff\xd9")) $extension='jpg';
+            }
+        }
+        if ($header==='VIDEO' && $mime==='video/mp4' && substr($bytes,4,4)==='ftyp' && str_contains($bytes,'avc1')
+            && str_contains($bytes,'moov') && str_contains($bytes,'mdat') && str_contains($bytes,'vide')) $extension='mp4';
+        if (!$extension) throw new HttpError(400,'Use a matching JPEG, PNG, plain PDF or H.264 MP4.');
+        return compact('mime','extension')+['hash'=>hash('sha256',$bytes)];
+    }
+    public static function templateDigest(array $template):string {
+        return hash('sha256',json_encode([$template['name'],$template['language'],$template['category'],
+            $template['header'],$template['body'],$template['footer']],JSON_THROW_ON_ERROR));
+    }
+    public function campaign(array $request,string $actor,bool $send):array {
+        $name=$request['template']??'';
+        $allowed=['om_tiffin_general_announcement'=>2,'om_tiffin_custom_announcement'=>2,
+            'om_tiffin_todays_menu'=>4,'om_tiffin_festival_wishes'=>2,'om_tiffin_holiday_notice'=>4];
+        $allowed+=array_fill_keys(array_keys(self::MEDIA_HEADERS),2);
+        if (!is_string($name)||!isset($allowed[$name])||!$this->lookup||isset($request['attachment']))
+            throw new HttpError(400,'Choose a supported Marketing template.');
+        $template=self::campaignOptions([($this->lookup)($name)])[0]??null;
+        if (!$template||$template['name']!==$name||$template['header']!==(self::MEDIA_HEADERS[$name]??'TEXT')||$template['language']!=='en_GB'||$template['variables']!==$allowed[$name])
+            throw new HttpError(409,'Template unavailable or changed.');
+        $bytes=$media=null;
+        if ($template['header']!=='TEXT') {
+            $encoded=$request['media']??null;
+            if (!is_string($encoded)||strlen($encoded)>6990508||($bytes=base64_decode($encoded,true))===false||base64_encode($bytes)!==$encoded)
+                throw new HttpError(400,'Choose a valid media file.');
+            $media=self::mediaInfo($bytes,$template['header']);
+        } elseif (isset($request['media'])) throw new HttpError(400,'Text templates do not accept media.');
+        $title=$request['name']??'';
+        $values=$request['values']??null;
+        if (!is_string($title)||!trim($title)||mb_strlen($title)>100||!is_array($values)||!array_is_list($values)||count($values)!==$allowed[$name]-1)
+            throw new HttpError(400,'Check campaign fields.');
+        foreach ($values as $v) if (!is_string($v)||!trim($v)||mb_strlen($v)>200||AnnouncementParts::parameter($v)!==$v||str_contains($v,'{{'))
+            throw new HttpError(400,'Check the template variables.');
+        $when=$request['when']??'';
+        $due=null;
+        if ($when!=='') {
+            $time=is_string($when)?\DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$when,new \DateTimeZone('Asia/Kolkata')):false;
+            if (!$time||$time->format('Y-m-d\TH:i')!==$when||$time->getTimestamp()<=time()) throw new HttpError(400,'Choose a future time in IST.');
+            $due=$time->getTimestamp();
+        }
+        $groups=$this->campaignAudience($request,true);
+        if (!$groups||count($groups)>1000) throw new HttpError(409,'Select between 1 and 1,000 eligible customers.');
+        $audience=$request['audience'];
+        $draft=compact('template','title','values','due','media');
+        $messages=[];
+        foreach ($groups as $id=>$item) {
+            $params=[AnnouncementParts::parameter($item['name']),...$values];
+            $message=preg_replace_callback('/\{\{(\d+)\}\}/',fn($m)=>$params[(int)$m[1]-1],$template['body']);
+            if (!$params[0]||mb_strlen($message)>1024) throw new HttpError(400,'Check recipient names and message length.');
+            $messages[$id]=[$params,$message];
+        }
+        if (!$send) {
+            $nonce=bin2hex(random_bytes(16));$expiry=time()+300;
+            $signature=$this->previewSignature($nonce,$expiry,$actor,$audience,$draft,$groups);
+            return success(['confirmation'=>"$nonce.$expiry.$signature",'message'=>reset($messages)[1],'footer'=>$template['footer'],
+                'recipients'=>array_map(fn($p)=>only($p,['name','ending']),array_values($groups))]);
+        }
+        $token=$request['confirmation']??null;
+        if (!is_string($token)||!preg_match('/^([a-f0-9]{32})\.(\d{10})\.([a-f0-9]{64})$/D',$token,$m)||($request['confirmed']??false)!==true)
+            throw new HttpError(400,'Review and confirm the recipients first.');
+        [, $nonce,$expiry,$signature]=$m;
+        return $this->store->operation(hash('sha256','campaign:'.$actor.':'.$nonce),hash('sha256',serialize([$draft,$token,$audience,$groups])),
+            function()use($request,$actor,$nonce,$expiry,$signature,$audience,$draft,$groups,$name,$title,$messages,$due,$bytes){
+                if ($expiry<time()||($due!==null&&$due<=time())||$groups!==$this->campaignAudience($request,true)
+                    ||!hash_equals($this->previewSignature($nonce,(int)$expiry,$actor,$audience,$draft,$groups),$signature))
+                    throw new HttpError(409,'Preview expired or changed. Check recipients again.');
+                $attachment=$bytes===null?null:(new DocumentNotifications($this->store,new Documents($this->store)))
+                    ->storeCampaignMedia($bytes,$draft['template']['header']);
+                foreach ($groups as $id=>$person) {
+                    [$params,$message]=$messages[$id];
+                    $template=['templateName'=>$name,'languageCode'=>'en_GB','components'=>[['type'=>'body',
+                        'parameters'=>array_map(fn($text)=>['type'=>'text','text'=>$text],$params)]]];
+                    $template['campaignDigest']=self::templateDigest($draft['template']);
+                    if ($attachment) $template+=['attachment'=>$attachment,'campaignMedia'=>$draft['template']['header'],
+                        'filename'=>'OM-Tiffin-Menu.'.$draft['media']['extension'],'mediaMime'=>$draft['media']['mime']];
+                    if ($due!==null) $template['campaignDue']=$due;
+                    $this->enqueue(['_id'=>$id,'phone'=>$person['phone'],'customerName'=>$person['name']],$template,$title,$message,[
+                        'customerIds'=>[$id],'marketingCampaign'=>true,'serviceAudience'=>true,'announcementBatch'=>$nonce,'audience'=>$audience,
+                        'eligibleRecipients'=>count($groups),'queuedAt'=>gmdate(DATE_ATOM),'initiatedBy'=>$actor,'scheduledAt'=>$due?gmdate(DATE_ATOM,$due):null,
+                        'partNumber'=>1,'partCount'=>1,'partText'=>$message]);
+                }
+                return success(['queued'=>count($groups),'batch'=>$nonce]);
+            });
+    }
     public function audienceCounts(mixed $audience,array $query=[]): array {
         return success($this->audience($audience,$query,true)[0]);
     }

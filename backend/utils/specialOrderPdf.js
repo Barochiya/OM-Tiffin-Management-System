@@ -32,7 +32,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
   line((r?'Received '+r.date.replace('T',' ')+' IST':'Issued '+date(quote?order.createdAt:order.issuedAt))+
     (quote&&!r?'    |    Valid through '+d.validUntil:'')+(!quote&&order.quotation?'    |    Quote '+order.quotation:''),10,muted);
   line(d.name+'    '+d.mobile,14);line([d.company,d.businessDetails,d.address,d.email].filter(Boolean).join('  |  '));
-  line('Event   '+d.eventAt.replace('T',' ')+' IST   '+d.event,10,muted);
+  if(d.eventAt||d.event)line('Event   '+(d.eventAt?d.eventAt.replace('T',' ')+' IST   ':'')+d.event,10,muted);
   const widths=[192,65,65,86,107];
   function row(cells,heading=false){
     const height=Math.max(...cells.map((s,i)=>doc.font(font(s)).fontSize(9).heightOfString(String(s),{width:widths[i]-12})))+15;
@@ -45,6 +45,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
   function tableHeader(){row(['Description','Qty','Unit','Rate','Amount'],true);}
   if(r){
     line('Against '+r.against+'    |    '+r.method+'    '+r.reference);
+    if (Number.isInteger(r.outstandingPaise)) line(r.outstandingPaise ? 'Outstanding after receipt: '+money(r.outstandingPaise) : 'Fully settled');
     line('Received    '+money(r.paise),17,green);line(r.notes);
   }else{
     room(85);
@@ -52,7 +53,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
     tableHeader();
     d.items.forEach(i=>{
       const label=i.pricing?i.meal+' / '+i.pricing+'\n':'';
-      row([label+i.description,i.quantity,i.unit,money(Math.round(i.rate*100)),money(Math.round(i.rate*100)*i.quantity)]);
+      row([label+i.description,i.quantity,i.unit,money(Math.round(i.rate*100))+(i.baseUnit?' / '+i.baseUnit:''),money(i.linePaise??Math.round(i.rate*100)*i.quantity)]);
       for(const part of i.included||[]){
         row(['+ '+part.description+' / '+part.quantity+' per '+i.unit,part.quantity*i.quantity,part.unit,'Included','-']);
       }

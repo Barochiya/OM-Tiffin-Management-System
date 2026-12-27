@@ -263,6 +263,10 @@ class Store {
         $q=$this->pdo->prepare('SELECT payload FROM omt_outbox WHERE event_key=?');$q->execute([$eventKey]);$existing=$q->fetchColumn();
         if($existing!==false){if(OutboxCrypto::decode($eventKey,$existing,$this->outboxKey())!=$payload)throw new HttpError(409,'Notification event already exists with different data');return;}
         $q=$this->pdo->prepare('INSERT INTO omt_outbox(event_key,payload,available_at) VALUES(?,?,UTC_TIMESTAMP(3))');$q->execute([$eventKey,OutboxCrypto::encode($eventKey,$payload,$this->outboxKey())]);
+        if (($payload['kind']??null)==='announcement' && isset($payload['campaignDue'])) {
+            $schedule=$this->pdo->prepare("UPDATE omt_outbox SET available_at=? WHERE event_key=? AND status='pending'");
+            $schedule->execute([gmdate('Y-m-d H:i:s',$payload['campaignDue']),$eventKey]);
+        }
         if(in_array($payload['kind']??null,['special-reminder','inbox-reply','website-otp','website-order','website-action-reply','walk-in-receipt','wallet-qr','wallet-credit','wallet-failure','pg-notification','document-template','receipt-auto','employee-notification','employee-otp','customer-otp','login-id','review-invitation','review-thank-you','modification-admin','modification-approved','modification-rejected'],true))$this->instantDocumentEvents[]=$eventKey;
     }
     public function claimOutbox(string $eventKey):?array {

@@ -134,6 +134,7 @@ export default function SpecialOrders({quotes=false}){
   const [data,setData]=useState({orders:[],customers:[]}),[order,setOrder]=useState(null),[details,setDetails]=useState(null);
   const [payment,setPayment]=useState(null),[receipt,setReceipt]=useState(null),[report,setReport]=useState(false);
   const [search,setSearch]=useState(""),[status,setStatus]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState("");
+  const [notice,setNotice]=useState("");
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[contact,setContact]=useState("");
   const paper=useRef(null),lock=useRef(false),request=useRef(null);
   async function load(){
@@ -141,7 +142,7 @@ export default function SpecialOrders({quotes=false}){
     catch{setError("Unable to load special orders. Refresh to retry.");}finally{setLoading(false)}
   }
   useEffect(()=>{load();api.get("/document-design").then(r=>setContact(r.data.data.bill.contact)).catch(()=>{});},[]);
-  const reset=()=>{setManage(false);setPayment(null);setReceipt(null);setReport(false);setDetails(null);setOrder(null);setError("");};
+  const reset=()=>{setNotice("");setManage(false);setPayment(null);setReceipt(null);setReport(false);setDetails(null);setOrder(null);setError("");};
   async function save(action,extra={}){
     if(lock.current)return;
     lock.current=true;setBusy(true);setError("");
@@ -152,7 +153,7 @@ export default function SpecialOrders({quotes=false}){
       const {data:response}=await api.post("/special-orders",{...body,requestId:request.current.id},{timeout:30000});
       request.current=null;
       reset();setOrder(response.data);await load();
-      if(response.receiptDelivery) setError("Payment saved. WhatsApp status: "+response.receiptDelivery+". Check delivery history before retrying.");
+      if(response.receiptDelivery) setNotice("Payment saved. WhatsApp status: "+response.receiptDelivery+". Check delivery history before retrying.");
     }catch(e){setError(e.response?.data?.message||"Save unconfirmed. Retry unchanged or refresh to check.");}
     finally{lock.current=false;setBusy(false);}
   }
@@ -210,6 +211,7 @@ export default function SpecialOrders({quotes=false}){
     <div className="so-bar"><div><small>Special / Bulk Orders</small><h1>{quotes?"Quotations":"Manual Billing"}</h1></div>
       {!quotes&&!details&&!order&&!report&&!manage&&<button onClick={()=>setManage(true)}>Manage products</button>}
       {details||order||report||manage?<button disabled={busy} onClick={reset}>Back to list</button>:<button className="so-primary" onClick={()=>setDetails(empty)}>+ New {quotes?"quotation":"bill"}</button>}</div>
+    {notice&&<p className="md-balance" role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
     <fieldset disabled={busy}>
     {loading?<p role="status">Loading orders...</p>:!quotes&&(details||manage)?<ManualDesk initial={details||empty} customers={data.customers} save={save} busy={busy} close={reset} manage={manage}/>:!quotes&&payment?<RecordPayment {...{order,payment,setPayment,save,busy}}/>:details?<form onSubmit={async e=>{e.preventDefault();if(await confirmAction("Confirm the agreed menu, quantities and rates and "+(quotes?"save quotation":"finalize invoice")+" for "+money(total)+"?"))save(order?"edit":quotes?"quote":"bill",{details:{...details,menuConfirmed:true}});}}>

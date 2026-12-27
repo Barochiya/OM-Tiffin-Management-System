@@ -70,7 +70,7 @@
 }
 @media(max-height:780px){.manual-desk .md-totals:has(.md-pay){position:static}}
 .manual-desk .md-item-bottom .md-options{left:0;right:auto}
-.manual-desk .md-check{white-space:normal;text-transform:none;line-height:1.5}
+.manual-desk label.md-check{white-space:normal;text-transform:none;line-height:1.5}
 .manual-desk :is(.md-line-total,.md-unit>button,.md-pair,.md-product){overflow-wrap:anywhere;min-width:0}
 @container panel (max-width:509px){
 .manual-desk .md-item-top{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px}

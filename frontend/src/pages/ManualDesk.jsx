@@ -113,7 +113,7 @@ export default function ManualDesk({initial,customers,save,busy,close,manage=fal
     items(i<0?[...d.items,next]:d.items.map((r,j)=>j===i?next:r));search("");
   }
   const summary=[["Items",calc.subtotal],["Delivery",calc.delivery],["Other charges",calc.other],["Discount",-calc.deduction],["Grand total",total],["Received",pay?.verified?total:0],["Outstanding",pay?.verified?0:total]];
-  const body={...d,pricingVersion:2,menuConfirmed:true,total,items:d.items.map((r,i)=>({...r,quantity:calc.items[i].quantity,linePaise:calc.items[i].linePaise}))};
+  const body={...d,delivery:d.delivery||0,other:d.other||0,discount:d.discount||0,pricingVersion:2,menuConfirmed:true,total,items:d.items.map((r,i)=>({...r,quantity:calc.items[i].quantity,linePaise:calc.items[i].linePaise}))};
   const jump=()=>document.querySelector(".md-desk")?.scrollIntoView({block:"start"});
   if(editing)return <Products products={products} reload={reload} close={manage?close:()=>manager(false)}/>;
   if(preview)return <section className="md-panel md-preview">
@@ -182,7 +182,7 @@ export default function ManualDesk({initial,customers,save,busy,close,manage=fal
               <label>{byAmount?"Amount (₹)":"Quantity"}<input type="number" step={byAmount?"0.01":"0.001"} min={byAmount?"0.01":"0.001"} required value={byAmount?r.requested:r.quantity} onChange={e=>update({[byAmount?"requested":"quantity"]:e.target.value})}/></label>
               <Unit value={r.unit} change={choose} allowed={r.productId||r.rate?choices&&r.pricing!=="package"?Object.keys(choices):[r.baseUnit]:units}/>
               <label>Rate / {r.baseUnit}<input type="number" required step="0.01" min="0.01" value={r.rate} onChange={e=>update({rate:e.target.value})}/></label>
-              <div className="md-line-total" aria-live="polite">{byAmount?result.quantity+" "+r.unit:rupees(result.linePaise)}<small>{result.per}</small></div>
+              <div className="md-line-total" aria-live="polite">{byAmount&&result.quantity?result.quantity+" "+r.unit:rupees(result.linePaise)}<small>{result.per}</small></div>
             </div>
             {r.rate&&result.error&&<p role="alert">{result.error}</p>}
             {r.pricing==="package"&&<div className="md-package">

@@ -433,7 +433,7 @@ export default function AnnouncementDeliveryStatus() {
                    className="overflow-hidden rounded-2xl bg-white p-4 shadow-sm"
                  >
                    {/* CARD HEADER */}
-                   <div className="flex items-start justify-between gap-3">
+                   <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
                      <div className="min-w-0">
                        <p className="text-xs font-bold uppercase tracking-wide text-slate-600">
                          Customer
@@ -442,7 +442,7 @@ export default function AnnouncementDeliveryStatus() {
                          {item.customerName || "Customer"}
                        </p>
                      </div>
-                     <div className="shrink-0">
+                     <div className="min-w-0 max-w-full">
                        {getStatusBadge(item.status)}
                        {item.scheduledAt&&<p className="text-xs text-slate-600">Scheduled for {new Date(item.scheduledAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST</p>}
                      </div>

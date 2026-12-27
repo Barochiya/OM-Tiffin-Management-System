@@ -8,7 +8,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 
-const Navbar = ({ setSidebarOpen }) => {
+const Navbar = ({ sidebarOpen, setSidebarOpen }) => {
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -207,7 +207,7 @@ const Navbar = ({ setSidebarOpen }) => {
       setSidebarOpen(true)
     }
     className="text-2xl text-slate-700 lg:hidden"
-    aria-label="Open sidebar"
+    aria-label="Open sidebar" aria-expanded={sidebarOpen}
   >
     <FaBars />
   </button>

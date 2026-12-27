@@ -21,7 +21,9 @@ import {
   FaChartLine,
 } from "react-icons/fa";
 
+import useOverlayFocus from "../hooks/useOverlayFocus";
 const Sidebar = ({ sidebarOpen = false, setSidebarOpen = () => {} }) => {
+  const panel = useOverlayFocus(sidebarOpen, () => setSidebarOpen(false), "(min-width: 1024px)");
   const location = useLocation();
   const walkInsActive = location.pathname === "/customers" && new URLSearchParams(location.search).get("view") === "walk-ins";
   const walletsActive = location.pathname === "/wallets" || (location.pathname === "/customers" && new URLSearchParams(location.search).get("view") === "wallets");
@@ -44,9 +46,10 @@ const closeSidebar = () => {
         />
       )}
 
-      <aside
+      <aside ref={panel} tabIndex={-1} aria-label="Admin navigation"
+        role={sidebarOpen ? "dialog" : undefined} aria-modal={sidebarOpen || undefined}
         className={`fixed left-0 top-0 z-50 w-[240px] max-w-[78vw] h-screen bg-gradient-to-b lg:w-64 from-blue-700 to-blue-900 text-white shadow-2xl flex flex-col print:!hidden transform transition-transform duration-300 ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+          sidebarOpen ? "translate-x-0" : "-translate-x-full invisible lg:visible lg:translate-x-0"
         }`}
       >
 

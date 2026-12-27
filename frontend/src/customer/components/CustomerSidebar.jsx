@@ -55,7 +55,9 @@ export default function CustomerSidebar() {
     };
   }, []);
   useEffect(() => {
-    if (open && !wide) closeButton.current?.focus();
+    if (!open || wide) return;
+    const frame = requestAnimationFrame(() => closeButton.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
   }, [open, wide]);
 
   const handleDrawerKey = (event) => {

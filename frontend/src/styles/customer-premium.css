@@ -89,7 +89,7 @@
   visibility: hidden;
   transition: transform .18s ease, visibility .18s;
 }
-.cp-sidebar.is-open { transform: translateX(0); visibility: visible; }
+.cp-sidebar.is-open { transform: translateX(0); visibility: visible; transition-property: transform; }
 .cp-scrim {
   position: fixed;
   inset: 0;

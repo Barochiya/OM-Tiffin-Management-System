@@ -1,3 +1,4 @@
+import useOverlayFocus from "../hooks/useOverlayFocus";
 import ScreenBoundary from "../components/ScreenBoundary";
 import { Suspense } from "react";
 import PageLoading from "../components/PageLoading";
@@ -87,6 +88,7 @@ export default function PublicWebsiteLayout() {
     );
   }
   const closeMobileMenu = () => setMobileMenuOpen(false);
+  const menuPanel = useOverlayFocus(mobileMenuOpen, closeMobileMenu, "(min-width: 768px)");
   return (
     <div className="om-website-shell min-h-screen bg-white text-slate-800" style={{ paddingTop: headerHeight }}>
       <header ref={headerRef} className="fixed inset-x-0 top-0 z-50 border-b border-slate-200/80 bg-white/95 backdrop-blur">
@@ -203,7 +205,7 @@ export default function PublicWebsiteLayout() {
             onClick={closeMobileMenu}
             className="absolute inset-0 bg-slate-950/40 backdrop-blur-[1px]"
           />
-          <aside className="absolute left-0 top-0 flex h-full w-[82%] max-w-sm flex-col bg-white shadow-2xl">
+          <aside ref={menuPanel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Website menu" className="absolute left-0 top-0 flex h-full w-[82%] max-w-sm flex-col bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <Link
                 to="/"

@@ -132,12 +132,34 @@ async function check(name,fn){if(process.env.TEST_FILTER&&!name.includes(process
   });
   await check('Bill Download creates a PDF attachment and WhatsApp uses the same PDF and bill ID',async()=>{
     const blob=new Blob(['%PDF-fixture'],{type:'application/pdf'});const sent=[];
-    const h=await harness('pages/ViewBills.jsx',{'../services/billService':{getAllBills:async()=>({success:true,data:[{_id:'audit-bill',invoiceNo:'AUDIT-1',customer:{customerName:'Audit'}}]}),downloadBillPdf:async()=>({data:blob}),sendBillWhatsApp:async form=>{sent.push(form);return {success:true};}}});
+    const h=await harness('pages/ViewBills.jsx',{'../services/billService':{getAllBills:async()=>({success:true,data:[{_id:'audit-bill',invoiceNo:'AUDIT-1',customer:{customerName:'Audit'}}]}),downloadBillPdf:async()=>({data:blob}),sendBillWhatsApp:async form=>{sent.push(form);return {success:true};}}},{globals:{AbortController},window:{addEventListener(){},removeEventListener(){}},document:{addEventListener(){},removeEventListener(){}}});
     h.render();await h.flush();h.render();
-    const buttons=h.nodes(node=>node.type==='button');
-    await buttons[1].props.onClick();assert(h.calls.some(call=>call[0]==='download'&&call[1]==='OM-Tiffin-AUDIT-1.pdf'));
-    h.render();await h.nodes(node=>node.type==='button')[3].props.onClick();assert.equal(sent[0].get('billId'),'audit-bill');assert.equal(await sent[0].get('pdf').text(),'%PDF-fixture');
-    h.nodes(node=>node.type==='button')[2].props.onClick();assert(h.calls.some(call=>call[0]==='open'&&call[1]==='/view-bills/audit-bill?print=true'));h.dispose();
+    const button = label => h.nodes(node=>node.type==='button'&&node.props.children?.some?.(child=>child?.props?.children===label))[0];
+    await button('Download').props.onClick();assert(h.calls.some(call=>call[0]==='download'&&call[1]==='OM-Tiffin-AUDIT-1.pdf'));
+    h.render();await button('WhatsApp').props.onClick();assert.equal(sent[0].get('billId'),'audit-bill');assert.equal(await sent[0].get('pdf').text(),'%PDF-fixture');
+    button('Print').props.onClick();assert(h.calls.some(call=>call[0]==='open'&&call[1]==='/view-bills/audit-bill?print=true'));h.dispose();
+  });
+  await check('Bill register coalesces refresh, preserves rows on errors and cancels on exit',async()=>{
+    const requests=[], events={};
+    const mock={addEventListener:(type,fn)=>{events[type]=fn;},removeEventListener:type=>{delete events[type];}};
+    const h=await harness('pages/ViewBills.jsx',{'../services/billService':{
+      getAllBills:({page,signal})=>new Promise((resolve,reject)=>requests.push({page,signal,resolve,reject})),
+      downloadBillPdf:async()=>assert.fail('No PDF requested'),
+      sendBillWhatsApp:async()=>assert.fail('No send requested'),
+    }},{globals:{AbortController,navigator:{onLine:true}},document:mock,window:mock});
+    h.render();await h.flush();
+    events.online();events.visibilitychange();assert.equal(requests.length,1);
+    const row={_id:'fixture',invoiceNo:'TEST-1',customer:{customerName:'Fixture'}};
+    requests[0].resolve({success:true,data:[row],page:1,pages:2,total:26});await h.flush();h.render();
+    const button=name=>h.nodes(n=>n.type==='button'&&n.props.children===name)[0];
+    button('Next page').props.onClick();await h.flush();
+    assert.equal(requests[1].page,2);
+    h.render();assert.equal(button('Refreshing...').props.disabled,true);
+    requests[1].reject(new Error('offline'));await h.flush();h.render();
+    assert.equal(h.nodes(n=>n.props.role==='alert').length,1);
+    assert(h.nodes(n=>n.props.children==='TEST-1').length>0);
+    button('Retry').props.onClick();await h.flush();assert.equal(requests[2].page,2);
+    h.dispose();assert(requests[2].signal.aborted);assert.deepEqual(events,{});
   });
   await check('bill auto-print waits for loaded data and runs once',async()=>{
     const h=await harness('pages/SingleBill.jsx',{'../services/billService':{getBillById:async()=>({data:{_id:'audit-bill',dailyDetails:[]}})},'../services/documentPrintService':{printWithSavedDesign:async(type,id,legacyPrint)=>legacyPrint()},'react-router-dom':{useSearchParams:()=>[new URLSearchParams('print=true')]}});

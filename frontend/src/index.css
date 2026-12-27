@@ -5,7 +5,7 @@
 @media (max-width: 1024px) {
   /* Keep application header fixed while mobile sidebar opens */
   .om-admin-shell > div.flex-1 > div > header,
-  header:where(:not(.om-admin-shell *)) {
+  header:where(:not(.om-admin-shell *, .om-website-shell *)) {
     position: sticky !important;
     top: 0 !important;
     z-index: 100 !important;

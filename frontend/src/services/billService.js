@@ -109,10 +109,13 @@ export const retryBill = async (billId) => {
 
 // Get All Bills
 
-export const getAllBills = async () => {
+export const getAllBills = async ({ page, signal } = {}) => {
   const token = sessionStorage.getItem("token");
 
   const response = await api.get("/bills", {
+    params: page ? { view: "register", page } : undefined,
+    signal,
+    timeout: 20000,
     headers: {
       Authorization: `Bearer ${token}`,
     },

@@ -1,6 +1,6 @@
 import { notify } from "../services/notifications";
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { getAllBills, downloadBillPdf, sendBillWhatsApp } from "../services/billService";
 import {
   FaEye,
@@ -10,39 +10,77 @@ import {
 } from "react-icons/fa";
 
 export default function ViewBills() {
-  const [bills, setBills] = useState([]);
-
-  const [loading, setLoading] =
-    useState(true);
-
   const navigate = useNavigate();
+  const { key } = useLocation();
+  const [result, setResult] = useState(null);
+  const [failedPage, setFailedPage] = useState(null);
+  const error = failedPage !== null;
+  const [refreshing, setRefreshing] = useState(false);
+  const request = useRef(null);
+  const container = useRef(null);
+  const saved = useRef(null);
+  const currentPage = useRef(1);
+  const bills = result?.data ?? [];
+  const loading = !result && !error;
+
+  const loadBills = useCallback(async (page = currentPage.current, replace = false) => {
+    if (request.current && !replace) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setRefreshing(true);
+    try {
+      const data = await getAllBills({ page, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!data?.success || !Array.isArray(data.data)) throw new Error("Invalid bill list");
+      currentPage.current = data.page || 1;
+      setResult(data);
+      setFailedPage(null);
+    } catch {
+      if (!controller.signal.aborted) setFailedPage(page);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setRefreshing(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
-  loadBills();
-
-  const interval = setInterval(() => {
-    loadBills();
-  }, 1000);
-
-  return () => clearInterval(interval);
-}, []);
-
-  const loadBills = async () => {
     try {
-      const response =
-        await getAllBills();
+      const position = JSON.parse(sessionStorage.getItem("bill-list-position"));
+      if (position?.key === key && Number.isSafeInteger(position?.page) && position.page > 0) {
+        saved.current = position;
+        currentPage.current = position.page;
+      }
+    } catch { /* Storage is optional. */ }
+    loadBills();
+    const refresh = () => { if (!document.hidden && navigator.onLine) loadBills(); };
+    const timer = setInterval(refresh, 15000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [key, loadBills]);
 
-      setBills(response.data || []);
-    } catch (error) {
-      console.error(error);
+  useEffect(() => {
+    if (!result || !saved.current) return;
+    const main = container.current?.closest("main");
+    if (main) main.scrollTop = saved.current.top;
+    saved.current = null;
+  }, [result]);
 
-      notify(
-        error.response?.data?.message ||
-          "Failed to load bills."
-      );
-    } finally {
-      setLoading(false);
-    }
+  const viewBill = (id) => {
+    const top = container.current?.closest("main")?.scrollTop || 0;
+    try {
+      sessionStorage.setItem("bill-list-position", JSON.stringify({ key, page: currentPage.current, top }));
+    } catch { /* Viewing a bill must work without storage. */ }
+    navigate(`/view-bills/${id}`);
   };
 
   const [busyBillId, setBusyBillId] = useState(null);
@@ -83,39 +121,70 @@ export default function ViewBills() {
       formData.append("pdf", response.data, `OM-Tiffin-${billId}.pdf`);
       const result = await sendBillWhatsApp(formData);
       if (!result.success) throw new Error(result.message || "Failed to send bill.");
-      notify(result.message || "Bill sent on WhatsApp successfully.");
-      await loadBills();
+      notify(result.message || "Bill notification queued.");
+      await loadBills(currentPage.current, true);
     } catch (error) {
-      notify(error.response?.data?.message || error.message || "Failed to send bill.");
+      notify(error.response?.data?.message || "Delivery unconfirmed. Check delivery status before sending again.");
     } finally {
       setBusyBillId(null);
     }
   };
 
+  const changePage = (page) => {
+    const main = container.current?.closest("main");
+    loadBills(page).then(() => {
+      if (main && currentPage.current === page) {
+        main.scrollTop = 0;
+        container.current?.querySelector("h1")?.focus({ preventScroll: true });
+      }
+    });
+  };
+  const pagination = result?.pages > 1 && (
+    <div className="flex flex-wrap items-center justify-center gap-3 py-3 text-sm text-slate-700">
+      <button disabled={refreshing || !!busyBillId || result.page === 1}
+        onClick={() => changePage(result.page - 1)} className="rounded-lg border bg-white p-2 disabled:opacity-50">Previous page</button>
+      <span aria-live="polite">{result.page} / {result.pages}</span>
+      <button disabled={refreshing || !!busyBillId || result.page === result.pages}
+        onClick={() => changePage(result.page + 1)} className="rounded-lg border bg-white p-2 disabled:opacity-50">Next page</button>
+    </div>
+  );
+
   if (loading) {
     return (
-      <div className="bg-white p-8 rounded-2xl shadow">
+      <div role="status" className="bg-white p-8 rounded-2xl shadow">
         Loading Bills...
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 p-4 lg:p-8">
+    <div ref={container} className="min-h-screen bg-slate-100 p-2 sm:p-4 lg:p-6 @container">
       <div className="max-w-7xl mx-auto">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold">
+        <div className="mb-3">
+          <h1 tabIndex={-1} className="text-3xl font-bold">
             View Bills
           </h1>
 
-          <p className="text-gray-500 mt-2">
-            View all generated bills.
+          <p className="text-slate-600 mt-2">
+            {result ? (result.total ?? bills.length) + ((result.total ?? bills.length) === 1 ? " generated bill" : " generated bills") : "Generated bills"}
           </p>
         </div>
 
-        <div className="bg-white rounded-3xl shadow-lg border border-gray-200 overflow-hidden">
-          <div className="hidden md:block overflow-x-auto">
-  <table className="w-full table-fixed">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <button onClick={() => loadBills(failedPage ?? currentPage.current)} disabled={refreshing || !!busyBillId}
+            className="rounded-lg border border-slate-400 bg-white px-3 py-2 text-sm font-semibold text-blue-800">
+            {refreshing ? "Refreshing..." : error ? "Retry" : "Refresh bills"}
+          </button>
+          {busyBillId && <span role="status">Processing bill...</span>}
+          {pagination}
+        </div>
+        {error && <p role="alert" className="mb-3 text-red-800">
+          Could not load bills. {result && "Showing the last successful result."}
+        </p>}
+        {result && !bills.length && <p role="status">No bills found.</p>}
+        {bills.length > 0 && <div className="bg-white rounded-3xl shadow-lg border border-gray-200 overflow-hidden">
+          <div className="hidden @min-[1040px]:block">
+  <table className="w-full table-fixed text-sm [overflow-wrap:anywhere]">
     <colgroup>
       <col className="w-[15%]" />
       <col className="w-[13%]" />
@@ -127,31 +196,31 @@ export default function ViewBills() {
     </colgroup>
             <thead className="bg-gray-50">
               <tr>
-                <th className="p-4 text-left">
+                <th className="p-2 text-left">
                   Customer
                 </th>
 
-                <th className="p-4 text-left">
+                <th className="p-2 text-left">
                   Invoice
                 </th>
 
-                <th className="p-4 text-left">
+                <th className="p-2 text-left">
                   Month
                 </th>
 
-                <th className="p-4 text-left">
+                <th className="p-2 text-left">
                   Total
                 </th>
 
-                <th className="p-4 text-left">
+                <th className="p-2 text-left">
                   Payment
                 </th>
 
-                <th className="p-4 text-left">
+                <th className="p-2 text-left">
                   WhatsApp
                 </th>
 
-                <th className="p-4 text-center">
+                <th className="p-2 text-center">
                   Actions
                 </th>
               </tr>
@@ -163,29 +232,29 @@ export default function ViewBills() {
       key={bill._id}
       className="border-t hover:bg-gray-50 transition"
     >
-      <td className="p-5 font-medium">
+      <td className="p-2 font-medium">
         {bill.customer?.customerName}
       </td>
 
-      <td className="p-5 font-mono">
+      <td className="p-2 font-mono">
         {bill.invoiceNo}
       </td>
 
-      <td className="p-5">
+      <td className="p-2">
         {bill.month}/{bill.year}
       </td>
 
-      <td className="p-5 font-semibold whitespace-nowrap">
+      <td className="p-2 font-semibold">
         Rs. {bill.totalAmount}
       </td>
 
-      <td className="p-5">
+      <td className="p-2">
         <span
           className={`px-3 py-1 rounded-full text-sm font-medium ${
             bill.status === "Paid"
-              ? "bg-green-100 text-green-700"
+              ? "bg-green-100 text-green-800"
               : bill.status === "Partial"
-              ? "bg-yellow-100 text-yellow-700"
+              ? "bg-yellow-100 text-yellow-800"
               : "bg-red-100 text-red-700"
           }`}
         >
@@ -193,18 +262,18 @@ export default function ViewBills() {
         </span>
       </td>
 
-     <td className="p-5">
+     <td className="p-2">
   <span
-    className={`inline-flex items-center rounded-full px-4 py-2 text-sm font-semibold ${
+    className={`inline-flex items-center rounded-full px-2 py-2 text-sm font-semibold ${
       bill.whatsappDelivery?.status === "read"
         ? "bg-blue-100 text-blue-700"
         : bill.whatsappDelivery?.status === "delivered"
-        ? "bg-green-100 text-green-700"
+        ? "bg-green-100 text-green-800"
         : bill.whatsappDelivery?.status === "sent"
         ? "bg-gray-100 text-gray-700"
         : bill.whatsappDelivery?.status === "failed"
         ? "bg-red-100 text-red-700"
-        : "bg-yellow-100 text-yellow-700"
+        : "bg-yellow-100 text-yellow-800"
     }`}
   >
     {bill.whatsappDelivery?.status === "read" && (
@@ -251,14 +320,14 @@ export default function ViewBills() {
   </span>
 </td>
 
-      <td className="p-4">
+      <td className="p-2">
   <div className="grid grid-cols-2 gap-3 w-full max-w-[300px] mx-auto">
     <button
       disabled={busyBillId !== null}
       onClick={() =>
-        navigate(`/view-bills/${bill._id}`)
+        viewBill(bill._id)
       }
-      className="flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-2 py-2 text-sm text-white w-full hover:bg-blue-700 transition"
+      className="flex items-center justify-center gap-1 rounded-lg bg-blue-700 px-2 py-2 text-sm text-white w-full hover:bg-blue-700 transition"
     >
       <FaEye />
 
@@ -270,7 +339,7 @@ export default function ViewBills() {
       onClick={() =>
         handleDownload(bill._id)
       }
-      className="flex items-center justify-center gap-1 rounded-lg bg-green-600 px-2 py-2 text-sm text-white w-full hover:bg-green-700 transition"
+      className="flex items-center justify-center gap-1 rounded-lg bg-green-700 px-2 py-2 text-sm text-white w-full hover:bg-green-700 transition"
     >
       <FaDownload />
 
@@ -282,7 +351,7 @@ export default function ViewBills() {
       onClick={() =>
         handlePrint(bill._id)
       }
-      className="flex items-center justify-center gap-1 rounded-lg bg-purple-600 px-2 py-2 text-sm text-white w-full hover:bg-purple-700 transition"
+      className="flex items-center justify-center gap-1 rounded-lg bg-purple-700 px-2 py-2 text-sm text-white w-full hover:bg-purple-700 transition"
     >
       <FaPrint />
 
@@ -294,7 +363,7 @@ export default function ViewBills() {
       onClick={() =>
         handleWhatsApp(bill._id)
       }
-      className="flex items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 py-2 text-sm text-white w-full hover:bg-emerald-700 transition"
+      className="flex items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2 py-2 text-sm text-white w-full hover:bg-emerald-700 transition"
     >
       <FaWhatsapp />
 
@@ -307,20 +376,15 @@ export default function ViewBills() {
 </tbody>
           </table></div>
         {/* Mobile Bill Cards */}
-        <div className="md:hidden px-3 py-5 space-y-5">
-          {bills.length === 0 ? (
-            <div className="rounded-2xl border border-gray-200 bg-gray-50 p-8 text-center text-gray-500">
-              No bills found.
-            </div>
-          ) : (
-            bills.map((bill) => (
+        <div className="grid grid-cols-1 @min-[660px]:grid-cols-2 @min-[1040px]:hidden p-2 gap-3">
+          {bills.map((bill) => (
               <div
                 key={bill._id}
-                className="rounded-3xl border border-gray-200 bg-white p-5 shadow-md w-full"
+                className="rounded-2xl border border-gray-200 bg-white p-3 shadow-sm w-full min-w-0 [overflow-wrap:anywhere]"
               >
                 <div className="flex items-start justify-between gap-4 mb-5">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
                       Customer
                     </p>
                     <h3 className="mt-1 text-xl font-bold text-gray-800 break-words">
@@ -330,36 +394,36 @@ export default function ViewBills() {
                   <span
                     className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold ${
                       bill.status === "Paid"
-                        ? "bg-green-100 text-green-700"
+                        ? "bg-green-100 text-green-800"
                         : bill.status === "Partial"
-                        ? "bg-yellow-100 text-yellow-700"
+                        ? "bg-yellow-100 text-yellow-800"
                         : "bg-red-100 text-red-700"
                     }`}
                   >
                     {bill.status || "Pending"}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3.5 mb-5">
-                  <div className="rounded-2xl bg-gray-50 p-4">
-                    <p className="text-xs text-gray-400">Invoice</p>
-                    <p className="mt-1 text-[15px] font-semibold font-mono text-gray-800 break-all">
+                <div className="grid grid-cols-2 gap-2 mb-5">
+                  <div className="rounded-2xl bg-gray-50 p-2">
+                    <p className="text-xs text-slate-600">Invoice</p>
+                    <p className="mt-1 text-[13px] font-semibold font-mono text-gray-800 break-words">
                       {bill.invoiceNo}
                     </p>
                   </div>
-                  <div className="rounded-2xl bg-gray-50 p-4">
-                    <p className="text-xs text-gray-400">Month</p>
+                  <div className="rounded-2xl bg-gray-50 p-2">
+                    <p className="text-xs text-slate-600">Month</p>
                     <p className="mt-1 text-[15px] font-semibold text-gray-800">
                       {bill.month}/{bill.year}
                     </p>
                   </div>
-                  <div className="rounded-2xl bg-gray-50 p-4">
-                    <p className="text-xs text-gray-400">Total</p>
-                    <p className="mt-1 text-lg font-bold text-gray-800">
+                  <div className="rounded-2xl bg-gray-50 p-2">
+                    <p className="text-xs text-slate-600">Total</p>
+                    <p className="mt-1 text-sm font-bold text-gray-800">
                       Rs. {bill.totalAmount}
                     </p>
                   </div>
-                  <div className="rounded-2xl bg-gray-50 p-4">
-                    <p className="text-xs text-gray-400">WhatsApp</p>
+                  <div className="rounded-2xl bg-gray-50 p-2">
+                    <p className="text-xs text-slate-600">WhatsApp</p>
                     <span className="mt-1 inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold bg-gray-100 text-gray-700">
                       {bill.whatsappDelivery?.status === "read"
                         ? "Read"
@@ -376,8 +440,8 @@ export default function ViewBills() {
                 <div className="grid grid-cols-2 gap-3">
                   <button
                     disabled={busyBillId !== null}
-                    onClick={() => navigate(`/view-bills/${bill._id}`)}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-3 text-sm font-semibold text-white"
+                    onClick={() => viewBill(bill._id)}
+                    className="flex items-center justify-center gap-1 rounded-xl bg-blue-700 px-1 py-3 text-sm font-semibold text-white"
                   >
                     <FaEye />
                     <span>View</span>
@@ -385,7 +449,7 @@ export default function ViewBills() {
                   <button
                     disabled={busyBillId !== null}
                     onClick={() => handleDownload(bill._id)}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-green-600 px-3 py-3 text-sm font-semibold text-white"
+                    className="flex items-center justify-center gap-1 rounded-xl bg-green-700 px-1 py-3 text-sm font-semibold text-white"
                   >
                     <FaDownload />
                     <span>Download</span>
@@ -393,7 +457,7 @@ export default function ViewBills() {
                   <button
                     disabled={busyBillId !== null}
                     onClick={() => handlePrint(bill._id)}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-purple-600 px-3 py-3 text-sm font-semibold text-white"
+                    className="flex items-center justify-center gap-1 rounded-xl bg-purple-700 px-1 py-3 text-sm font-semibold text-white"
                   >
                     <FaPrint />
                     <span>Print</span>
@@ -401,17 +465,17 @@ export default function ViewBills() {
                   <button
                     disabled={busyBillId !== null}
                     onClick={() => handleWhatsApp(bill._id)}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-3 text-sm font-semibold text-white"
+                    className="flex items-center justify-center gap-1 rounded-xl bg-emerald-700 px-1 py-3 text-sm font-semibold text-white"
                   >
                     <FaWhatsapp />
                     <span>WhatsApp</span>
                   </button>
                 </div>
               </div>
-            ))
-          )}
+            ))}
         </div>
-        </div>
+        </div>}
+        {pagination}
       </div>
     </div>
   );

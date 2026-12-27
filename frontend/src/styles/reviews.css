@@ -140,7 +140,36 @@
 .rv-time span+span:before{display:none}
 .rv-customer .rv-consent{line-height:1.45}
 .rv .rv-text,.rv-consent span{text-wrap:pretty}
-.rv-public .rv-card{align-self:stretch}
+/* Keep the reading and moderation surfaces independent of the customer editor. */
+:is(.rv-public,.rv-admin) .rv-grid{align-items:stretch}
+:is(.rv-public,.rv-admin) .rv-grid:has(.rv-toggle[aria-expanded=true],details[open]){align-items:start}
+:is(.rv-public,.rv-admin) .rv-card{gap:10px;padding:clamp(15px,1.6cqw,20px);container-type:inline-size}
+.rv-copy .rv-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.rv .rv-copy .rv-text{margin:0;line-height:1.5;white-space:pre-wrap}
+.rv .rv-toggle{display:block;color:var(--brand);font-size:13px;font-weight:700;min-height:34px;cursor:pointer;border-radius:6px}
+.rv .rv-toggle:hover{text-decoration:underline}
+.rv .rv-toggle:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.rv .rv-moderation{display:grid;gap:6px;margin-top:auto}
+.rv-moderation .rv-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr))}
+.rv-moderation .rv-actions button{width:100%}
+.rv .rv-card .rv-meta time{margin-left:auto}
+.rv-card .rv-reply p{white-space:pre-wrap}
+.rv-admin .rv-author{min-height:48px}
+.rv-admin .rv-card .rv-totals{padding:8px 10px;margin-top:auto}
+.rv-admin .rv-totals+.rv-moderation{margin-top:0}
+.rv-admin .rv-card .rv-totals strong{font-size:18px}
+.rv-admin .rv-card .rv-meals{gap:4px 10px;margin-top:3px}
+.rv-admin .rv-card .rv-totals>div:first-child{gap:6px}
+.rv-public .rv-card .rv-total:last-child{margin-top:auto}
+@container (min-width:1060px){
+ .rv-admin .rv-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container (max-width:305px){
+ .rv-admin .rv-card .rv-author{display:grid;grid-template-columns:auto minmax(0,1fr)}
+ .rv-admin .rv-card .rv-author>.rv-badge{grid-column:2;justify-self:start}
+ .rv .rv-card .rv-meta{gap:4px}
+ .rv .rv-card .rv-meta time{font-size:11px}
+}
 @container (min-width:550px){
  .rv-public .rv-time span+span:before{display:block}
  .rv-public .rv-time{gap:10px}

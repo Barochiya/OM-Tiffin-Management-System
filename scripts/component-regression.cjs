@@ -154,6 +154,7 @@ async function check(name,fn){if(process.env.TEST_FILTER&&!name.includes(process
     const button=name=>h.nodes(n=>n.type==='button'&&n.props.children===name)[0];
     button('Next page').props.onClick();await h.flush();
     assert.equal(requests[1].page,2);
+    h.render();assert.equal(button('Refreshing...').props.disabled,true);
     requests[1].reject(new Error('offline'));await h.flush();h.render();
     assert.equal(h.nodes(n=>n.props.role==='alert').length,1);
     assert(h.nodes(n=>n.props.children==='TEST-1').length>0);

@@ -173,9 +173,9 @@ export default function ViewBills() {
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <button onClick={() => loadBills(failedPage ?? currentPage.current)} disabled={refreshing || !!busyBillId}
             className="rounded-lg border border-slate-400 bg-white px-3 py-2 text-sm font-semibold text-blue-800">
-            {refreshing ? "Refreshingâ€¦" : error ? "Retry" : "Refresh bills"}
+            {refreshing ? "Refreshing..." : error ? "Retry" : "Refresh bills"}
           </button>
-          {busyBillId && <span role="status">Processing billâ€¦</span>}
+          {busyBillId && <span role="status">Processing bill...</span>}
           {pagination}
         </div>
         {error && <p role="alert" className="mb-3 text-red-800">

@@ -14,7 +14,15 @@ function isoDate(mixed $date):string {
     try{$d=new \DateTimeImmutable((string)$date,new \DateTimeZone('UTC'));return $d->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.v\Z');}
     catch(\Throwable){throw new HttpError(400,'Invalid date');}
 }
+require_once __DIR__.'/review-views.php';
 final class Catalog {
+    use ReviewViews;
+    private ?array $snapshot=null;
+    public function withSnapshot(?array $snapshot):self {
+        $copy=clone $this;
+        $copy->snapshot=$snapshot;
+        return $copy;
+    }
     public function __construct(private readonly Store $store){}
     public function settings():array {
         $default=array_fill_keys(['websiteEnabled','plansEnabled','menuEnabled','inquiriesEnabled','customerLoginEnabled','testimonialsEnabled','faqEnabled','contactEnabled','lunchEnabled','dinnerEnabled','notificationEnabled'],true);
@@ -135,7 +143,7 @@ final class Catalog {
             return success($saved,$id?'Menu item updated successfully.':'Menu item created successfully.',$id?200:201);
         });
     }
-    public function reviews(bool $public):array{$rows=sorted($this->store->find('websitereviews',fn($r)=>!$public||$r['status']==='Approved'),['createdAt'=>-1]);return success($public?array_map(fn($r)=>array_intersect_key($r,array_flip(['_id','customerName','rating','reviewText','createdAt'])),$rows):$rows);}
+
     public function saveReview(array $body,?string $id=null):array {
         return $this->store->transaction(function()use($body,$id){
             $doc=$id?$this->store->get('websitereviews',$id):['status'=>'Pending'];if(!$doc)throw new HttpError(404,'Review not found.');

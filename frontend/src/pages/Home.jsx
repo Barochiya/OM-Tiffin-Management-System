@@ -13,7 +13,7 @@ import {
 import logo from "../assets/logo-public.webp";
 import { getPublicMenuItems } from "../services/websiteMenuService";
 import { getPublicReviews } from "../services/websiteReviewService";
-import useVisibleRefresh from "../hooks/useVisibleRefresh";
+import { ReviewCard, ReviewFilters, ReviewSummary } from "../components/ReviewDetails";
 
 const ReviewLanding = lazy(() => import("./ReviewLanding"));
 const plans = [
@@ -126,20 +126,32 @@ function HomeContent() {
     const section = reviewsSection.current;
     if (!section) return;
     if (typeof IntersectionObserver !== 'function') { setReviewsInRange(true); return; }
-    const observer = new IntersectionObserver(([entry]) => setReviewsInRange(entry.isIntersecting), { rootMargin: '600px' });
+    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && setReviewsInRange(true), { rootMargin: '600px' });
     observer.observe(section);
     return () => observer.disconnect();
   }, [settings.testimonialsEnabled]);
-  useVisibleRefresh(async () => {
-    try {
-      const response = await getPublicReviews();
-      if (response?.success) setReviews(response.data || []);
-    } catch (error) {
-      console.error("Public Website Reviews Load Error:", error);
-    } finally {
-      setReviewsLoading(false);
-    }
-  }, 30000, { enabled: settings.testimonialsEnabled && reviewsInRange });
+  const [filters,setFilters] = useState({page:1});
+  const [summary,setSummary] = useState(null);
+  const [reviewError,setReviewError] = useState(false);
+  useEffect(() => {
+    if (!settings.testimonialsEnabled || !reviewsInRange) return;
+    let active = true;
+    setReviewsLoading(true);
+    setReviewError(false);
+    getPublicReviews(filters).then(response => {
+      if (!active) return;
+      if (!response?.success) throw new Error();
+      if (!response.data.length && filters.page > 1) {
+        setFilters({...filters,page:1});
+        return;
+      }
+      setReviews(response.data);
+      setSummary(response.summary);
+    }).catch(() => {
+      if (active) { setReviewError(true); setReviews([]); setSummary(null); }
+    }).finally(() => { if (active) setReviewsLoading(false); });
+    return () => { active = false; };
+  }, [settings.testimonialsEnabled, reviewsInRange, filters]);
   return (
     <div className="min-h-screen bg-white text-slate-800">
       {/* Hero */}
@@ -549,81 +561,31 @@ function HomeContent() {
         </section>
         {/* Testimonials */}
         {settings.testimonialsEnabled && (
-          <section id="testimonials" ref={reviewsSection} className="bg-slate-50 py-20">
-            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-              <div className="text-center">
-                <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-blue-600">
-                  Customer Reviews
-                </p>
-                <h2 className="mt-3 text-3xl font-black text-slate-900 sm:text-4xl">
-                  What our customers say
-                </h2>
-                <p className="mx-auto mt-4 max-w-2xl text-slate-600">
-                  Real reviews from customers who have shared their experience with OM Tiffin Service.
-                </p>
-                {!reviewsLoading && <p className="mt-4 inline-flex items-center gap-2 rounded-full border border-blue-100 bg-white px-4 py-2 text-sm font-semibold text-blue-700"><ShieldCheck size={18} aria-hidden="true" />{reviews.length} verified {reviews.length === 1 ? "review" : "reviews"}</p>}
-              </div>
-
-              {reviewsLoading ? (
-                <div className="mt-12 rounded-3xl border border-slate-200 bg-white p-10 text-center shadow-sm">
-                  <p className="font-semibold text-slate-600">Loading customer reviews...</p>
-                </div>
-              ) : reviews.length > 0 ? (
-                <>
-                <div id="customer-review-list" className="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                  {reviews.map((review, index) => (
-                    <article
-                      key={review._id}
-                      className={`rounded-3xl border border-slate-200 bg-white p-7 shadow-sm ${showAllReviews || index < 3 ? "" : index < 6 ? "hidden md:block" : "hidden"}`}
-                    >
-                      <div
-                        role="img"
-                        className="flex items-center gap-1 text-orange-700"
-                        aria-label={`${review.rating} star rating`}
-                      >
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <Star
-                            key={star}
-                            size={18}
-                            className={star <= review.rating ? "fill-current" : "text-slate-300"}
-                          />
-                        ))}
-                      </div>
-
-                      <p className="mt-5 leading-7 text-slate-600">
-                        &quot;{review.reviewText}&quot;
-                      </p>
-
-                      <div className="mt-6 border-t border-slate-100 pt-5">
-                        <p className="font-black text-slate-900">{review.customerName}</p>
-                        <p className="mt-1 text-sm text-slate-500">
-                          Verified customer review
-                        </p>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-                {reviews.length > 3 && <div className={`mt-8 text-center ${reviews.length <= 6 ? "md:hidden" : ""}`}>
-                  <button type="button" aria-expanded={showAllReviews} aria-controls="customer-review-list" onClick={() => setShowAllReviews(value => !value)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-blue-700 px-7 py-3 font-bold text-white shadow-sm transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-700">
-                    {showAllReviews ? "View less" : "View more reviews"}<ArrowRight size={18} aria-hidden="true" className={showAllReviews ? "-rotate-90" : "rotate-90"} />
-                  </button>
-                </div>}
-                </>
-              ) : (
-                <div className="mt-12 rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-orange-50 text-orange-700">
-                    <Star size={26} className="fill-current" />
+          <section id="testimonials" ref={reviewsSection} className="rv rv-public">
+            <div className="rv-wrap">
+              <header className="rv-heading">
+                <span className="rv-kicker">Customer reviews</span>
+                <h2>What our customers say</h2>
+              </header>
+              {!reviewsLoading && <ReviewSummary summary={summary}/>}
+              <ReviewFilters filters={filters} onChange={value=>{setFilters(value);setShowAllReviews(false);}}/>
+              {reviewsLoading ? <p role="status">Loading reviews…</p>
+                : reviewError ? <p role="alert">Reviews could not load. <button className="rv-btn" onClick={()=>setFilters({...filters})}>Retry</button></p>
+                : reviews.length ? <>
+                  <div id="customer-review-list" className={"rv-grid"+(showAllReviews?"":" rv-fold")}>
+                    {reviews.map(review=><ReviewCard key={review._id} review={review}/>)}
                   </div>
-                  <h3 className="mt-5 text-xl font-black text-slate-900">
-                    Be the first to review OM Tiffin Service
-                  </h3>
-                  <p className="mt-2 text-slate-600">
-                    Share your experience with our tiffin service.
-                  </p>
-                </div>
-              )}
-
-
+                  <div className="rv-actions rv-center">
+                    {reviews.length>3 && <button className={"rv-btn"+(reviews.length<=6?" rv-small-only":"")} aria-expanded={showAllReviews} aria-controls="customer-review-list" onClick={()=>setShowAllReviews(v=>!v)}>
+                      {showAllReviews?"View less":"View more reviews"}<ArrowRight size={16}/>
+                    </button>}
+                    {summary?.pages>1 && <>
+                      <button className="rv-btn" disabled={filters.page===1} onClick={()=>setFilters({...filters,page:filters.page-1})}>Previous</button>
+                      <span>{filters.page} / {summary.pages}</span>
+                      <button className="rv-btn" disabled={filters.page>=summary.pages} onClick={()=>setFilters({...filters,page:filters.page+1})}>Next</button>
+                    </>}
+                  </div>
+                </> : <p className="rv-note">{filters.meal || filters.rating ? "No matching reviews" : "No reviews yet"}</p>}
             </div>
           </section>
         )}

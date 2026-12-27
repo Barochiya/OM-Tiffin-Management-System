@@ -12,6 +12,7 @@ const HowItWorks = lazy(() => import("./pages/HowItWorks"));
 const Contact = lazy(() => import("./pages/Contact"));
 const Cart = lazy(() => import("./pages/Cart"));
 const OrderDetails = lazy(() => import("./pages/OrderDetails"));
+const CustomerReviews = lazy(() => import("./pages/CustomerReviews"));
 const CustomerLayout = lazy(() => import("./layouts/CustomerLayout"));
 const PublicWebsiteLayout = lazy(() => import("./layouts/PublicWebsiteLayout"));
 
@@ -119,6 +120,7 @@ export default function App() {
        />
       <Route element={<CustomerProtectedRoute />}>
         <Route element={<CustomerLayout />}>
+          <Route path="/customer/reviews" element={<CustomerReviews/>}/>
           <Route path="/customer/orders" element={<MyWebsiteOrders/>}/>
           <Route
             path="/customer/dashboard"

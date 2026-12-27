@@ -1,5 +1,5 @@
-import { House, CreditCard, LogOut, Megaphone, Inbox, MessageCircle, FileText, Download, ChartColumn, UtensilsCrossed } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { FileText } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import BillPaymentButton, { useBillPaymentStatus } from "../components/BillPaymentButton";
 import {
@@ -20,18 +20,24 @@ const CustomerBillHistory = () => {
   const [downloadingBillId, setDownloadingBillId] = useState("");
   const [error, setError] = useState("");
 
+  const pending = useRef(null);
   const loadBills = useCallback(
     async ({ showLoader = false } = {}) => {
+      if (pending.current) return;
+      const controller = new AbortController();
+      pending.current = controller;
       try {
         if (showLoader) {
           setRefreshing(true);
         }
 
-        const result = await getCustomerBills();
+        const result = await getCustomerBills(controller.signal);
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(result?.data) || result.success === false) throw new Error("Invalid bill history");
         setBills(result.data || []);
         setError("");
       } catch (err) {
-        console.error("Customer bill history error:", err);
+        if (controller.signal.aborted) return;
 
         const status = err?.response?.status;
 
@@ -46,8 +52,11 @@ const CustomerBillHistory = () => {
             "Unable to load your bill history."
         );
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (pending.current === controller) {
+          pending.current = null;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [navigate]
@@ -55,17 +64,19 @@ const CustomerBillHistory = () => {
 
   useEffect(() => {
     loadBills({ showLoader: true });
-  }, [loadBills]);
-  useEffect(() => {
-    let running = false;
-    const refresh = async () => {
-      if (document.hidden || running) return;
-      running = true;
-      try { await loadBills(); } finally { running = false; }
+    const refresh = () => {
+      if (!document.hidden && navigator.onLine) loadBills();
     };
     const timer = setInterval(refresh, 15000);
-    window.addEventListener('focus', refresh);
-    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+      pending.current?.abort();
+      pending.current = null;
+    };
   }, [loadBills]);
 
 
@@ -192,16 +203,16 @@ const CustomerBillHistory = () => {
                 ←
               </button>
 
-              <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center text-xl font-bold shadow-inner">
+              <div className="hidden sm:flex w-11 h-11 rounded-2xl bg-white/15 border border-white/20 items-center justify-center text-xl font-bold shadow-inner">
                 OM
               </div>
 
               <div className="min-w-0">
-                <h1 className="text-lg sm:text-xl font-bold tracking-tight truncate">
+                <h1 className="text-xs min-[420px]:text-lg sm:text-xl font-bold tracking-tight leading-tight">
                   OM TIFFIN SERVICE
                 </h1>
 
-                <p className="text-blue-100 text-xs sm:text-sm">
+                <p className="text-white text-xs sm:text-sm">
                   Bill History
                 </p>
               </div>
@@ -213,6 +224,7 @@ const CustomerBillHistory = () => {
                 onClick={() =>
                   loadBills({ showLoader: true })
                 }
+                aria-label={refreshing ? "Refreshing bills" : "Refresh bills"}
                 disabled={refreshing}
                 className="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/15 px-3 sm:px-4 py-2.5 text-sm font-semibold transition disabled:opacity-60"
               >
@@ -232,7 +244,7 @@ const CustomerBillHistory = () => {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="rounded-xl bg-red-500 hover:bg-red-600 px-3 sm:px-4 py-2.5 text-sm font-semibold transition shadow-sm"
+                className="rounded-xl bg-red-700 hover:bg-red-800 px-3 sm:px-4 py-2.5 text-sm font-semibold transition shadow-sm"
               >
                 Logout
               </button>
@@ -241,7 +253,7 @@ const CustomerBillHistory = () => {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <main className="@container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {pilotBill && <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
           <h2 className="font-bold">{pilotBill.description}</h2>
           <p className="mt-1 text-sm text-slate-700">1–15 December 2026 · ₹{Number(pilotBill.totalAmount).toFixed(2)} · {pilotBill.status}</p>
@@ -254,17 +266,17 @@ const CustomerBillHistory = () => {
 
           <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
             <div>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
+              <h2 className="flex items-center gap-2 text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
                 <FileText size={20} /> Bill History
               </h2>
 
-              <p className="text-sm text-slate-500 mt-2">
+              <p className="text-sm text-slate-600 mt-2">
                 View your previous tiffin bills, payments and pending amounts.
               </p>
             </div>
 
             <div className="rounded-xl bg-white border border-slate-200 px-4 py-3 shadow-sm">
-              <p className="text-xs text-slate-400 uppercase tracking-wide font-bold">
+              <p className="text-xs text-slate-600 uppercase tracking-wide font-bold">
                 Total Bills
               </p>
 
@@ -276,12 +288,12 @@ const CustomerBillHistory = () => {
         </section>
 
         {error && (
-          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         )}
 
-        {bills.length === 0 ? (
+        {error && bills.length === 0 ? null : bills.length === 0 ? (
           <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-10 text-center">
             <div className="w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center mx-auto text-3xl">
               <FileText size={20} />
@@ -291,14 +303,14 @@ const CustomerBillHistory = () => {
               No bills found
             </h3>
 
-            <p className="mt-2 text-sm text-slate-500">
+            <p className="mt-2 text-sm text-slate-600">
               Your bill history will appear here once a bill is generated.
             </p>
           </section>
         ) : (
           <>
             {/* Mobile Cards */}
-            <div className="sm:hidden space-y-3">
+            <div className="grid grid-cols-1 @min-[655px]:grid-cols-2 @min-[1050px]:hidden gap-3">
               {bills.map((bill) => {
                 const isDownloading =
                   downloadingBillId === bill._id;
@@ -310,7 +322,7 @@ const CustomerBillHistory = () => {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="text-xs uppercase tracking-wide font-bold text-slate-400">
+                        <p className="text-xs uppercase tracking-wide font-bold text-slate-600">
                           Invoice
                         </p>
 
@@ -331,7 +343,7 @@ const CustomerBillHistory = () => {
                     <div className="grid grid-cols-2 gap-3 mt-4">
                       {onlinePayment && <div className="col-span-2"><BillPaymentButton bill={bill} enabled={onlinePayment} /></div>}
                       <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
-                        <p className="text-xs text-slate-400 font-semibold">
+                        <p className="text-xs text-slate-600 font-semibold">
                           Period
                         </p>
 
@@ -342,13 +354,13 @@ const CustomerBillHistory = () => {
                           )}
                         </p>
 
-                        <p className="text-xs text-slate-400 mt-1">
+                        <p className="text-xs text-slate-600 mt-1">
                           Cycle {bill.cycle || "—"}
                         </p>
                       </div>
 
                       <div className="rounded-xl bg-blue-50 border border-blue-100 p-3">
-                        <p className="text-xs text-blue-500 font-semibold">
+                        <p className="text-xs text-blue-800 font-semibold">
                           Total
                         </p>
 
@@ -360,7 +372,7 @@ const CustomerBillHistory = () => {
                       </div>
 
                       <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-3">
-                        <p className="text-xs text-emerald-500 font-semibold">
+                        <p className="text-xs text-emerald-800 font-semibold">
                           Paid
                         </p>
 
@@ -372,7 +384,7 @@ const CustomerBillHistory = () => {
                       </div>
 
                       <div className="rounded-xl bg-red-50 border border-red-100 p-3">
-                        <p className="text-xs text-red-500 font-semibold">
+                        <p className="text-xs text-red-800 font-semibold">
                           Pending
                         </p>
 
@@ -423,11 +435,11 @@ const CustomerBillHistory = () => {
             </div>
 
             {/* Desktop Table */}
-            <section className="hidden sm:block bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <section className="hidden @min-[1050px]:block bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[980px] text-sm">
                   <thead>
-                    <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                    <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
                       <th className="text-left px-5 py-4 font-bold">
                         Invoice
                       </th>

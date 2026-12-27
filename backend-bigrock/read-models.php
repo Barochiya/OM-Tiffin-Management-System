@@ -61,6 +61,30 @@ final class ReadModels {
     public function customerStats():array {
         $all=$this->store->all('tiffins');return success(['totalCustomers'=>count($all),'activeCustomers'=>count(array_filter($all,fn($d)=>$d['status']==='Active')),'inactiveCustomers'=>count(array_filter($all,fn($d)=>$d['status']==='Inactive')),'monthlyIncome'=>array_sum(array_column($this->store->all('bills'),'totalAmount'))]);
     }
+    // Preserve the legacy list and its creation-order tie break for other consumers.
+    public function billRegister(array $query):array {
+        $requested=$query['page']??'1';
+        if (!is_string($requested) || !preg_match('/^[1-9][0-9]{0,7}$/D',$requested)) {
+            throw new HttpError(400,'Invalid bill page.');
+        }
+        $size=25;
+        $items=sorted($this->store->all('bills'),['createdAt'=>-1]);
+        $total=count($items);
+        $pages=max(1,(int)ceil($total/$size));
+        $page=min((int)$requested,$pages);
+        $customers=$total?array_column($this->store->all('tiffins'),null,'_id'):[];
+        $rows=[];
+        foreach (array_slice($items,($page-1)*$size,$size) as $item) {
+            $bill=$this->hydrate('bills',$item);
+            $row=only($bill,['invoiceNo','month','year','totalAmount','status']);
+            $customer=$customers[$bill['customer']??'']??null;
+            $row['customer']=$customer?['customerName'=>$customer['customerName']??null]:null;
+            $row['whatsappDelivery']=['status'=>$bill['whatsappDelivery']['status']??null];
+            $rows[]=$row;
+        }
+        return [200,compact('page','pages','total')+['success'=>true,'data'=>$rows]];
+    }
+
     public function bills(?string $customer=null):array {
         $items=sorted($this->store->find('bills',fn($d)=>$customer===null||$d['customer']===$customer),$customer===null?['createdAt'=>-1]:['year'=>-1,'month'=>-1,'cycle'=>-1,'createdAt'=>-1]);
         if($customer===null&&$items){

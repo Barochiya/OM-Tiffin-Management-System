@@ -327,7 +327,7 @@ final class Router {
         $this->route('GET','/bills/delivery-status','admin',fn()=>$r->billDelivery());
         $this->route('POST','/bills/generate','admin',fn($p,$q,$b)=>$billing->generate($b));
         $this->route('GET','/bills/customer/:customerId','admin',fn($p)=>success($r->latestBill($p['customerId'])));
-        $this->route('GET','/bills','admin',fn()=>$r->bills());
+        $this->route('GET','/bills','admin',fn($p,$q)=>($q['view']??null)==='register'?$r->billRegister($q):$r->bills());
         $this->route('POST','/payments/:id/reverse','admin',fn($p,$q,$b,$u)=>$billing->reversePayment($p['id'],$b,$u['_id']));
         $this->route('POST','/bills/:id/cancel','admin',fn($p,$q,$b,$u)=>$billing->cancel($p['id'],$b,$u['_id']));
         $this->route('GET','/bills/:id','admin',fn($p)=>$r->bill($p['id']));

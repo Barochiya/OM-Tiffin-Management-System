@@ -163,9 +163,9 @@ export const setCustomerAccountSetupPassword = async (
   );
   return response.data;
 };
-export const getCustomerBills = async () => {
+export const getCustomerBills = async (signal) => {
   const response = await customerApi.get(
-    "/customer-portal/bills"
+    "/customer-portal/bills", { signal, timeout: 20000 }
   );
   return response.data;
 };

@@ -390,7 +390,7 @@ final class Router {
                 && ($body['payment']['notify']??false)===true) {
                 $special=new SpecialOrders($this->store);
                 return $special->afterPayment($result,$user['_id'],fn($request)=>
-                    $special->notify($request,$user['_id'],new WhatsAppTransport($this->settings)));
+                    $special->notify($request,$user['_id'],new WhatsAppTransport($this->settings),true));
             }
             return $result;
         }

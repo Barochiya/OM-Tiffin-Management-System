@@ -275,7 +275,7 @@ final class WhatsAppTransport {
         return success(['templates'=>Announcements::campaignOptions($result['data']),'limited'=>!empty($result['paging']['next'])]);
     }
     public function announcementDefinition(string $name):array {
-        if (!preg_match('/^om_tiffin_[a-z_]+$/D',$name)) return [];
+        if (!preg_match('/^om_tiffin_[a-z_]+$/D',$name) && !isset(SpecialOrders::MANUAL_BODIES[$name])) return [];
         $account=$this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450';
         $result=$this->templateDefinition($account,'id,name,status,category,language,components','/message_templates','&name='.$name);
         foreach ($result['data']??[] as $row) if (($row['name']??null)===$name && ($row['language']??null)==='en_GB') return $row;
@@ -305,6 +305,16 @@ final class WhatsAppTransport {
         $phone=preg_replace('/\D/','',(string)($payload['to']??''));if(strlen($phone)===10)$phone='91'.$phone;
         if(strlen($phone)<11||strlen($phone)>15)throw new \InvalidArgumentException('Invalid notification recipient');
         if(($payload['kind']??null)==='document-template'){
+            $name=$payload['templateName']??'';
+            if (str_starts_with($name,'om_manual_')) {
+                try {
+                    if (empty($payload['specialDelivery']) || ($payload['languageCode']??'')!=='en_GB' ||
+                        count($payload['components'][0]['parameters']??[])!==7) throw new \RuntimeException();
+                    SpecialOrders::verifyTemplate($this->announcementDefinition($name),$name,7,true);
+                } catch (\Throwable) {
+                    return ['status'=>'failed','error'=>'Unable to verify approved payment template before PDF upload.'];
+                }
+            }
             $base=realpath(getenv('OMTIFFIN_UPLOADS')?:'/home1/maapn1f6/omtiffin-private/private/uploads');$file=realpath($payload['attachment']['path']??'');
             if(!$base||!$file||dirname($file)!==$base||filesize($file)>10*1024*1024||!hash_equals($payload['attachment']['sha256']??'',hash_file('sha256',$file)))throw new \RuntimeException('Private document integrity check failed');
             $upload=curl_init('https://graph.facebook.com/'.$version.'/'.$phoneId.'/media');

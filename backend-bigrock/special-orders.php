@@ -260,6 +260,7 @@ final class SpecialOrders {
                 if (!is_array($body['payment']) || !empty($body['payment']['advance'])) throw new HttpError(400,'Invalid invoice payment.');
                 $payment=$this->payment($order,$body['payment'],$actor,$now);
                 if ($payment['paise']!==$order['details']['total']) throw new HttpError(400,'Paid requires verified full settlement. Use Record payment for partial receipts.');
+                if ($payment['receiptRequested']) $payment['paidAtIssue']=true;
                 $order['payments'][]=$payment;
                 $order['history'][]=['action'=>'payment','at'=>$now,'actor'=>$actor];
             }
@@ -286,6 +287,25 @@ final class SpecialOrders {
         if ($row['kind']==='quotation' && !in_array(self::view($order)['quoteStatus'],['Draft','Sent'],true)) return false;
         try { return $this->recipient($order)===$payload['to']; } catch(HttpError) { return false; }
     }
+    // Exact submitted text, with line breaks collapsed for comparison.
+    public const MANUAL_BODIES=[
+        'om_manual_invoice_paid'=>'Hello {{1}}, your OM Tiffin Service invoice {{2}} was paid at issue. Invoice total: ₹{{3}} Payment received: ₹{{4}} Outstanding balance: ₹{{5}} Payment date: {{6}} Payment status: {{7}} Your paid invoice is attached for your records.',
+        'om_manual_partial_payment'=>'Hello {{1}}, we recorded a partial payment for OM Tiffin Service invoice {{2}}. Invoice total: ₹{{3}} Payment received: ₹{{4}} Remaining balance: ₹{{5}} Payment date: {{6}} Payment status: {{7}} The attached receipt shows this payment and the balance still due.',
+        'om_manual_payment_completed'=>'Hello {{1}}, your final payment for OM Tiffin Service invoice {{2}} has been recorded. Invoice total: ₹{{3}} Final payment received: ₹{{4}} Outstanding balance: ₹{{5}} Payment date: {{6}} Payment status: {{7}} Your balance is now settled. The final receipt is attached.'
+    ];
+    public static function paymentMessage(array $order,array $payment):array {
+        $balance=$payment['outstandingPaise'];
+        $issued=!empty($payment['paidAtIssue']);
+        if (!$order['invoice'] || $payment['against']!==$order['invoice'] || $payment['paise']<=0 ||
+            $balance<0 || $balance!==$order['due'] || ($issued && ($balance || $payment['paise']!==$order['details']['total'])))
+            throw new HttpError(409,'Payment and invoice no longer match.');
+        [$template,$status]=$issued?['om_manual_invoice_paid','Paid in full']:
+            ($balance>0?['om_manual_partial_payment','Partially paid']:['om_manual_payment_completed','Fully settled']);
+        $money=fn(int $n)=>number_format($n/100,2,'.','');
+        $date=(new \DateTimeImmutable($payment['date'].'+05:30'))->format('d/m/Y');
+        return [$template,[$order['details']['name'],$order['invoice'],$money($order['details']['total']),
+            $money($payment['paise']),$money($balance),$date,$status],$issued];
+    }
     public static function verifyTemplate(array $def,string $name,int $count,bool $document):void {
         $body='';$header=false;
         foreach ($def['components']??[] as $part) {
@@ -293,6 +313,10 @@ final class SpecialOrders {
             elseif ($part['type']==='HEADER' && ($part['format']??'')==='DOCUMENT') $header=true;
             elseif ($part['type']!=='FOOTER') throw new HttpError(409,'Unsupported template component.');
         }
+        if (str_starts_with($name,'om_manual_') && (!isset(self::MANUAL_BODIES[$name]) ||
+            !$document || $count!==7 || count($def['components']??[])!==2 ||
+            preg_replace('/\s+/u',' ',trim($body))!==self::MANUAL_BODIES[$name]))
+            throw new HttpError(409,'Manual payment template does not match.');
         preg_match_all('/\{\{(\d+)\}\}/',$body,$matches);
         if (($def['name']??null)!==$name || ($def['language']??null)!=='en_GB' || ($def['status']??null)!=='APPROVED'
             || ($def['category']??null)!=='UTILITY' || $header!==$document || array_map('intval',$matches[1])!==range(1,$count))
@@ -311,7 +335,7 @@ final class SpecialOrders {
                 $result[1]['receiptDelivery']=$previous['status'];
             } else {
                 $enqueue(['id'=>$order['_id'],'revision'=>$order['revision'],'receipt'=>$payment['receipt'],
-                    'kind'=>'receipt','consentConfirmed'=>true,'automatic'=>true]);
+                    'kind'=>'receipt','consentConfirmed'=>true]);
                 $result[1]['receiptDelivery']='queued';
             }
         } catch (\Throwable) {
@@ -319,7 +343,7 @@ final class SpecialOrders {
         }
         return $result;
     }
-    public function notify(array $body,string $actor,WhatsAppTransport $transport):array {
+    public function notify(array $body,string $actor,WhatsAppTransport $transport,bool $automatic=false):array {
         $order=self::view($this->store->get(self::TABLE,self::text($body['id']??''))??throw new HttpError(404,'Order not found.'));
         if (!empty($order['archivedAt']) || ($body['consentConfirmed']??false)!==true || ($body['revision']??null)!==$order['revision'] || !empty($order['cancelled']))
             throw new HttpError(409,'Verify consent and refresh the order.');
@@ -341,11 +365,11 @@ final class SpecialOrders {
             $template='om_tiffin_payment_reminder';$values=[$name,$money($order['due'])];
         } else throw new HttpError(409,'No permitted message for this order.');
         $document=$kind!=='reminder';
-        self::verifyTemplate($transport->announcementDefinition($template),$template,count($values),$document);
-        $automatic=($body['automatic']??false)===true;
         if ($automatic && ($kind!=='receipt'||empty($payment['receiptRequested'])||$payment['actor']!==$actor))
             throw new HttpError(409,'No authorized payment notification.');
-        $paidBill=$automatic && $order['due']===0 && count($order['payments'])===1 && !empty($order['invoice']);
+        $paidBill=false;
+        if ($automatic) [$template,$values,$paidBill]=self::paymentMessage($order,$payment);
+        self::verifyTemplate($transport->announcementDefinition($template),$template,count($values),$document);
         $pdf=$document?$this->pdf($order['_id'],$paidBill?'invoice':$kind,$paidBill?'':$receipt)[1]:null;
         return $this->store->transaction(function()use($order,$kind,$to,$actor,$template,$values,$pdf,$receipt,$automatic){
             $this->store->prepareCollections([self::DELIVERY]);

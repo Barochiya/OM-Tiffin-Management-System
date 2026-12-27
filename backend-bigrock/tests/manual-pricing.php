@@ -68,3 +68,32 @@ check($service->afterPayment($partial,'fixture',$queue)[1]['receiptDelivery']===
 denied(fn()=>$service->save(['requestId'=>bin2hex(random_bytes(16))]+$incoming,'fixture'),409);
 check($service->afterPayment([200,['data'=>$order]],'fixture',$queue)===[200,['data'=>$order]],'No unpaid send');
 echo "PASS synthetic product creation, private default, stale revision, partial receipt balance, mock post-commit failure and duplicate handling.\n";
+
+$rows[0]['description']='Synthetic paid item';
+$atIssue=$apply($bill($rows,41775,['payment'=>['notify'=>true,'reference'=>'issued-demo']+$payment],$fields));
+$settle=function($invoice,$amount)use($apply,$incoming){
+    return $apply(['requestId'=>bin2hex(random_bytes(16)),'id'=>$invoice['_id'],'revision'=>$invoice['revision'],
+        'payment'=>['amount'=>$amount,'date'=>'2026-01-02T00:01']+$incoming['payment']]+$incoming);
+};
+$final=$settle($stored,'60');
+$rows[0]['description']='Synthetic unpaid item';
+$later=$settle($apply($bill($rows,41775,[],$fields)),'417.75');
+foreach ([
+    [$atIssue,'om_manual_invoice_paid','417.75','417.75','0.00','01/01/2026','Paid in full',true],
+    [$stored,'om_manual_partial_payment','80.00','20.00','60.00','01/01/2026','Partially paid',false],
+    [$final,'om_manual_payment_completed','80.00','60.00','0.00','02/01/2026','Fully settled',false],
+    [$later,'om_manual_payment_completed','417.75','417.75','0.00','02/01/2026','Fully settled',false],
+] as [$invoice,$name,$total,$received,$due,$date,$status,$invoicePdf]) {
+    $last=$invoice['payments'][array_key_last($invoice['payments'])];
+    check(OMT\SpecialOrders::paymentMessage($invoice,$last)===[$name,['Synthetic',$invoice['invoice'],$total,$received,$due,$date,$status],$invoicePdf],'Exact payment document and seven variables');
+    $header=['type'=>'HEADER','format'=>'DOCUMENT'];
+    $body=['type'=>'BODY','text'=>OMT\SpecialOrders::MANUAL_BODIES[$name]];
+    $definition=['name'=>$name,'language'=>'en_GB','status'=>'APPROVED','category'=>'UTILITY','components'=>[$header,$body]];
+    OMT\SpecialOrders::verifyTemplate($definition,$name,7,true);
+    foreach ([['status'=>'PENDING'],['status'=>'PAUSED'],['status'=>'REJECTED'],['category'=>'MARKETING'],['language'=>'en'],
+        ['name'=>'om_tiffin_payment_receipt'],['components'=>[$body]],['components'=>[$header,$header,$body]],
+        ['components'=>[$header,['text'=>'Changed '.$body['text']]+$body]]] as $bad)
+        denied(fn()=>OMT\SpecialOrders::verifyTemplate($bad+$definition,$name,7,true),409);
+}
+denied(fn()=>OMT\SpecialOrders::paymentMessage($final,$stored['payments'][0]),409);
+echo "PASS four payment scenarios, invoice vs receipt, seven positional values and blocked unapproved or altered definitions.\n";

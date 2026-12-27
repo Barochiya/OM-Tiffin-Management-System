@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   getAnnouncementDeliveryStatus,
 } from "../services/announcementService";
@@ -8,6 +8,8 @@ export default function AnnouncementDeliveryStatus() {
   const [showArchived, setShowArchived] = useState(false);
   const [filter, setFilter] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [failed,fail]=useState(false);
+  const pending=useRef(false);
   const [loading, setLoading] = useState(true);
 
   // =========================================
@@ -18,7 +20,7 @@ export default function AnnouncementDeliveryStatus() {
     loadData();
 
     const interval = setInterval(() => {
-      loadData();
+      if(!document.hidden)loadData();
     }, 3000);
 
     return () => {
@@ -27,17 +29,18 @@ export default function AnnouncementDeliveryStatus() {
   }, []);
 
   const loadData = async () => {
+    if(pending.current)return;
+    pending.current=true;
     try {
       const response =
         await getAnnouncementDeliveryStatus();
 
-      setData(response.data || []);
-    } catch (error) {
-      console.error(
-        "Failed to load announcement status:",
-        error
-      );
+      if(!Array.isArray(response.data))throw Error();
+      fail(false);setData(response.data);
+    } catch {
+      fail(true);
     } finally {
+      pending.current=false;
       setLoading(false);
     }
   };
@@ -107,7 +110,7 @@ export default function AnnouncementDeliveryStatus() {
     if (status === "accepted" || status === "unknown") return <span className="text-sm font-semibold">{status === "accepted" ? "Accepted by Meta" : "Unconfirmed"}</span>;
     if (status === "read") {
       return (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
+        <span className="inline-flex items-center gap-2 break-words rounded-full bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
           <span>&#128065;</span>
           <span>Read</span>
         </span>
@@ -116,7 +119,7 @@ export default function AnnouncementDeliveryStatus() {
 
     if (status === "delivered") {
       return (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-green-100 px-4 py-2 text-sm font-semibold text-green-700">
+        <span className="inline-flex items-center gap-2 break-words rounded-full bg-green-100 px-4 py-2 text-sm font-semibold text-green-700">
           <span>&#10003;&#10003;</span>
           <span>Delivered</span>
         </span>
@@ -125,7 +128,7 @@ export default function AnnouncementDeliveryStatus() {
 
     if (status === "sent") {
       return (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-700">
+        <span className="inline-flex items-center gap-2 break-words rounded-full bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-700">
           <span>&#10003;</span>
           <span>Sent</span>
         </span>
@@ -134,7 +137,7 @@ export default function AnnouncementDeliveryStatus() {
 
     if (status === "failed") {
       return (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-red-100 px-4 py-2 text-sm font-semibold text-red-700">
+        <span className="inline-flex items-center gap-2 break-words rounded-full bg-red-100 px-4 py-2 text-sm font-semibold text-red-700">
           <span>&#10060;</span>
           <span>Failed</span>
         </span>
@@ -142,7 +145,7 @@ export default function AnnouncementDeliveryStatus() {
     }
 
     return (
-      <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-yellow-100 px-4 py-2 text-sm font-semibold text-yellow-700">
+      <span className="inline-flex items-center gap-2 break-words rounded-full bg-yellow-100 px-4 py-2 text-sm font-semibold text-yellow-700">
         <span>&#9203;</span>
         <span>Pending</span>
       </span>
@@ -153,14 +156,6 @@ export default function AnnouncementDeliveryStatus() {
   // FILTER BUTTON
   // =========================================
 
-  const filters = [
-    ["all", "All"],
-    ["pending", "Pending"], ["accepted", "Accepted"], ["unknown", "Unconfirmed"],
-    ["sent", "Sent"],
-    ["delivered", "Delivered"],
-    ["read", "Read"],
-    ["failed", "Failed"],
-  ];
 
   // =========================================
   // RENDER
@@ -208,17 +203,18 @@ export default function AnnouncementDeliveryStatus() {
         </div>
 
         <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-          <input aria-label="Search announcement deliveries" placeholder="Search customer, phone or announcement" value={searchTerm} onChange={event=>setSearchTerm(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-200 px-4 py-2.5"/>
+          <input aria-label="Search announcement deliveries" placeholder="Search customer, phone or announcement" value={searchTerm} onChange={event=>setSearchTerm(event.target.value)} className="min-w-0 basis-52 grow rounded-xl border border-slate-200 px-4 py-2.5"/>
           <select aria-label="Announcement delivery status" value={filter} onChange={event=>setFilter(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5"><option value="all">All ({totalCount})</option><option value="pending">Pending ({pendingCount})</option><option value="accepted">Accepted</option><option value="unknown">Unconfirmed</option><option value="sent">Sent ({sentCount})</option><option value="delivered">Delivered ({deliveredCount})</option><option value="read">Read ({readCount})</option><option value="failed">Failed ({failedCount})</option></select>
           {archivedCount>0 && <label className="flex items-center gap-2 text-sm text-slate-500"><input type="checkbox" checked={showArchived} onChange={event=>setShowArchived(event.target.checked)}/>Show archived test alerts ({archivedCount})</label>}
         </div>
+        {failed&&<p role="alert" className="mb-4 text-rose-800">Could not refresh delivery history. Results may be incomplete.</p>}
         {loading ? (
           <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
             <p className="text-lg font-semibold text-slate-700">
               Loading announcement status...
             </p>
 
-            <p className="mt-2 text-sm text-slate-400">
+            <p className="mt-2 text-sm text-slate-600">
               Please wait.
             </p>
           </div>
@@ -228,7 +224,7 @@ export default function AnnouncementDeliveryStatus() {
                RESPONSIVE DELIVERY LIST
            ================================= */}
            {/* DESKTOP TABLE */}
-           <div className="hidden overflow-hidden rounded-2xl bg-white shadow-sm md:block">
+           <div className="hidden overflow-hidden rounded-2xl bg-white shadow-sm xl:block">
              <table className="w-full table-fixed">
                <colgroup>
                  <col className="w-[14%]" />
@@ -278,7 +274,7 @@ export default function AnnouncementDeliveryStatus() {
                          No announcement delivery
                          records found.
                        </p>
-                       <p className="mt-1 text-sm text-slate-400">
+                       <p className="mt-1 text-sm text-slate-600">
                          Try changing the search or
                          status filter.
                        </p>
@@ -298,7 +294,7 @@ export default function AnnouncementDeliveryStatus() {
                        </td>
                        {/* PHONE */}
                        <td className="p-4 align-top text-sm text-slate-600">
-                         <div className="whitespace-nowrap">
+                         <div className="break-words">
                            {item.phoneNumber || "-"}
                          </div>
                        </td>
@@ -324,6 +320,7 @@ export default function AnnouncementDeliveryStatus() {
                        {/* STATUS */}
                        <td className="p-4 text-center align-top">
                          {getStatusBadge(item.status)}
+                       {item.scheduledAt&&<p className="text-xs text-slate-600">Scheduled for {new Date(item.scheduledAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST</p>}
                        </td>
                        {/* FAILURE */}
                        <td className="p-4 align-top text-sm">
@@ -332,7 +329,7 @@ export default function AnnouncementDeliveryStatus() {
                              {item.failureReason}
                            </span>
                          ) : (
-                           <span className="text-slate-400">
+                           <span className="text-slate-600">
                              -
                            </span>
                          )}
@@ -346,10 +343,10 @@ export default function AnnouncementDeliveryStatus() {
                                 &#128228;
                               </span>
                               <div className="min-w-0">
-                                <div className="font-semibold whitespace-nowrap">
+                                <div className="font-semibold break-words">
                                   Sent
                                 </div>
-                                <div className="whitespace-nowrap text-xs font-medium text-slate-500">
+                                <div className="break-words text-xs font-medium text-slate-500">
                                   {new Date(item.sentAt).toLocaleString()}
                                 </div>
                               </div>
@@ -361,10 +358,10 @@ export default function AnnouncementDeliveryStatus() {
                                 &#10003;&#10003;
                               </span>
                               <div className="min-w-0">
-                                <div className="font-semibold whitespace-nowrap">
+                                <div className="font-semibold break-words">
                                   Delivered
                                 </div>
-                                <div className="whitespace-nowrap text-xs font-medium text-green-600">
+                                <div className="break-words text-xs font-medium text-green-600">
                                   {new Date(item.deliveredAt).toLocaleString()}
                                 </div>
                               </div>
@@ -376,10 +373,10 @@ export default function AnnouncementDeliveryStatus() {
                                 &#128065;
                               </span>
                               <div className="min-w-0">
-                                <div className="font-semibold whitespace-nowrap">
+                                <div className="font-semibold break-words">
                                   Read
                                 </div>
-                                <div className="whitespace-nowrap text-xs font-medium text-blue-600">
+                                <div className="break-words text-xs font-medium text-blue-600">
                                   {new Date(item.readAt).toLocaleString()}
                                 </div>
                               </div>
@@ -414,7 +411,7 @@ export default function AnnouncementDeliveryStatus() {
              </table>
            </div>
            {/* MOBILE CARDS */}
-           <div className="space-y-4 md:hidden">
+           <div className="space-y-4 xl:hidden">
              {filteredData.length === 0 ? (
                <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
                  <div className="text-4xl">
@@ -424,7 +421,7 @@ export default function AnnouncementDeliveryStatus() {
                    No announcement delivery
                    records found.
                  </p>
-                 <p className="mt-1 text-sm text-slate-400">
+                 <p className="mt-1 text-sm text-slate-600">
                    Try changing the search or
                    status filter.
                  </p>
@@ -438,7 +435,7 @@ export default function AnnouncementDeliveryStatus() {
                    {/* CARD HEADER */}
                    <div className="flex items-start justify-between gap-3">
                      <div className="min-w-0">
-                       <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
+                       <p className="text-xs font-bold uppercase tracking-wide text-slate-600">
                          Customer
                        </p>
                        <p className="mt-1 break-words text-base font-bold text-slate-800">
@@ -447,11 +444,12 @@ export default function AnnouncementDeliveryStatus() {
                      </div>
                      <div className="shrink-0">
                        {getStatusBadge(item.status)}
+                       {item.scheduledAt&&<p className="text-xs text-slate-600">Scheduled for {new Date(item.scheduledAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST</p>}
                      </div>
                    </div>
                    {/* PHONE */}
                    <div className="mt-4 rounded-xl bg-slate-50 p-3">
-                     <p className="text-xs font-semibold text-slate-400">
+                     <p className="text-xs font-semibold text-slate-600">
                        Phone
                      </p>
                      <p className="mt-1 break-all text-sm font-semibold text-slate-700">
@@ -460,7 +458,7 @@ export default function AnnouncementDeliveryStatus() {
                    </div>
                    {/* ANNOUNCEMENT */}
                    <div className="mt-3 rounded-xl bg-slate-50 p-3">
-                     <p className="text-xs font-semibold text-slate-400">
+                     <p className="text-xs font-semibold text-slate-600">
                        Announcement
                      </p>
                      <p className="mt-1 break-words font-semibold text-slate-800">
@@ -472,9 +470,10 @@ export default function AnnouncementDeliveryStatus() {
                        </p>
                      )}
                    </div>
+                   {item.parts?.map(part=><p key={part.partNumber}>Part {part.partNumber} - {part.status} {part.failureReason}</p>)}
                    {/* TEMPLATE */}
                    <div className="mt-3 rounded-xl bg-slate-50 p-3">
-                     <p className="text-xs font-semibold text-slate-400">
+                     <p className="text-xs font-semibold text-slate-600">
                        Template
                      </p>
                      <p className="mt-1 break-all text-sm text-slate-700">
@@ -584,324 +583,7 @@ export default function AnnouncementDeliveryStatus() {
                  </div>
                ))
              )}
-           </div>           {/* =================================
-                SEARCH
-            ================================= */}
-
-            <div className="mb-5">
-              <div className="relative">
-
-                <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg text-slate-400">
-                  &#128269;
-                </span>
-
-                <input
-                  type="text"
-                  placeholder="Search customer, phone, title or template..."
-                  value={searchTerm}
-                  onChange={(e) =>
-                    setSearchTerm(e.target.value)
-                  }
-                  className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-12 pr-4 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                />
-
-              </div>
-            </div>
-
-            {/* =================================
-                FILTERS
-            ================================= */}
-
-            <div className="mb-6 flex flex-wrap gap-3">
-
-              {filters.map(
-                ([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() =>
-                      setFilter(value)
-                    }
-                    className={`rounded-full px-5 py-2.5 text-sm font-semibold transition ${
-                      filter === value
-                        ? "bg-blue-600 text-white shadow-sm"
-                        : "bg-white text-slate-700 shadow-sm hover:bg-slate-200"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                )
-              )}
-
-            </div>
-
-            {/* =================================
-                TABLE
-            ================================= */}
-
-            <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
-
-              <div className="overflow-x-auto">
-
-                <table className="w-full min-w-[1150px]">
-
-                  <thead className="bg-slate-100">
-
-                    <tr>
-
-                      <th className="p-4 text-left text-sm font-bold text-slate-700">
-                        Customer
-                      </th>
-
-                      <th className="p-4 text-left text-sm font-bold text-slate-700">
-                        Phone
-                      </th>
-
-                      <th className="p-4 text-left text-sm font-bold text-slate-700">
-                        Announcement
-                      </th>
-
-                      <th className="p-4 text-left text-sm font-bold text-slate-700">
-                        Template
-                      </th>
-
-                      <th className="p-4 text-center text-sm font-bold text-slate-700">
-                        Status
-                      </th>
-
-                      <th className="p-4 text-left text-sm font-bold text-slate-700">
-                        Failure Reason
-                      </th>
-
-                      <th className="p-4 text-left text-sm font-bold text-slate-700">
-                        Timeline
-                      </th>
-
-                    </tr>
-
-                  </thead>
-
-                  <tbody>
-
-                    {filteredData.length === 0 ? (
-                      <tr>
-
-                        <td
-                          colSpan="7"
-                          className="p-12 text-center"
-                        >
-
-                          <div className="text-4xl">
-                            &#128196;
-                          </div>
-
-                          <p className="mt-3 font-semibold text-slate-700">
-                            No announcement delivery
-                            records found.
-                          </p>
-
-                          <p className="mt-1 text-sm text-slate-400">
-                            Try changing the search or
-                            status filter.
-                          </p>
-
-                        </td>
-
-                      </tr>
-                    ) : (
-                      filteredData.map((item) => (
-                        <tr
-                          key={item._id}
-                          className="border-t border-slate-200 transition hover:bg-slate-50"
-                        >
-
-                          {/* CUSTOMER */}
-
-                          <td className="p-4 align-top">
-
-                            <div className="font-semibold text-slate-800">
-                              {item.customerName ||
-                                "Customer"}
-                            </div>
-
-                          </td>
-
-                          {/* PHONE */}
-
-                          <td className="p-4 align-top text-sm text-slate-600">
-                            {item.phoneNumber || "-"}
-                          </td>
-
-                          {/* ANNOUNCEMENT */}
-
-                          <td className="p-4 align-top">
-
-                            <div className="font-semibold text-slate-800">
-                              {item.title || "-"}
-                            </div>
-
-                            <div className="mt-1 max-w-xs truncate text-xs text-slate-500">
-                              {item.message || "-"}
-                            </div>
-
-                          </td>
-
-                          {/* TEMPLATE */}
-
-                          <td className="p-4 align-top">
-
-                            <span className="break-all text-sm text-slate-600">
-                              {item.templateName || "-"}
-                            </span>
-
-                          </td>
-
-                          {/* STATUS */}
-
-                          <td className="p-4 text-center align-top">
-                            {getStatusBadge(
-                              item.status
-                            )}
-                          </td>
-
-                          {/* FAILURE */}
-
-                          <td className="max-w-xs p-4 align-top text-sm">
-
-                            {item.failureReason ? (
-                              <span className="text-red-600">
-                                {item.failureReason}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">
-                                -
-                              </span>
-                            )}
-
-                          </td>
-
-                          {/* TIMELINE */}
-
-                          <td className="p-4 align-top">
-
-                            <div className="flex min-w-[260px] flex-col gap-2 text-sm">
-
-                              {/* SENT */}
-
-                              {item.sentAt && (
-                                <div className="flex items-center gap-2 text-slate-600">
-
-                                  <span className="w-5 text-center">
-                                    &#128228;
-                                  </span>
-
-                                  <span>
-                                    Sent:
-                                  </span>
-
-                                  <span className="font-medium">
-                                    {new Date(
-                                      item.sentAt
-                                    ).toLocaleString()}
-                                  </span>
-
-                                </div>
-                              )}
-
-                              {/* DELIVERED */}
-
-                              {item.deliveredAt && (
-                                <div className="flex items-center gap-2 text-green-600">
-
-                                  <span className="w-5 text-center font-bold">
-                                    &#10003;&#10003;
-                                  </span>
-
-                                  <span>
-                                    Delivered:
-                                  </span>
-
-                                  <span className="font-medium">
-                                    {new Date(
-                                      item.deliveredAt
-                                    ).toLocaleString()}
-                                  </span>
-
-                                </div>
-                              )}
-
-                              {/* READ */}
-
-                              {item.readAt && (
-                                <div className="flex items-center gap-2 text-blue-600">
-
-                                  <span className="w-5 text-center">
-                                    &#128065;
-                                  </span>
-
-                                  <span>
-                                    Read:
-                                  </span>
-
-                                  <span className="font-medium">
-                                    {new Date(
-                                      item.readAt
-                                    ).toLocaleString()}
-                                  </span>
-
-                                </div>
-                              )}
-
-                              {/* PENDING */}
-
-                              {item.status ===
-                                "pending" && (
-                                <div className="flex items-center gap-2 text-orange-600">
-
-                                  <span className="w-5 text-center">
-                                    &#9203;
-                                  </span>
-
-                                  <span className="font-medium">
-                                    Waiting for WhatsApp
-                                  </span>
-
-                                </div>
-                              )}
-
-                              {/* FAILED */}
-
-                              {item.status ===
-                                "failed" && (
-                                <div className="flex items-center gap-2 text-red-600">
-
-                                  <span className="w-5 text-center">
-                                    &#10060;
-                                  </span>
-
-                                  <span className="font-medium">
-                                    Sending failed
-                                  </span>
-
-                                </div>
-                              )}
-
-                            </div>
-
-                          </td>
-
-                        </tr>
-                      ))
-                    )}
-
-                  </tbody>
-
-                </table>
-
-              </div>
-
-            </div>
-
+           </div>
             {/* =================================
                 FOOTER INFO
             ================================= */}

@@ -13,7 +13,7 @@ final class SpecialOrders {
         return trim($v);
     }
     private static function money(mixed $v):int {
-        if (!preg_match('/^\d{1,7}(?:\.\d{1,2})?$/D',(string)$v)) throw new HttpError(400,'Enter a non-negative amount with up to two decimals.');
+        if ((!is_string($v)&&!is_int($v)&&!is_float($v)) || !preg_match('/^\d{1,7}(?:\.\d{1,2})?$/D',(string)$v)) throw new HttpError(400,'Enter a non-negative amount with up to two decimals.');
         return Wallet::paise($v);
     }
     private static function local(string $stamp):string {
@@ -25,6 +25,57 @@ final class SpecialOrders {
         if (!$parsed || $parsed->format($format)!==$value) throw new HttpError(400,'Check date and time.');
         return $value;
     }
+    // Versioned manual rows only. Keep the original integral quotation path intact.
+    private function manualLine(array $row):array {
+        $unit=self::text($row['unit']??'',40,true);
+        $base=self::text($row['baseUnit']??'',40,true);
+        $units=['kg'=>['mass',1000],'g'=>['mass',1],'L'=>['volume',1000],'ml'=>['volume',1],
+            'piece'=>['count',1],'dozen'=>['count',12]];
+        [$family,$factor]=$units[$unit]??['custom',1];
+        [$group,$divisor]=$units[$base]??['custom',1];
+        if ($unit!==$base && ($family==='custom'||$family!==$group)) throw new HttpError(400,'Incompatible billing units.');
+        $raw=$row['quantity']??null;
+        if (!is_string($raw) || !preg_match('/^(\d{1,9})(?:\.(\d{1,3}))?$/D',$raw,$m)) throw new HttpError(400,'Use up to three quantity decimals.');
+        $q=(int)$m[1]*1000+(int)str_pad($m[2]??'',3,'0');
+        $rate=self::money($row['rate']??'');
+        $scale=1000*$divisor;
+        if (!$q || !$rate || $q*$factor>100000*$scale ||
+            (($row['pricing']??'')==='package' && ($q%1000 || $unit!==$base)) ||
+            (!in_array($family,['mass','volume'],true)&&$q%1000))
+            throw new HttpError(400,'Check unit, positive rate and permitted quantity.');
+        // Bound the product before multiplication. Round once to the nearest paise, half up.
+        $price=$rate*$factor;
+        if ($q>intdiv(1000000000*$scale,$price)) throw new HttpError(400,'Item amount exceeds the invoice limit.');
+        $value=$q*$price;
+        $linePaise=intdiv($value+intdiv($scale,2),$scale);
+        $mode=$row['mode']??'quantity';
+        if (!$linePaise || !in_array($mode,['quantity','amount'],true) ||
+            ($mode==='amount' && ($value%$scale || self::money($row['requested']??'')!==$linePaise)) ||
+            ($row['linePaise']??null)!==$linePaise) throw new HttpError(400,'Quantity, price and amount do not agree.');
+        $productId=self::text($row['productId']??'',64);
+        if ($productId!=='') {
+            $product=$this->store->get('websitemenus',$productId);
+            $today=self::local('now');
+            if (!$product || !empty($product['archivedAt']) || !($product['active']??true)
+                || (!empty($product['validFrom']) && substr($product['validFrom'],0,10)>$today)
+                || (!empty($product['validUntil']) && substr($product['validUntil'],0,10)<$today)
+                || ($product['revision']??0)!==($row['productRevision']??null)
+                || ($product['name']??'')!==($row['description']??null)
+                || (($product['unit']??'')!=='' && self::unitKey($product['unit'])!==$base)
+                || (($row['meal']??'')!=='Special / Bulk' && !in_array($product['mealType']??'Both',[$row['meal'],'Both'],true)))
+                throw new HttpError(409,'Product changed or unavailable. Select it again.');
+        }
+        return ['quantity'=>$raw,'unit'=>$unit,'rate'=>$rate/100,'baseUnit'=>$base,'linePaise'=>$linePaise,
+            'productId'=>$productId,'mode'=>$mode];
+    }
+    private static function unitKey(string $unit):string {
+        return match(strtolower(trim($unit))){
+            'kg','kilogram','kilograms'=>'kg','g','gram','grams'=>'g','l','litre','liter'=>'L',
+            'ml','millilitre','milliliter'=>'ml','piece','pieces','pc','pcs'=>'piece','dozen'=>'dozen',
+            'box','plate','packet','tiffin'=>strtolower(trim($unit)),default=>trim($unit)
+        };
+    }
+
     private function details(array $input,bool $quote):array {
         $data=[];
         foreach (['customerId','name','mobile','address','email','company','businessDetails','terms','notes','event'] as $key)
@@ -36,7 +87,9 @@ final class SpecialOrders {
         }
         if (!preg_match('/^91[6-9]\d{9}$/D',WalletTopUps::phone($data['mobile'])) || ($data['email'] && !filter_var($data['email'],FILTER_VALIDATE_EMAIL)))
             throw new HttpError(400,'Check mobile and email.');
-        $data['eventAt']=self::date($input['eventAt']??'',true);
+        $manual=!$quote && ($input['pricingVersion']??null)===2;
+        if (!$manual && array_key_exists('pricingVersion',$input)) throw new HttpError(400,'Invalid pricing version.');
+        $data['eventAt']=$manual && ($input['eventAt']??'')===''?'':self::date($input['eventAt']??'',true);
         if ($quote) {
             $data['validUntil']=self::date($input['validUntil']??'');
             if ($data['validUntil']<self::local('now')) throw new HttpError(400,'Quotation already expired.');
@@ -44,12 +97,20 @@ final class SpecialOrders {
         if (!is_array($input['items']??null) || !$input['items'] || count($input['items'])>100) throw new HttpError(400,'Enter 1 to 100 items.');
         $subtotal=0;
         foreach ($input['items'] as $row) {
-            $qty=filter_var($row['quantity']??null,FILTER_VALIDATE_INT);
-            if (!$qty || $qty<1 || $qty>100000) throw new HttpError(400,'Enter a positive whole quantity.');
-            $rate=self::money($row['rate']??'');
-            $subtotal+=$qty*$rate;
-            $line=['description'=>self::text($row['description']??'',500,true),'quantity'=>$qty,
-                'unit'=>self::text($row['unit']??'',40,true),'rate'=>$rate/100];
+            if (!is_array($row)) throw new HttpError(400,'Invalid item.');
+            if ($manual) {
+                if (!isset($row['pricing'])) throw new HttpError(400,'Choose pricing.');
+                $line=$this->manualLine($row)+['description'=>self::text($row['description']??'',500,true)];
+                $subtotal+=$line['linePaise'];
+            } else {
+                if (array_intersect(['linePaise','baseUnit','productId','mode'],array_keys($row))) throw new HttpError(400,'Check pricing version.');
+                $qty=filter_var($row['quantity']??null,FILTER_VALIDATE_INT);
+                if (!$qty || $qty<1 || $qty>100000) throw new HttpError(400,'Enter a positive whole quantity.');
+                $rate=self::money($row['rate']??'');
+                $subtotal+=$qty*$rate;
+                $line=['description'=>self::text($row['description']??'',500,true),'quantity'=>$qty,
+                    'unit'=>self::text($row['unit']??'',40,true),'rate'=>$rate/100];
+            }
             if (isset($row['pricing'])) {
                 $pricing=$row['pricing'];
                 $meal=$row['meal']??'';
@@ -78,6 +139,7 @@ final class SpecialOrders {
         $data['deduction']=$data['discountType']==='percent'?intdiv($subtotal*$discount+5000,10000):$discount;
         $data['total']=$subtotal+Wallet::paise($data['delivery'])+Wallet::paise($data['other'])-$data['deduction'];
         if ($data['deduction']>$subtotal || $data['total']<=0 || $data['total']>999999999 || !empty($input['tax'])) throw new HttpError(400,'Check total and discount. No verified tax rule configured.');
+        if ($manual && ($input['total']??null)!==$data['total']) throw new HttpError(409,'Review the agreed invoice total.');
         return $data;
     }
     public static function view(array $order):array {
@@ -138,7 +200,17 @@ final class SpecialOrders {
         }
         return ['receipt'=>'SR-'.strtoupper(bin2hex(random_bytes(8))),'paise'=>$paise,'method'=>$method,'reference'=>$ref,
             'date'=>$date,'notes'=>self::text($input['notes']??'',500),'actor'=>$actor,'recordedAt'=>$now,
+            'receiptRequested'=>($input['notify']??false)===true && isset($order['invoice']),
+            'outstandingPaise'=>self::view($order)['due']-$paise,
             'against'=>$order['invoice']??$order['quotation'],'advance'=>!isset($order['invoice']) || ($input['advance']??false)===true];
+    }
+    private static function comparable(array $details):array {
+        unset($details['validUntil']);
+        foreach ($details['items'] as &$item) {
+            $item['baseUnit']??=$item['unit'];
+            unset($item['mode'],$item['linePaise'],$item['productId']);
+        }
+        return $details;
     }
     public function save(array $body,string $actor):array {
         $token=self::text($body['requestId']??'',70,true);
@@ -156,7 +228,7 @@ final class SpecialOrders {
                     if (empty($other['archivedAt']) && empty($other['cancelled']) && (
                         ($action==='quote' && isset($other['quotation']) && $other['details']==$order['details']) ||
                         ($action==='bill' && (isset($other['invoice']) || ($other['quoteStatus']??null)==='Accepted')
-                            && array_diff_key($other['details'],['validUntil'=>true])==$order['details'])))
+                            && self::comparable($other['details'])==self::comparable($order['details']))))
                         throw new HttpError(409,'Matching order already exists. Review it first.');
                 if ($action==='quote') {
                     $order['quotation']='SQ-'.strtoupper(substr($id,0,16));
@@ -183,6 +255,13 @@ final class SpecialOrders {
             if ($action==='bill'||$action==='convert') {
                 $order['invoice']='SB-'.strtoupper(substr($order['_id'],0,16));
                 $order['issuedAt']=$now;
+            }
+            if ($action==='bill' && array_key_exists('payment',$body)) {
+                if (!is_array($body['payment']) || !empty($body['payment']['advance'])) throw new HttpError(400,'Invalid invoice payment.');
+                $payment=$this->payment($order,$body['payment'],$actor,$now);
+                if ($payment['paise']!==$order['details']['total']) throw new HttpError(400,'Paid requires verified full settlement. Use Record payment for partial receipts.');
+                $order['payments'][]=$payment;
+                $order['history'][]=['action'=>'payment','at'=>$now,'actor'=>$actor];
             }
             $order['revision']++;
             $order['history'][]=['action'=>$action,'at'=>$now,'actor'=>$actor];
@@ -219,6 +298,27 @@ final class SpecialOrders {
             || ($def['category']??null)!=='UTILITY' || $header!==$document || array_map('intval',$matches[1])!==range(1,$count))
             throw new HttpError(409,'Matching approved Utility template unavailable. No message queued.');
     }
+    // Only invoked after the outermost idempotency transaction returns.
+    public function afterPayment(array $result,string $actor,callable $enqueue):array {
+        $order=$result[1]['data'];
+        $payment=$order['payments'][array_key_last($order['payments'])]??null;
+        if (empty($order['invoice']) || empty($payment['receiptRequested']) || $payment['actor']!==$actor) return $result;
+        $result[1]['receiptDelivery']='unconfirmed';
+        try {
+            $identity=$order['_id'].':receipt:'.$payment['receipt'];
+            $previous=$this->store->first(self::DELIVERY,fn($d)=>$d['identity']===$identity);
+            if ($previous) {
+                $result[1]['receiptDelivery']=$previous['status'];
+            } else {
+                $enqueue(['id'=>$order['_id'],'revision'=>$order['revision'],'receipt'=>$payment['receipt'],
+                    'kind'=>'receipt','consentConfirmed'=>true,'automatic'=>true]);
+                $result[1]['receiptDelivery']='queued';
+            }
+        } catch (\Throwable) {
+            // The payment is committed. Never retry an uncertain delivery automatically.
+        }
+        return $result;
+    }
     public function notify(array $body,string $actor,WhatsAppTransport $transport):array {
         $order=self::view($this->store->get(self::TABLE,self::text($body['id']??''))??throw new HttpError(404,'Order not found.'));
         if (!empty($order['archivedAt']) || ($body['consentConfirmed']??false)!==true || ($body['revision']??null)!==$order['revision'] || !empty($order['cancelled']))
@@ -242,12 +342,16 @@ final class SpecialOrders {
         } else throw new HttpError(409,'No permitted message for this order.');
         $document=$kind!=='reminder';
         self::verifyTemplate($transport->announcementDefinition($template),$template,count($values),$document);
-        $pdf=$document?$this->pdf($order['_id'],$kind,$receipt)[1]:null;
-        return $this->store->transaction(function()use($order,$kind,$to,$actor,$template,$values,$pdf,$receipt){
+        $automatic=($body['automatic']??false)===true;
+        if ($automatic && ($kind!=='receipt'||empty($payment['receiptRequested'])||$payment['actor']!==$actor))
+            throw new HttpError(409,'No authorized payment notification.');
+        $paidBill=$automatic && $order['due']===0 && count($order['payments'])===1 && !empty($order['invoice']);
+        $pdf=$document?$this->pdf($order['_id'],$paidBill?'invoice':$kind,$paidBill?'':$receipt)[1]:null;
+        return $this->store->transaction(function()use($order,$kind,$to,$actor,$template,$values,$pdf,$receipt,$automatic){
             $this->store->prepareCollections([self::DELIVERY]);
             $identity=$order['_id'].':'.$kind.':'.($kind==='receipt'?$receipt:$order['revision']);
             if ($kind==='reminder') $identity.=':'.self::local('now');
-            $last=$this->store->first(self::DELIVERY,fn($d)=>$d['identity']===$identity && $d['status']!=='failed');
+            $last=$this->store->first(self::DELIVERY,fn($d)=>$d['identity']===$identity && ($automatic || $d['status']!=='failed'));
             if ($last) throw new HttpError(409,'This notification is already recorded. Check its status.');
             $row=$this->store->put(self::DELIVERY,['identity'=>$identity,'order'=>$order['_id'],'revision'=>$order['revision'],
                 'kind'=>$kind,'template'=>$template,'actor'=>$actor,'consentConfirmed'=>true,'status'=>'queued'],true);

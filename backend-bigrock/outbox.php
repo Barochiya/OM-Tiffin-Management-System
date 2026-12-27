@@ -121,6 +121,10 @@ final class OutboxWorker {
                                 $eligible=false;
                                 break;
                             }
+                            if (!empty($row['marketingCampaign']) && (($person['marketingConsent']??false)!==true ||
+                                ($person['whatsappConsent']??false)!==true || ($person['status']??'')!=='Active' ||
+                                ($person['customerName']??'')!==$row['customerName'] ||
+                                count($this->store->find('tiffins',fn($p)=>WalletTopUps::phone($p['phone']??'')===$payload['to']))!==1)) break;
                             if (Announcements::matches($row['audience'],$person,$row['serviceAudience']??false)) $eligible=true;
                         }
                     }
@@ -263,6 +267,12 @@ final class WhatsAppTransport {
         $data = $this->templateDefinition($id, 'name,language,status,category');
         return ($data['name']??null)===$name&&($data['language']??null)==='en_GB'
             &&($data['category']??null)==='UTILITY'&&($data['status']??null)==='APPROVED';
+    }
+    public function campaignTemplates():array {
+        $account=$this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450';
+        $result=$this->templateDefinition($account,'name,status,category,language,parameter_format,components','/message_templates','&limit=100');
+        if (!is_array($result['data']??null)) throw new HttpError(503,'Template approval could not be verified.');
+        return success(['templates'=>Announcements::campaignOptions($result['data']),'limited'=>!empty($result['paging']['next'])]);
     }
     public function announcementDefinition(string $name):array {
         if (!preg_match('/^om_tiffin_[a-z_]+$/D',$name)) return [];

@@ -163,6 +163,10 @@ final class Router {
         $this->route('POST','/whatsapp/webhook','webhook',fn($p,$q,$b)=>$webhook->receive($b));
         $this->route('POST','/whatsapp-inbox/reject-payment/:id','admin',fn($p,$q,$b)=>(new Inbox($store))->reject($p['id'],$b));
         $this->route('POST','/whatsapp-inbox/:id/reply','admin',fn($p,$q,$b,$user)=>(new Inbox($store))->reply($p['id'],$b,$user['_id'],$announcements));
+        $this->route('GET','/announcements/templates','admin',fn()=>(new WhatsAppTransport($settings))->campaignTemplates());
+        $this->route('POST','/announcements/campaign-preview','admin',fn($p,$q,$b,$user)=>$announcements->campaign($b,$user['_id'],false));
+        $this->route('POST','/announcements/campaign-confirm','admin',fn($p,$q,$b,$user)=>$announcements->campaign($b,$user['_id'],true));
+        $this->route('POST','/announcements/campaign-audience','admin',fn($p,$q,$b)=>$announcements->campaignAudience($b));
         $this->route('GET','/announcements/audience','admin',fn($p,$q)=>$announcements->audienceCounts($q['audience']??'all',$q));
         $this->route('POST','/announcements/preview','admin',fn($p,$q,$b,$user)=>$announcements->preview($b,$user['_id']));
         $this->route('POST','/announcements/send','admin',fn($p,$q,$b,$user)=>$announcements->sendConfirmed($b,$user['_id']));
@@ -380,9 +384,15 @@ final class Router {
                 if(str_starts_with($path,'/customer-portal/wallet/razorpay/')||$route['path']==='/razorpay/wallet/webhook')return $call();
                 if(in_array($route['path'],['/customer-portal/bills/:billId/pay-online','/razorpay/bills/webhook','/billing/razorpay/settings','/online-payments/sync'],true))return $call();
                 if(in_array($route['path'], ['/bills/generate-all','/bills/send-whatsapp','/bills/retry/:billId'],true)&&$this->razorpayBills->enabled())return $call();
-                return $this->store->operation($key,hash('sha256',serialize([$query,$body])),$call);
+                $result=$this->store->operation($key,hash('sha256',serialize([$query,$body])),$call);
+            } else $result=$call();
+            if ($method==='POST' && $route['path']==='/special-orders' && in_array($body['action']??'',['bill','payment'],true)
+                && ($body['payment']['notify']??false)===true) {
+                $special=new SpecialOrders($this->store);
+                return $special->afterPayment($result,$user['_id'],fn($request)=>
+                    $special->notify($request,$user['_id'],new WhatsAppTransport($this->settings)));
             }
-            return $call();
+            return $result;
         }
         throw new HttpError(404,'Route not found');
     }

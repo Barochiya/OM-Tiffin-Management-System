@@ -1,3 +1,4 @@
+import ManualDesk,{RecordPayment} from "./ManualDesk";
 import {useEffect,useRef,useState} from "react";
 import api from "../services/api";
 import {confirmAction} from "../services/notifications";
@@ -109,12 +110,12 @@ export function Paper({order,quotes,receipt,contact,report}){
     {report?Object.entries(report).map(([label,rows])=><section key={label}><h3>{label}</h3>
       <table><tbody>{rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></section>):
     <><div className="so-parties"><div><small>Customer</small><h3>{d.name}</h3>{[d.mobile,d.email,d.company,d.businessDetails].filter(Boolean).map((v,i)=><div key={i}>{v}</div>)}</div>
-      <div><small>Event & delivery</small><h3>{stamp(d.eventAt+"+05:30")} IST</h3>{d.address}<p>{d.event}</p></div></div>
+      <div><small>Event & delivery</small><h3>{d.eventAt?stamp(d.eventAt+"+05:30")+" IST":"Delivery details"}</h3>{d.address}<p>{d.event}</p></div></div>
       <strong className="so-state">{receipt?"Payment received":quotes?order.quoteStatus:order.paymentStatus}</strong>
-      {receipt?<><p>Against {receipt.against} · {receipt.method} · {receipt.reference}</p><h2>Received {money(receipt.paise)}</h2><p>{receipt.notes}</p></>:
+      {receipt?<><p>Against {receipt.against} · {receipt.method} · {receipt.reference}</p><h2>Received {money(receipt.paise)}</h2><p>{Number.isInteger(receipt.outstandingPaise)&&(receipt.outstandingPaise?"Outstanding after receipt: "+money(receipt.outstandingPaise):"Fully settled")}</p><p>{receipt.notes}</p></>:
       <>{quotes?<p>Valid through {d.validUntil}</p>:order.quotation&&<p>From {order.quotation}</p>}
         <table className="so-lines"><thead><tr>{["Description","Qty","Unit","Rate","Amount"].map(t=><th key={t}>{t}</th>)}</tr></thead>
-          <tbody>{d.items.map((r,i)=><tr key={i}><td><strong>{r.description}</strong><div>{r.meal} · {r.pricing==="extra"?"Separate extra":r.pricing==="package"?"Package":"Individual"}</div>{r.included?.map((v,j)=><p key={j}>{v.description} / {v.quantity} {v.unit} per {r.unit} / {v.quantity*r.quantity} included</p>)}</td><td>{r.quantity}</td><td>{r.unit}</td><td>{money(amount(r.rate))}</td><td>{money(amount(r.rate)*r.quantity)}</td></tr>)}</tbody></table>
+          <tbody>{d.items.map((r,i)=><tr key={i}><td><strong>{r.description}</strong><div>{r.meal} · {r.pricing==="extra"?"Separate extra":r.pricing==="package"?"Package":"Individual"}</div>{r.included?.map((v,j)=><p key={j}>{v.description} / {v.quantity} {v.unit} per {r.unit} / {v.quantity*r.quantity} included</p>)}</td><td>{r.quantity}</td><td>{r.unit}</td><td>{money(amount(r.rate))}{r.baseUnit?" / "+r.baseUnit:""}</td><td>{money(r.linePaise??amount(r.rate)*r.quantity)}</td></tr>)}</tbody></table>
         <dl>{[["Subtotal",d.subtotal],["Delivery",amount(d.delivery)],["Other charges",amount(d.other)],["Discount",-d.deduction],[quotes?"Quotation total":"Total bill amount",d.total],...quotes?[]:[["Advance received",advance],["Additional payments",order.received-advance],["Total received",order.received],["Outstanding",order.due]]].map(([k,v])=><div className={k==="Quotation total"||k==="Total bill amount"?"so-total":""} key={k}><dt>{k}</dt><dd>{money(v)}</dd></div>)}</dl>
         {!quotes&&order.payments.map(r=><p key={r.receipt}>{r.receipt} · {r.date.replace("T"," ")} · {r.method} · {money(r.paise)}</p>)}
         <section className="so-terms"><strong>Terms and conditions</strong><p>{d.terms?.trim()?d.terms:"No terms specified"}</p></section>
@@ -129,17 +130,18 @@ function download(bytes,name){
 }
 
 export default function SpecialOrders({quotes=false}){
+  const [loading,setLoading]=useState(true),[manage,setManage]=useState(false);
   const [data,setData]=useState({orders:[],customers:[]}),[order,setOrder]=useState(null),[details,setDetails]=useState(null);
   const [payment,setPayment]=useState(null),[receipt,setReceipt]=useState(null),[report,setReport]=useState(false);
   const [search,setSearch]=useState(""),[status,setStatus]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState("");
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[contact,setContact]=useState("");
   const paper=useRef(null),lock=useRef(false),request=useRef(null);
   async function load(){
-    try{const res=await api.get("/special-orders");setData(res.data.data);setOrder(old=>res.data.data.orders.find(o=>o._id===old?._id)||old);}
-    catch{setError("Unable to load special orders. Refresh to retry.");}
+    try{const res=await api.get("/special-orders",{timeout:20000});setData(res.data.data);setOrder(old=>res.data.data.orders.find(o=>o._id===old?._id)||old);}
+    catch{setError("Unable to load special orders. Refresh to retry.");}finally{setLoading(false)}
   }
   useEffect(()=>{load();api.get("/document-design").then(r=>setContact(r.data.data.bill.contact)).catch(()=>{});},[]);
-  const reset=()=>{setPayment(null);setReceipt(null);setReport(false);setDetails(null);setOrder(null);setError("");};
+  const reset=()=>{setManage(false);setPayment(null);setReceipt(null);setReport(false);setDetails(null);setOrder(null);setError("");};
   async function save(action,extra={}){
     if(lock.current)return;
     lock.current=true;setBusy(true);setError("");
@@ -147,9 +149,10 @@ export default function SpecialOrders({quotes=false}){
       const body={action,id:order?._id,revision:order?.revision,...extra};
       const signature=JSON.stringify(body);
       if(request.current?.signature!==signature)request.current={signature,id:crypto.randomUUID()};
-      const {data:response}=await api.post("/special-orders",{...body,requestId:request.current.id});
+      const {data:response}=await api.post("/special-orders",{...body,requestId:request.current.id},{timeout:30000});
       request.current=null;
       reset();setOrder(response.data);await load();
+      if(response.receiptDelivery) setError("Payment saved. WhatsApp status: "+response.receiptDelivery+". Check delivery history before retrying.");
     }catch(e){setError(e.response?.data?.message||"Save unconfirmed. Retry unchanged or refresh to check.");}
     finally{lock.current=false;setBusy(false);}
   }
@@ -203,12 +206,13 @@ export default function SpecialOrders({quotes=false}){
   const total=details?subtotal+amount(details.delivery)+amount(details.other)-(details.discountType==="percent"?Math.round(subtotal*amount(details.discount)/10000):amount(details.discount)):0;
   const field=(id,type,required,options)=><Field key={id} {...{id,type,required,options}} values={payment||details} set={payment?setPayment:setDetails}/>;
   const action=(key,label)=><button disabled={busy} onClick={async()=>{if(await confirmAction(label+"?"))save(key);}}>{label}</button>;
-  return <main className="so">
+  return <main className={quotes?"so":"so manual-desk"}>
     <div className="so-bar"><div><small>Special / Bulk Orders</small><h1>{quotes?"Quotations":"Manual Billing"}</h1></div>
-      {details||order||report?<button disabled={busy} onClick={reset}>Back to list</button>:<button className="so-primary" onClick={()=>setDetails(empty)}>+ New {quotes?"quotation":"bill"}</button>}</div>
+      {!quotes&&!details&&!order&&!report&&!manage&&<button onClick={()=>setManage(true)}>Manage products</button>}
+      {details||order||report||manage?<button disabled={busy} onClick={reset}>Back to list</button>:<button className="so-primary" onClick={()=>setDetails(empty)}>+ New {quotes?"quotation":"bill"}</button>}</div>
     {error&&<p role="alert">{error}</p>}
     <fieldset disabled={busy}>
-    {details?<form onSubmit={async e=>{e.preventDefault();if(await confirmAction("Confirm the agreed menu, quantities and rates and "+(quotes?"save quotation":"finalize invoice")+" for "+money(total)+"?"))save(order?"edit":quotes?"quote":"bill",{details:{...details,menuConfirmed:true}});}}>
+    {loading?<p role="status">Loading orders...</p>:!quotes&&(details||manage)?<ManualDesk initial={details||empty} customers={data.customers} save={save} busy={busy} close={reset} manage={manage}/>:!quotes&&payment?<RecordPayment {...{order,payment,setPayment,save,busy}}/>:details?<form onSubmit={async e=>{e.preventDefault();if(await confirmAction("Confirm the agreed menu, quantities and rates and "+(quotes?"save quotation":"finalize invoice")+" for "+money(total)+"?"))save(order?"edit":quotes?"quote":"bill",{details:{...details,menuConfirmed:true}});}}>
       <h2>Order details</h2>
       <select aria-label="Customer" value={details.customerId||""} onChange={e=>{const c=data.customers.find(r=>r._id===e.target.value);setDetails({...details,customerId:c?._id||"",name:c?.customerName||"",mobile:c?.phone||"",address:c?.address||"",email:c?.email||""});}}>
         <option value="">One-time customer</option>{data.customers.map(c=><option key={c._id} value={c._id}>{c.customerName} · {c.phone}</option>)}</select>
@@ -246,7 +250,7 @@ export default function SpecialOrders({quotes=false}){
         <label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>
       <div className="so-grid">{totals.map(([k,v])=><div className="so-stat" key={k}>{k}<h2>{money(v)}</h2></div>)}</div>
       <div className="so-actions"><button onClick={()=>setReport(true)}>PDF report</button><button onClick={()=>download(financeXlsx(sheets),"special-orders.xlsx")}>Excel</button><button onClick={()=>download(financeCsv(sheets),"special-orders.csv")}>CSV</button></div>
-      {!rows.length&&<p>No matching orders.</p>}
+      {!rows.length&&!error&&<p>No matching orders.</p>}
       {rows.map(r=><button className="so-row" key={r._id} onClick={()=>setOrder(r)}><strong>{r.details.name}</strong><span>{quotes?r.quotation:r.invoice}</span><span>{phase(r)}</span><strong>{money(r.details.total)}</strong></button>)}
     </>}
     </fieldset>

@@ -4,6 +4,14 @@ import {strFromU8, unzipSync} from 'fflate';
 import {toPaise, usageGroups, usageSheet, usageTotals} from './messagingUsage.js';
 import {financeCsv, financeSheets, financeXlsx} from './financeExport.js';
 
+test('finance screen keeps a full month on one page and exports every date',async()=>{
+ const {readFile}=await import('node:fs/promises');const source=await readFile(new URL('../components/DailyFinanceBreakdown.jsx',import.meta.url),'utf8');
+ assert.ok(Number(source.match(/const pageSize=(\d+)/)[1])>=31);
+ const daily=Array.from({length:16},(_,i)=>({date:'2026-12-'+(16+i),lunchQty:i===15?7:0}));
+ const sheets=financeSheets({dateRange:{from:'2026-12-16',to:'2026-12-31'},snapshot:'synthetic',summary:{},entries:[],actualReceipts:[],pgCharges:[],salaryPayments:[],daily,categoryBreakdown:[],monthlyAdjustments:[]});
+ const rows=Object.values(sheets).find(sheet=>sheet.some(row=>row[0]==='2026-12-16'));assert.deepEqual(rows.at(-1).slice(0,3),['2026-12-31',undefined,7]);assert.match(financeCsv(sheets),/"2026-12-31"/);
+});
+
 test('finance exports preserve numeric totals, original bill details and inert descriptions',()=>{
  const report={
   dateRange:{from:'2026-12-01',to:'2026-12-31'},snapshot:'synthetic',

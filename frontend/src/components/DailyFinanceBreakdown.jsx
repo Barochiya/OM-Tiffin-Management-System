@@ -9,7 +9,8 @@ const fields=[
 ];
 const count=value=>Number(value??0).toLocaleString('en-IN');
 const format=(key,value,money)=>key.endsWith('Paise')?money(value):count(value);
-const pageSize=15;
+// A full calendar month always fits on one page, so the last dates of a cycle are never on a hidden page.
+const pageSize=31;
 
 export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustments=[],pgCharges=[],today,summary,money,dayLabel}){
   const [page,setPage]=useState(0);

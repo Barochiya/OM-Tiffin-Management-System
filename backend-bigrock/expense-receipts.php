@@ -5,7 +5,7 @@ namespace OMT;
 final class ExpenseReceipts {
     public function __construct(private Store $store) {}
 
-    private static function verify(string $encoded):array {
+    public static function verify(string $encoded):array {
         $bytes=base64_decode($encoded,true);
         if (!$bytes || strlen($bytes)>2097152 || base64_encode($bytes)!==$encoded || stripos($bytes,'<?php')!==false)
             throw new HttpError(400,'Choose a valid receipt up to 2 MiB.');

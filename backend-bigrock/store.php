@@ -15,18 +15,21 @@ class Store {
     /** Return counts only. Never expose recipients, message IDs or payloads. */
     public function metaUsage(string $from,string $to,array $links):array {
         $messages=[];
+        $template=fn($name)=>is_string($name)&&preg_match('/^[a-z_][a-z0-9_]{0,127}$/D',$name)?$name:'Unavailable';
         $zone=new \DateTimeZone('Asia/Kolkata');
         if (isset($this->pdo) && $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)==='mysql') {
-            $q=$this->pdo->prepare("SELECT provider_id,completed_at FROM omt_outbox WHERE provider_id IS NOT NULL AND completed_at>=? AND completed_at<?");
+            $q=$this->pdo->prepare("SELECT event_key,payload,provider_id,completed_at FROM omt_outbox WHERE provider_id IS NOT NULL AND completed_at>=? AND completed_at<?");
             $utc=new \DateTimeZone('UTC');
             $q->execute([(new \DateTimeImmutable($from,$zone))->setTimezone($utc)->format('Y-m-d H:i:s'),
                 (new \DateTimeImmutable($to,$zone))->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s')]);
             foreach ($q as $row) if ($row['provider_id']) {
                 $day=(new \DateTimeImmutable($row['completed_at'],$utc))->setTimezone($zone)->format('Y-m-d');
-                $messages[$row['provider_id']]=[$day,'Unavailable'];
+                // The template name was always in the encrypted queue record. Nothing else is taken from it.
+                try{$name=OutboxCrypto::decode($row['event_key'],$row['payload'],$this->outboxKey())['templateName']??null;}catch(\Throwable){$name=null;}
+                $messages[$row['provider_id']]=[$day,$template($name),null,null];
             }
         }
-        foreach (['specialorderdeliveries','announcementdeliveries','whatsappmessages','customerloginiddeliveries','employeenotifications','pgnotifications','customerotps','employeeotps','reviewinvitationdeliveries','reviewthankyoudeliveries','bills','payments'] as $table) {
+        foreach (['specialorderdeliveries','announcementdeliveries','whatsappmessages','customerloginiddeliveries','employeenotifications','pgnotifications','customerotps','employeeotps','reviewinvitationdeliveries','reviewthankyoudeliveries','bills','payments','customermodificationdeliveries','walletfailurenotices'] as $table) {
             foreach ($this->metaFields($table) as $m) {
                 if ($table==='whatsappmessages' && ($m['direction']??'')!=='outgoing') continue;
                 $d=$m['whatsappDelivery']??$m;
@@ -37,16 +40,25 @@ class Store {
                 if (!$day && is_string($time) && strtotime($time)!==false)
                     $day=(new \DateTimeImmutable($time))->setTimezone($zone)->format('Y-m-d');
                 if (!$day || $day<$from || $day>$to) continue;
-                $name=$d['templateName']??$d['template']??'';
-                $messages[$id]=[$day,is_string($name)&&preg_match('/^[a-z_][a-z0-9_]{0,127}$/D',$name)?$name:'Unavailable'];
+                $name=$template($d['templateName']??$d['template']??null);
+                if ($name==='Unavailable') $name=$messages[$id][1]??$name;
+                $status=null;
+                foreach (['status','whatsappStatus','deliveryStatus'] as $key) if (in_array($d[$key]??null,['accepted','sent','delivered','read','failed'],true)) $status=$d[$key];
+                $pricing=$d['meta']['pricing']??['category'=>$d['meta.pricing.category']??null,'type'=>$d['meta.pricing.type']??null];
+                $messages[$id]=[$day,$name,$status,MetaCharges::pricing($pricing)];
             }
         }
+        $observed=array_column($this->all(MetaCharges::MESSAGES),null,'hash');
         $groups=[];
-        foreach($messages as $id=>[$day,$name]) {
-            $category=$links[hash('sha256',$id)]??'Unavailable';
-            $verified=isset($links[hash('sha256',$id)]);
-            $key=$day.'|'.$name.'|'.$category.'|'.(int)$verified;
-            $groups[$key]??=compact('category','verified')+['date'=>$day,'template'=>$name,'count'=>0];
+        foreach($messages as $id=>[$day,$name,$status,$pricing]) {
+            $hash=hash('sha256',$id);$seen=$observed[$hash]??[];
+            $pricing=isset($seen['category'])||isset($seen['billing'])?$seen:$pricing;
+            $verified=isset($links[$hash]);
+            // Only Meta's own callback or statement names a billing category. The template's category is not proof.
+            $category=$links[$hash]??$pricing['category']??'Unavailable';
+            $billing=$pricing['billing']??null;$status=$seen['status']??$status??'unknown';
+            $key=implode('|',[$day,$name,$category,(int)$verified,$billing,$status]);
+            $groups[$key]??=compact('category','verified','billing','status')+['date'=>$day,'template'=>$name,'count'=>0];
             $groups[$key]['count']++;
         }
         krsort($groups);
@@ -58,7 +70,7 @@ class Store {
             return;
         }
         // No message content, OTP, phone or customer details leave the database.
-        $fields=['direction','whatsappMessageId','messageId','sentAt','whatsappSentAt','templateName','template'];
+        $fields=['direction','whatsappMessageId','messageId','sentAt','whatsappSentAt','templateName','template','status','whatsappStatus','deliveryStatus','meta.pricing.category','meta.pricing.type'];
         $projection=implode(',',array_map(fn($f)=>"COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(document,'$.whatsappDelivery.$f')),'null'),NULLIF(JSON_UNQUOTE(JSON_EXTRACT(document,'$.$f')),'null')) AS `$f`",$fields));
         $q=$this->pdo->prepare("SELECT $projection FROM omt_documents WHERE collection_name=? AND (document LIKE '%whatsappMessageId%' OR document LIKE '%messageId%')");
         $q->execute([$table]);

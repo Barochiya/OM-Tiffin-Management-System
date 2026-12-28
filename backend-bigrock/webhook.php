@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/modifications.php';
+require_once __DIR__.'/meta-charges.php';
 require_once __DIR__.'/website-fulfillment.php';
 require_once __DIR__.'/razorpay-pilot-bill.php';
 final class TextResponse {public function __construct(public readonly string $text){}}
@@ -49,6 +50,7 @@ final class Webhook {
     private function delivery(array $event):void {
         $id=$event['id']??null;$status=$event['status']??null;$ranks=['pending'=>0,'accepted'=>0,'sent'=>1,'delivered'=>2,'read'=>3,'failed'=>0];
         if(!is_string($id)||!in_array($status,['sent','delivered','read','failed'],true))return;$date=$this->date($event['timestamp']??null);$reason=(string)($event['errors'][0]['title']??$event['errors'][0]['message']??'Message failed');
+        if($id!=='')MetaCharges::observe($this->store,$event);
         if ($id!=='' && !empty($this->settings['websiteCheckout']['adminPhone'])) {
             foreach ($this->store->all('websiteorders') as $o) {
                 if (($o['channel']??'')!=='web-prepaid') continue;

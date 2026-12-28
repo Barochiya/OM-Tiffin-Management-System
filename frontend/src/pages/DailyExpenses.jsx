@@ -210,6 +210,11 @@ export default function DailyExpenses(){
     <label className="text-sm font-semibold">Activity through<input type="date" name="to" className={field} /></label>
     <button type="submit" className="rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white">Apply activity dates</button>
     <button type="button" className="rounded-xl border px-4 py-3 text-sm" onClick={()=>{manualPeriod.current=true;const today=getBusinessDate();setMonth(today.slice(0,7));setCycle('all');setScope('range');setRange({from:today,to:today});}}>Today</button>
+    <label className="text-sm font-semibold">Quick period<select className={field} value="" onChange={event=>{
+     const today=getBusinessDate(),[year,mon]=today.split('-').map(Number),iso=(y,m,d)=>new Date(Date.UTC(y,m-1,d)).toISOString().slice(0,10),[,,date]=today.split('-').map(Number);
+     const spans={yesterday:[iso(year,mon,date-1),iso(year,mon,date-1)],current:[iso(year,mon,1),today],previous:[iso(year,mon-1,1),iso(year,mon,0)],financial:[iso(mon>3?year:year-1,4,1),today]};
+     const [from,to]=spans[event.target.value];manualPeriod.current=true;setMonth(to.slice(0,7));setCycle('all');setScope('range');setRange({from,to});
+    }}><option value="" disabled>Choose</option><option value="yesterday">Yesterday</option><option value="current">Current month to date</option><option value="previous">Previous month</option><option value="financial">Financial year to date</option></select></label>
     <label className="text-sm font-semibold">Report period<select className={field} value={scope} onChange={event=>{manualPeriod.current=true;setScope(event.target.value);setRange(null);}}>
      <option value="month">Monthly</option><option value="year">Yearly</option><option value="all">All Time</option>{scope==='range'&&<option value="range">Selected dates</option>}
     </select></label>
@@ -247,7 +252,7 @@ export default function DailyExpenses(){
     description="Verified cash outflow excludes these expenses and may be incomplete."
     records={report.expensePaymentEvidenceGaps} getKey={row=>row._id} renderRecord={row=>`${row.title||row.categoryName} · ${row.expensePeriod||(row.date?dayLabel(row.date):'Date unavailable')} · ${row._id}`}/>
   </section>}
-  {report?.messaging&&<MessagingSummary data={report.messaging} range={report.dateRange}/>}
+  {report?.messaging&&<MessagingSummary data={report.messaging} range={report.dateRange} reload={load}/>}
   {!!(report?.daily?.length||report?.monthlyAdjustments?.length||report?.pgCharges?.length)&&<DailyFinanceBreakdown key={report.dateRange.from+'-'+report.dateRange.to} daily={report.daily} entries={[...report.entries,...(report.messaging?.dailyEntries||[])]} monthlyAdjustments={report.monthlyAdjustments} pgCharges={report.pgCharges} today={getBusinessDate()} summary={summary} money={money} dayLabel={dayLabel}/>}
   <FinanceDetail report={report} catalog={catalog} filters={expenseFilters} onFilters={setExpenseFilters}/>
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><header className="border-b p-5"><h2 className="text-lg font-bold text-slate-900">Billing cycle overview</h2><p className="mt-1 text-sm text-slate-500">Receipt totals follow the linked invoice, including payments received later. Expenses use their actual date.</p></header><div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="bg-slate-50 text-slate-600"><tr>{['Bill cycle','Invoice income','Received against bills','Expenses','Net earnings'].map(label=><th key={label} className="px-5 py-3 font-semibold">{label}</th>)}</tr></thead><tbody>{(report?.cycles||[]).map(row=><tr key={row.cycle} className="border-t"><td className="px-5 py-4 font-medium">{month} · Cycle {row.cycle}</td><td className="px-5 py-4 text-blue-700">{money(row.incomePaise)}</td><td className="px-5 py-4">{money(row.collectionPaise)}</td><td className="px-5 py-4 text-orange-700">{money(row.expensePaise)}</td><td className="px-5 py-4 font-semibold text-emerald-700">{money(row.netPaise)}</td></tr>)}</tbody></table></div></section>

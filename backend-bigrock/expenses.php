@@ -166,7 +166,8 @@ final class Expenses {
         $summary['averageProfitPaise']=$qty&&!$unassignedRows?(int)round(($revenue-$cost)/$qty):null;
         unset($summary);
         $snapshot=$data;
-        unset($snapshot['generatedAt']);
+        // Delivery receipts and volume syncs change no amount, so they must not block a download.
+        unset($snapshot['generatedAt'],$snapshot['messaging']['usage'],$snapshot['messaging']['meta']);
         $data['snapshot']=hash('sha256',json_encode($snapshot,JSON_THROW_ON_ERROR));
         return $data;
     }

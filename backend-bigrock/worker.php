@@ -49,8 +49,15 @@ try{
         if(!$file||!$private||dirname($file)!==$private)throw new \RuntimeException('Approved events must be in the private configuration directory');
         $keys=json_decode(file_get_contents($file),true,64,JSON_THROW_ON_ERROR);if(!is_array($keys)||!array_is_list($keys))throw new \RuntimeException('Invalid approved event list');
     }else throw new \RuntimeException('Explicit worker mode required');
-    if(!$keys)exit;
-    $transport=new WhatsAppTransport($settings);$worker=new OutboxWorker($store,$settings,fn($payload)=>$transport->template($payload));
+    $transport=new WhatsAppTransport($settings);
+    // Uses the existing message schedule, after any waiting messages. A failure never affects sending.
+    $volumes=function()use($mode,$store,$transport,$settings):void{
+        if($mode!=='--scheduled'||($settings['metaBilling']['volumeSync']??true)===false||empty($settings['WHATSAPP_ACCESS_TOKEN']))return;
+        try{require_once __DIR__.'/router.php';(new MetaCharges($store))->sync(fn($a,$b)=>$transport->pricingVolumes($a,$b),new \DateTimeImmutable());}catch(\Throwable){}
+    };
+    if(!$keys){$volumes();exit;}
+    $worker=new OutboxWorker($store,$settings,fn($payload)=>$transport->template($payload));
     $outcomes=$worker->runApproved($keys);$counts=array_count_values(array_values($outcomes));
     echo json_encode(['processed'=>count($outcomes),'outcomes'=>$counts],JSON_THROW_ON_ERROR).PHP_EOL;
+    $volumes();
 }catch(\Throwable){fwrite(STDERR,"OM_TIFFIN_WORKER_STOPPED: review private configuration and approved event scope.\n");exit(1);}

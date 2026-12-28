@@ -10,7 +10,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
   const font=s=>path.join(__dirname,'../assets/fonts/NotoSans'+(/[\u0a80-\u0aff]/.test(s)?'Gujarati':/[\u0900-\u097f]/.test(s)?'Devanagari':'')+'-Regular.ttf');
   const date=v=>new Date(v).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'});
   const number=r?.receipt || (quote?order.quotation:order.invoice);
-  const title=r?'Payment receipt':quote?'Quotation':order.documentTitle||'Special order invoice';
+  const title=r?'Payment receipt':quote?'Quotation':'Special order invoice';
   function header(){
     doc.image(path.join(__dirname,'../../frontend/src/assets/logo.png'),40,35,{fit:[56,56]});
     doc.fillColor(navy).font('Helvetica-Bold').fontSize(15).text('OM TIFFIN SERVICE',110,46);
@@ -34,21 +34,12 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
   line(d.name+'    '+d.mobile,14);line([d.company,d.businessDetails,d.address,d.email].filter(Boolean).join('  |  '));
   if(d.eventAt||d.event)line('Event   '+(d.eventAt?d.eventAt.replace('T',' ')+' IST   ':'')+d.event,10,muted);
   const widths=[192,65,65,86,107];
-  // Extras can mix scripts in one name, so each run uses its own font.
-  function mixed(text,x,y,width){
-    doc.fontSize(9).fillColor(navy);
-    for(const part of text.split('\n')){
-      const runs=part.match(/[\u0a80-\u0aff\u200c\u200d]+|[\u0900-\u097f]+|[^\u0900-\u097f\u0a80-\u0aff\u200c\u200d]+/g)||[' '];
-      runs.forEach((run,i)=>{const options={width,continued:i<runs.length-1};doc.font(font(run));if(i)doc.text(run,options);else doc.text(run,x,y,options);});
-      y=doc.y;
-    }
-  }
   function row(cells,heading=false){
     const height=Math.max(...cells.map((s,i)=>doc.font(font(s)).fontSize(9).heightOfString(String(s),{width:widths[i]-12})))+15;
     if(doc.y+height>765){doc.addPage();header();if(!heading)tableHeader();}
     const y=doc.y;let x=40;
     doc.rect(x,y,515,height).fill(heading?navy:'#f1f6fb');
-    cells.forEach((s,i)=>{if(order.documentTitle&&!heading&&!i)mixed(String(s),x+6,y+6,widths[i]-12);else doc.font(font(s)).fontSize(9).fillColor(heading?'white':navy).text(String(s),x+6,y+6,{width:widths[i]-12,align:i>=3?'right':'left'});x+=widths[i];});
+    cells.forEach((s,i)=>{doc.font(font(s)).fontSize(9).fillColor(heading?'white':navy).text(String(s),x+6,y+6,{width:widths[i]-12,align:i>=3?'right':'left'});x+=widths[i];});
     doc.y=y+height+2;
   }
   function tableHeader(){row(['Description','Qty','Unit','Rate','Amount'],true);}
@@ -58,7 +49,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
     line('Received    '+money(r.paise),17,green);line(r.notes);
   }else{
     room(85);
-    line(order.documentTitle?'Approved extras':'Confirmed menu & pricing',12,blue);
+    line('Confirmed menu & pricing',12,blue);
     tableHeader();
     d.items.forEach(i=>{
       const label=i.pricing?i.meal+' / '+i.pricing+'\n':'';
@@ -69,9 +60,7 @@ module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,rejec
     });
     const advance=order.payments.reduce((n,v)=>n+(v.advance?v.paise:0),0);
     const totals=[['Subtotal',d.subtotal],['Delivery',Math.round(d.delivery*100)],['Other charges',Math.round(d.other*100)],['Discount',-d.deduction],[quote?'Quotation total':'Invoice total',d.total]];
-    if(order.documentTitle)totals.splice(0,4);
-    else if(!quote)totals.push(['Advance',advance],['Additional payments',order.received-advance]);
-    if(!quote)totals.push(['Total received',order.received],['Outstanding',order.due]);
+    if(!quote)totals.push(['Advance',advance],['Additional payments',order.received-advance],['Total received',order.received],['Outstanding',order.due]);
     room(totals.length*19+45);doc.y+=12;
     totals.forEach(([k,v],i)=>{
       const y=doc.y,highlight=i===totals.length-1;

@@ -1,6 +1,5 @@
 import ModificationProducts from "./ModificationProducts";
 import ApprovedExtras from "../components/ApprovedExtras";
-import ExtraInvoices from "../components/ExtraInvoices";
 import { getBusinessDate } from "../utils/businessDate";
 import useOverlayFocus from "../hooks/useOverlayFocus";
 import { useCallback, useEffect, useState } from "react";
@@ -198,7 +197,6 @@ export default function CustomerModificationRequests() {
           <label>Service month<input type="month" required value={period.year+"-"+String(period.month).padStart(2,"0")} onChange={e=>{const [year,month]=e.target.value.split("-").map(Number);if(year>=2000&&month)setPeriod({...period,year,month})}}/></label>
           <label>Billing cycle<select value={period.cycle} onChange={e=>setPeriod({...period,cycle:e.target.value})}><option value="1">1 to 15</option><option value="2">16 to month end</option></select></label>
         </div>
-        <ExtraInvoices key={"invoices-"+Object.values(period).join("-")} {...period}/>
         <ApprovedExtras key={Object.values(period).join("-")} {...period}/>
       </>:pricing?<ModificationProducts/>:<>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">

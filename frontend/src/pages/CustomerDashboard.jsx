@@ -9,7 +9,6 @@ import {
 } from "../services/customerAuthService";
 import useCustomerAutoRefresh from "../customer/hooks/useCustomerAutoRefresh";
 import CustomerModificationRequest from "../customer/components/CustomerModificationRequest";
-import CustomerExtraInvoices from "../customer/components/CustomerExtraInvoices";
 import CustomerRankingCard from "../components/CustomerRankingCard";
 import CustomerOverview from "../customer/components/CustomerOverview";
 import { currentBillingPeriod } from "../services/billingCycle";
@@ -290,8 +289,7 @@ const CustomerDashboard = () => {
             </div>
           </div>
         </section>
-        <section id="customer-modifications" aria-label="Tiffin modification"><CustomerModificationRequest /></section>
-        <CustomerExtraInvoices />      {/* Meal History */}
+        <section id="customer-modifications" aria-label="Tiffin modification"><CustomerModificationRequest /></section>      {/* Meal History */}
         <section className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="p-5 sm:p-6 border-b border-slate-100">
             <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5">

@@ -205,12 +205,6 @@ final class Router {
         $extras=new ApprovedExtras($store,$settings);
         $this->route('GET','/approved-extras','admin',fn($p,$q)=>$extras->listing($q));
         $this->route('PUT','/approved-extras/:id','admin',fn($p,$q,$b,$user)=>$extras->correct($p['id'],$b,$user['_id']));
-        $extraInvoices=new ExtraInvoices($store);
-        $this->route('GET','/extra-invoices','admin',fn($p,$q)=>$extraInvoices->listing($q));
-        $this->route('POST','/extra-invoices','admin',fn($p,$q,$b,$user)=>$extraInvoices->save($b,$user['_id']));
-        $this->route('GET','/extra-invoices/:id/pdf','admin',fn($p,$q)=>$extraInvoices->pdf($p['id'],(string)($q['receipt']??'')));
-        $this->route('GET','/customer-portal/extra-invoices','customer',fn($p,$q,$b,$user)=>$extraInvoices->forCustomer($user['customer']));
-        $this->route('GET','/customer-portal/extra-invoices/:id/pdf','customer',fn($p,$q,$b,$user)=>$extraInvoices->pdf($p['id'],(string)($q['receipt']??''),$user['customer']));
         $this->route('GET','/customer-modification-admin/products','admin',fn()=>$modifications->productList());
         $this->route('PUT','/customer-modification-admin/products','admin',fn($p,$q,$b,$user)=>$modifications->saveProduct($b,$user['_id']));
         $this->route('GET','/customer-portal/modification-products','customer',fn($p,$q)=>$modifications->productList(is_string($q['meal']??null)?$q['meal']:''));

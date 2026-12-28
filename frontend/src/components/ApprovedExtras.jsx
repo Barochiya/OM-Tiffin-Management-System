@@ -74,7 +74,7 @@ export default function ApprovedExtras({ date, month, year, cycle, hideEmpty = f
       <h2 className="text-lg font-bold text-slate-900">Approved Extras</h2>
       <button type="button" className="min-h-11 rounded-lg border border-slate-200 px-3" onClick={() => setReload(value => value + 1)}>Refresh extras</button>
     </div>
-    <p>Posted from approved requests. Billed on a separate extras invoice, never on the regular bill or wallet. Do not enter them again in Daily Entry.</p>
+    <p>Posted from approved requests. Not added to regular quantities, the regular bill or the wallet. Do not enter them again in Daily Entry.</p>
     {error && <p role="alert" className="text-red-800">{error}</p>}
     {!data && !error && <p role="status">Loading extras...</p>}
     {data && !data.enabled && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Automatic posting is off. Approvals record the decision only.</p>}

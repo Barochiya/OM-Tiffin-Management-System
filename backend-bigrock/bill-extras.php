@@ -34,21 +34,36 @@ final class BillExtras {
     /** Extras for one cycle, up to today. Rates are the approved ones, quantities include corrections. */
     public static function lines(Store $store,string $customer,string $start,string $end):array {
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');$lines=[];
-        $rows=$store->find(self::LEDGER,fn($d)=>$d['customer']===$customer&&$d['day']>=$start&&$d['day']<$end&&$d['day']<=$today);
-        foreach(sorted($rows,['day'=>1,'meal'=>-1,'_id'=>1]) as $row)foreach($row['lines'] as $line)if($line['quantity']>0)
+        foreach($store->find(self::LEDGER,fn($d)=>$d['customer']===$customer&&$d['day']>=$start&&$d['day']<$end&&$d['day']<=$today) as $row)array_push($lines,...self::rowLines($row));
+        return self::ordered($lines);
+    }
+    private static function ordered(array $lines):array {
+        usort($lines,fn($a,$b)=>[$a['day'],$b['meal'],$a['source']]<=>[$b['day'],$a['meal'],$b['source']]);return $lines;
+    }
+    private static function rowLines(array $row):array {
+        $lines=[];
+        foreach($row['lines'] as $line)if($line['quantity']>0)
             $lines[]=['source'=>$row['_id'],'version'=>$row['version'],'day'=>$row['day'],'meal'=>$row['meal'],'kind'=>$line['kind'],'name'=>$line['name'],'unit'=>$line['unit'],
                 'quantity'=>$line['quantity'],'approvedQuantity'=>$line['approvedQuantity'],'ratePaise'=>$line['ratePaise'],'amountPaise'=>$line['ratePaise']*$line['quantity']];
         return $lines;
     }
-    /** Called only when an admin generates this cycle's invoice. $bill is null for a new one. */
-    public static function snapshot(Store $store,string $customer,array $period,?array $bill,int $carried):?array {
-        $old=$bill['approvedExtras']??null;
-        // The balance already moved to the next invoice, so its extras stay as they were.
-        if(!empty($bill['carriedForward']))return $old;
-        $lines=self::lines($store,$customer,substr($period['startDate'],0,10),substr($period['endDate'],0,10));
+    /** Extras for a new invoice. An existing invoice keeps its own until an admin approves an adjustment. */
+    public static function snapshot(Store $store,string $customer,array $period,int $carried):?array {
+        return self::totals(self::lines($store,$customer,substr($period['startDate'],0,10),substr($period['endDate'],0,10)),$carried,0);
+    }
+    /** The same invoice with one approved request added, updated or removed. Regular charges are not recalculated. */
+    public static function adjust(array $bill,array $row):array {
+        if(($bill['status']??'')==='Cancelled'||!empty($bill['carriedForward']))throw new HttpError(409,'This invoice is closed or carried forward, so its extras cannot change.');
+        $old=$bill['approvedExtras']??[];$bill=self::regular($bill);
+        $kept=array_filter($old['lines']??[],fn($l)=>$l['source']!==$row['_id']);
+        $next=self::totals(self::ordered([...$kept,...self::rowLines($row)]),$old['carriedPaise']??0,$old['paidPaise']??0);
+        if($next)$bill['approvedExtras']=$next;else unset($bill['approvedExtras']);
+        return self::combine($bill);
+    }
+    private static function totals(array $lines,int $carried,int $paid):?array {
         $sum=fn(bool $tiffin)=>array_sum(array_map(fn($l)=>($l['kind']==='tiffin')===$tiffin?$l['amountPaise']:0,$lines));
         $next=['lines'=>$lines,'tiffinPaise'=>$sum(true),'itemPaise'=>$sum(false),'totalPaise'=>$sum(true)+$sum(false),
-            'carriedPaise'=>$old['carriedPaise']??$carried,'paidPaise'=>$old['paidPaise']??0];
+            'carriedPaise'=>$carried,'paidPaise'=>$paid];
         if($next['totalPaise']+$next['carriedPaise']<$next['paidPaise'])throw new HttpError(409,'More was paid for extras than their corrected total. Review the refund first.');
         return $lines||$next['carriedPaise']||$next['paidPaise']?$next:null;
     }

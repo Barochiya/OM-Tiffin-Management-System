@@ -4,6 +4,36 @@ import api from "../services/customerModificationAdminService";
 const rupees = paise => "₹" + (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const input = "rounded-lg border border-slate-300 bg-white p-2";
 
+function InvoiceState({ row, onSaved }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function approve(event) {
+    event.preventDefault();
+    if (busy || reason.trim().length < 5) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.post(`/approved-extras/${row._id}/invoice`, { version: row.version, expectedPaise: row.adjustment.toPaise, reason: reason.trim() });
+      onSaved();
+    } catch (err) {
+      setError(err.response?.data?.message || "Unable to confirm the adjustment. Refresh before trying again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (row.billing === "closed") return <p className="rounded-lg bg-amber-50 p-3 text-amber-900"><strong>Pending adjustment, not billed.</strong> Invoice {row.invoice} is closed or carried forward. The owner must decide how to resolve this. Do not create another invoice.</p>;
+  if (row.billing !== "adjustment") return <p className="text-xs">{row.billing === "waiting" ? "Will be added when this cycle's bill is first generated." : row.invoice ? `Matches invoice ${row.invoice}` : "Nothing to bill"}</p>;
+  return <form onSubmit={approve} className="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-900">
+    <p><strong>Pending adjustment.</strong> Invoice {row.invoice} ({row.adjustment.status}) was finalized without this change. Approving changes its total from {rupees(row.adjustment.fromPaise)} to {rupees(row.adjustment.toPaise)}.</p>
+    {error && <p role="alert" className="text-red-800">{error}</p>}
+    <div className="flex flex-wrap gap-2">
+      <input className={input + " min-w-0 flex-1 basis-48"} aria-label="Adjustment reason" placeholder="Reason (at least 5 characters)" maxLength={300} required disabled={busy} value={reason} onChange={event => setReason(event.target.value)} />
+      <button disabled={busy || reason.trim().length < 5} className="min-h-11 rounded-lg bg-amber-800 px-4 font-semibold text-white disabled:opacity-60">{busy ? "Saving..." : "Approve invoice adjustment"}</button>
+    </div>
+  </form>;
+}
+
 function ExtraRow({ row, showDay, onSaved }) {
   const [draft, setDraft] = useState(null);
   const [reason, setReason] = useState("");
@@ -51,12 +81,7 @@ function ExtraRow({ row, showDay, onSaved }) {
       </div> : <button type="button" className="min-h-11 rounded-lg bg-blue-50 px-3 font-semibold text-blue-800" aria-label={`Correct extras for ${row.customer.customerName || "customer"}, ${row.meal}`}
         onClick={() => setDraft(Object.fromEntries(row.lines.map(line => [line._id, String(line.quantity)])))}>Correct quantity</button>}
     </form>
-    <p className={["changed", "closed"].includes(row.billing) ? "text-amber-900" : "text-xs"}>{{
-      current: row.invoice ? `On invoice ${row.invoice}` : "Nothing to bill",
-      pending: row.invoice ? `Not on invoice ${row.invoice} yet. Generate the bill again to add it.` : "Will be added when the bill is generated.",
-      changed: `Corrected after invoice ${row.invoice}. Generate the bill again to update it.`,
-      closed: `Not billed. Invoice ${row.invoice} is closed or carried forward, so bill these extras with a manual invoice.`,
-    }[row.billing]}</p>
+    <InvoiceState row={row} onSaved={onSaved} />
     {row.corrections.length > 0 && <p className="text-xs">Last correction: {row.corrections.at(-1).reason} ({rupees(row.corrections.at(-1).beforePaise)} to {rupees(row.corrections.at(-1).afterPaise)})</p>}
   </li>;
 }
@@ -80,7 +105,7 @@ export default function ApprovedExtras({ date, month, year, cycle, hideEmpty = f
       <h2 className="text-lg font-bold text-slate-900">Approved Extras</h2>
       <button type="button" className="min-h-11 rounded-lg border border-slate-200 px-3" onClick={() => setReload(value => value + 1)}>Refresh extras</button>
     </div>
-    <p>Posted from approved requests. Regular quantities and the wallet do not change. Generating the customer's bill for this cycle adds them as separate lines. Do not enter them again in Daily Entry.</p>
+    <p>Posted from approved requests. Regular quantities and the wallet do not change. The first bill generated for this cycle includes them as separate lines. Later changes to a finalized invoice need approval here. Do not enter them again in Daily Entry.</p>
     {error && <p role="alert" className="text-red-800">{error}</p>}
     {!data && !error && <p role="status">Loading extras...</p>}
     {data && !data.enabled && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Automatic posting is off. Approvals record the decision only.</p>}

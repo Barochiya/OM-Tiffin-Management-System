@@ -65,12 +65,33 @@ final class ApprovedExtras {
             $doc['version']++;
             $doc=$this->store->put(self::COLLECTION,$doc);
             if($bill=$this->bill($doc)){
-                if(($bill['status']??'')==='Cancelled'||!empty($bill['carriedForward']))throw new HttpError(409,'This invoice is closed or carried forward, so its extras cannot change.');
-                // Checks that paid extras are still covered. The invoice itself changes only when it is generated again.
-                BillExtras::snapshot($this->store,$doc['customer'],(new ReadModels($this->store))->period($bill),$bill,0);
+                // Only checks that the invoice could take it. Changing the invoice needs its own approval.
+                BillExtras::adjust($bill,$doc);
             }
             return success($doc,'Extras corrected.');
         });
+    }
+    /** An admin approves putting one late or corrected request on its existing invoice. */
+    public function adjustInvoice(string $id,array $body,string $actor):array {
+        $reason=is_string($body['reason']??null)?trim($body['reason']):'';
+        if(mb_strlen($reason)<5||mb_strlen($reason)>300)throw new HttpError(400,'Enter an approval reason of 5 to 300 characters.');
+        return $this->store->transaction(function()use($id,$body,$reason,$actor){
+            $doc=$this->store->get(self::COLLECTION,$id)??throw new HttpError(404,'Approved extras not found.');
+            $bill=$this->bill($doc);
+            if($this->billing($doc,$bill)!=='adjustment')throw new HttpError(409,'No invoice adjustment is waiting for these extras. Refresh first.');
+            $before=Wallet::paise($bill['totalAmount']);$bill=BillExtras::adjust($bill,$doc);$after=Wallet::paise($bill['totalAmount']);
+            if($doc['version']!==($body['version']??null)||$after!==($body['expectedPaise']??null))throw new HttpError(409,'The invoice or extras changed. Refresh before approving.');
+            $bill['extraAdjustments'][]=['request'=>$id,'version'=>$doc['version'],'beforePaise'=>$before,'afterPaise'=>$after,'reason'=>$reason,'by'=>$actor,'at'=>gmdate(DATE_ATOM)];
+            $this->store->put('bills',$bill);
+            return success(['invoice'=>$bill['invoiceNo'],'totalPaise'=>$after,'status'=>$bill['status']],'Invoice adjusted.');
+        });
+    }
+    /** current: nothing to do. waiting: no invoice yet. adjustment: needs approval. closed: cannot be added to its invoice. */
+    private function billing(array $doc,?array $bill):string {
+        $billed=array_column($bill['approvedExtras']['lines']??[],'version','source')[$doc['_id']]??null;
+        if($billed===$doc['version']||($billed===null&&!$doc['totalPaise']))return 'current';
+        if(!$bill||$doc['day']>(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d'))return 'waiting';
+        return ($bill['status']??'')==='Cancelled'||!empty($bill['carriedForward'])?'closed':'adjustment';
     }
     private function bill(array $doc):?array {
         [$year,$month,$day]=array_map('intval',explode('-',$doc['day']));
@@ -90,11 +111,9 @@ final class ApprovedExtras {
         $rows=array_map(fn($d)=>[...$d,'customer'=>only($people[$d['customer']]??['_id'=>$d['customer']],['customerName','barcode'])],sorted($rows,['day'=>1,'createdAt'=>1]));
         $rows=array_map(function($row){
             $bill=$this->bill(['customer'=>$row['customer']['_id']]+$row);
-            $billed=array_column($bill['approvedExtras']['lines']??[],'version','source')[$row['_id']]??null;
-            $state=$billed===$row['version']||($billed===null&&!$row['totalPaise'])?'current':($billed===null?'pending':'changed');
-            // A closed invoice cannot take more extras, so the admin must bill these by hand.
-            if($state!=='current'&&$bill&&(($bill['status']??'')==='Cancelled'||!empty($bill['carriedForward'])))$state='closed';
-            return $row+['invoice'=>$bill['invoiceNo']??null,'billing'=>$state];
+            $state=$this->billing($row,$bill);$row+=['invoice'=>$bill['invoiceNo']??null,'billing'=>$state];
+            if($state==='adjustment')$row['adjustment']=['status'=>$bill['status'],'fromPaise'=>Wallet::paise($bill['totalAmount']),'toPaise'=>Wallet::paise(BillExtras::adjust($bill,$row)['totalAmount'])];
+            return $row;
         },$rows);
         $totals=['tiffinQuantity'=>0,'tiffinPaise'=>0,'itemPaise'=>0,'totalPaise'=>0];
         foreach($rows as $row)foreach($totals as $key=>$value)$totals[$key]=$value+$row[$key];

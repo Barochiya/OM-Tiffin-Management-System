@@ -122,16 +122,51 @@ $same($a,$z,'wallet credit');check($bills($z)[0]['status']==='Paid'&&$bills($a)[
 [$a,$ab,$id]=$setup(true,false,100);[$z,$zb]=$setup(false,false,100);foreach([$ab,$zb] as $b)$b->generate(['customer'=>$id]+$c1);
 $pa=(new OMT\Wallet($a))->preview($id);$pz=(new OMT\Wallet($z))->preview($id);unset($pa['fingerprint'],$pz['fingerprint']);foreach([&$pa,&$pz] as &$p)$p['basis']=array_values($p['basis']);unset($p);check($strip($pa)==$strip($pz)&&!$pa['issues']);
 
-// Corrections change the invoice only when it is generated again, never below what was paid.
-[$s,$b,$id]=$setup(true,false,0);$b->generate(['customer'=>$id]+$c1);$ledger=new OMT\ApprovedExtras($s,[]);$row=array_values($s->data['approvedextras'])[0];
-$state=fn()=>$ledger->listing($c1)[1]['data']['rows'][0]['billing'];check($state()==='current');
-$frozen=$bills($s)[0];$ledger->correct($row['_id'],['version'=>1,'reason'=>'One delivered','quantities'=>['a'=>1]],'admin');
-check($bills($s)[0]===$frozen&&$state()==='changed');$b->generate(['customer'=>$id]+$c1);check($paise($bills($s)[0]['totalAmount'])===19000+12565&&$state()==='current');
+// Generating again never changes a finalized invoice's extras. Late or corrected extras need their own approval.
+$row=fn($s,$i=0)=>array_values($s->data['approvedextras'])[$i];$view=fn($s,$i=0)=>(new OMT\ApprovedExtras($s,[]))->listing($c1)[1]['data']['rows'][$i];
+$ok=fn($s,$i=0)=>['version'=>$row($s,$i)['version'],'expectedPaise'=>$view($s,$i)['adjustment']['toPaise'],'reason'=>'Approved by owner'];
+foreach([[false,0],[false,500],[true,0],[true,500]] as [$wallet,$advance])foreach([false,true] as $paid){
+    [$a,$ab,$id]=$setup(false,$wallet,$advance);[$z,$zb]=$setup(false,$wallet,$advance);
+    foreach([[$a,$ab],[$z,$zb]] as [$s,$b]){$b->generate(['customer'=>$id]+$c1);$due=$bills($s)[0]['pendingAmount'];if($paid&&$due>0)$b->addPayment(['customer'=>$id,'bill'=>$bills($s)[0]['_id'],'amount'=>$due,'paymentMethod'=>'Cash']);}
+    $late=$extra($a,$id,$ym.'-06',2,3);$other=$extra($a,$id,$ym.'-07',1,0);$before=$bills($a)[0];
+    foreach([$ab,$zb] as $b)$b->generate(['customer'=>$id]+$c1);
+    check(!isset($bills($a)[0]['approvedExtras'])&&$bills($a)[0]['totalAmount']===$before['totalAmount']&&$bills($a)[0]['status']===$before['status']&&$view($a)['billing']==='adjustment');
+    $ledger=new OMT\ApprovedExtras($a,[]);$frozen=$a->data;
+    foreach([['reason'=>'no'],['version'=>9],['expectedPaise'=>1]] as $bad)denied(fn()=>$ledger->adjustInvoice($late,$bad+$ok($a),'admin'),isset($bad['reason'])?400:409);
+    check($a->data===$frozen);$ledger->adjustInvoice($late,$ok($a),'admin');$bill=$bills($a)[0];
+    // Same invoice, only the approved request, regular side and wallet untouched, and the balance reopened openly.
+    check(count($bills($a))===1&&$bill['_id']===$before['_id']&&$bill['invoiceNo']===$before['invoiceNo']&&array_unique(array_column($bill['approvedExtras']['lines'],'source'))===[$late]);
+    check($paise($bill['pendingAmount'])===$paise($before['pendingAmount'])+22565&&$bill['status']!=='Paid'&&$bill['extraAdjustments'][0]['by']==='admin'&&$bill['extraAdjustments'][0]['beforePaise']===19000);
+    $x=$bills($a);unset($x[0]['extraAdjustments']);$a->data['bills']=array_combine(array_column($x,'_id'),$x);$same($a,$z,'adjustment');$valid($a);
+    denied(fn()=>$ledger->adjustInvoice($late,['version'=>1,'expectedPaise'=>41565,'reason'=>'Approve twice'],'admin'),409);
+    check($view($a)['billing']==='current'&&$view($a,1)['billing']==='adjustment');
+}
+// A correction leaves the invoice as it was until approved, and never goes below what was paid.
+[$s,$b,$id]=$setup(true,false,0);$b->generate(['customer'=>$id]+$c1);$ledger=new OMT\ApprovedExtras($s,[]);check($view($s)['billing']==='current');
+$frozen=$bills($s)[0];$ledger->correct($row($s)['_id'],['version'=>1,'reason'=>'One delivered','quantities'=>['a'=>1]],'admin');
+check($bills($s)[0]===$frozen&&$view($s)['adjustment']===['status'=>'Pending','fromPaise'=>41565,'toPaise'=>31565]);
+$b->generate(['customer'=>$id]+$c1);check($paise($bills($s)[0]['totalAmount'])===41565);
+$ledger->adjustInvoice($row($s)['_id'],$ok($s),'admin');check($paise($bills($s)[0]['totalAmount'])===31565&&$view($s)['billing']==='current');
 $b->addPayment(['customer'=>$id,'bill'=>$frozen['_id'],'amount'=>300,'paymentMethod'=>'Cash']);
-denied(fn()=>$ledger->correct($row['_id'],['version'=>2,'reason'=>'None delivered','quantities'=>['a'=>0,'b'=>0]],'admin'),409);
-[$s,$b,$id]=$setup(true,false,0);$b->generate(['customer'=>$id]+$c1);$row=array_values($s->data['approvedextras'])[0];
-(new OMT\ApprovedExtras($s,[]))->correct($row['_id'],['version'=>1,'reason'=>'None delivered','quantities'=>['a'=>0,'b'=>0]],'admin');
-$b->generate(['customer'=>$id]+$c1);check(!isset($bills($s)[0]['approvedExtras'])&&$bills($s)[0]['totalAmount']==190);
+denied(fn()=>$ledger->correct($row($s)['_id'],['version'=>2,'reason'=>'None delivered','quantities'=>['a'=>0,'b'=>0]],'admin'),409);
+[$s,$b,$id]=$setup(true,false,0);$b->generate(['customer'=>$id]+$c1);$ledger=new OMT\ApprovedExtras($s,[]);
+$ledger->correct($row($s)['_id'],['version'=>1,'reason'=>'None delivered','quantities'=>['a'=>0,'b'=>0]],'admin');
+$ledger->adjustInvoice($row($s)['_id'],$ok($s),'admin');check(!isset($bills($s)[0]['approvedExtras'])&&$bills($s)[0]['totalAmount']==190);
+// Closed invoices cannot be adjusted, and no invoice means nothing to adjust yet.
+[$s,$b,$id]=$setup(false,true,0);$late=$extra($s,$id,$ym.'-06',1,0);$ledger=new OMT\ApprovedExtras($s,[]);check($view($s)['billing']==='waiting');
+$try=['version'=>1,'expectedPaise'=>29000,'reason'=>'Approved by owner'];denied(fn()=>$ledger->adjustInvoice($late,$try,'admin'),409);
+$s->data['approvedextras']=[];$b->generate(['customer'=>$id]+$c1);$b->cancel($bills($s)[0]['_id'],['reason'=>'Synthetic cancel'],'admin');$late=$extra($s,$id,$ym.'-06',1,0);
+$frozen=$s->data;check($view($s)['billing']==='closed');denied(fn()=>$ledger->adjustInvoice($late,$try,'admin'),409);check($s->data===$frozen);
+
+// With posting off, admin and customer can still open, pay and list an existing combined invoice.
+[$s,$b,$id]=$setup(true,false,0);$b->generate(['customer'=>$id]+$c1);$bill=$bills($s)[0];
+$settings=['JWT_SECRET'=>'synthetic-test-key','CUSTOMER_JWT_SECRET'=>'synthetic-test-customer','migration'=>['writesEnabled'=>true]];$r=new OMT\Router($s,$settings);
+$admin=OMT\signToken(['id'=>$s->put('admins',['name'=>'Fixture'],true)['_id']],$settings['JWT_SECRET'],3600);
+$user=OMT\signToken(['id'=>$s->put('customeraccounts',['customer'=>$id,'loginEnabled'=>true,'isFirstLogin'=>false],true)['_id'],'type'=>'customer'],$settings['CUSTOMER_JWT_SECRET'],3600);
+check($r->dispatch('GET','/api/bills/'.$bill['_id'],[],[],$admin)[1]['data']['approvedExtras']['totalPaise']===22565);
+check($r->dispatch('GET','/api/approved-extras',$c1,[],$admin)[1]['data']['enabled']===false);
+denied(fn()=>$r->dispatch('POST','/api/approved-extras/'.$row($s)['_id'].'/invoice',[],$try,$user),401);
+$b->addPayment(['customer'=>$id,'bill'=>$bill['_id'],'amount'=>415.65,'paymentMethod'=>'Cash']);check($bills($s)[0]['status']==='Paid');
 
 // Mark paid, cancellation, and a cancelled invoice.
 [$s,$b,$id]=$setup(true,false,0);$b->generate(['customer'=>$id]+$c1);(new OMT\Customers($s))->markPaid($bills($s)[0]['_id']);
@@ -153,4 +188,4 @@ $run=function(bool $with)use($setup,$c1){[$s,$b,$id]=$setup($with,false,0);$b->g
 $w=$run(true);$n=$run(false);
 check($w['approvedExtrasPaise']===22565&&$w['businessRevenuePaise']-$n['businessRevenuePaise']===22565&&$w['liveRevenuePaise']===$n['liveRevenuePaise']);
 check($w['unbilledRevenuePaise']===$n['unbilledRevenuePaise']&&$w['outstandingPaise']-$n['outstandingPaise']===22565);
-echo "PASS combined billing: one invoice, regular amounts and wallets match an identical customer without extras, exact cycles, payments, reversals, carry-forward, corrections, cancellation, saved invoices and finance.\n";
+echo "PASS combined billing: one invoice, regular amounts and wallets match an identical customer without extras, exact cycles, payments, reversals, carry-forward, approved adjustments, corrections, posting off, cancellation, saved invoices and finance.\n";

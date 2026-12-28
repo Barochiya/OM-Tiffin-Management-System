@@ -155,6 +155,7 @@ final class Billing {
                 $details[]=$d;$extraTotal+=$dayExtra+$extra;
             }
             $amounts=[];foreach($quantities as $meal=>$quantity)$amounts[$meal]=array_sum(array_column($details,$meal.'Amount'));$current=array_sum($amounts)+$extraTotal;
+            // Extras alone can open an invoice. An existing one never gains extras here.
             if($current==0&&!BillExtras::lines($this->store,$customer,substr($period['startDate'],0,10),substr($period['endDate'],0,10)))throw new HttpError(400,'No meals found for selected billing cycle.');
             $bill=$this->store->first('bills',fn($b)=>$b['customer']===$customer&&(int)$b['month']===$period['month']&&(int)$b['year']===$period['year']&&(string)$b['cycle']===$period['cycle']);$insert=$bill===null;
             // Everything below works on the regular charge. Approved extras are added back before saving.
@@ -164,7 +165,7 @@ final class Billing {
             if($period['cycle']==='1'){$prevCycle='2';$prevMonth--;if($prevMonth===0){$prevMonth=12;$prevYear--;}}
             $previous=$this->store->first('bills',fn($b)=>$b['customer']===$customer&&(int)$b['month']===$prevMonth&&(int)$b['year']===$prevYear&&(string)$b['cycle']===$prevCycle&&($b['carriedForward']??false)!==true);
             $extraCarry=$insert&&$previous?BillExtras::due($previous):0;
-            $extras=BillExtras::snapshot($this->store,$customer,$period,$stored,$extraCarry);
+            $extras=$insert?BillExtras::snapshot($this->store,$customer,$period,$extraCarry):($stored['approvedExtras']??null);
             if($current==0&&empty($extras['totalPaise']))throw new HttpError(400,'No meals found for selected billing cycle.');
             $carry=$insert&&$previous?max(0,numeric(BillExtras::regular($previous)['pendingAmount']??0)):numeric($bill['previousPendingAmount']??0);
             $previousId=$insert&&($carry>0||$extraCarry>0)?($previous['_id']??null):($bill['previousPendingBill']??null);

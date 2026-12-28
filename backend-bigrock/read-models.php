@@ -170,7 +170,8 @@ final class ReadModels {
         return success(array_map(fn($d)=>only($d,explode(' ','title message templateName status whatsappMessageId sentAt deliveredAt readAt createdAt updatedAt')),$items));
     }
     public function modifications(string $customer):array {
-        return success(array_map(fn($d)=>only($d,explode(' ','requestType requestDate meal description items status adminRemark reviewedAt createdAt updatedAt')),sorted($this->store->find('customermodificationrequests',fn($d)=>$d['customer']===$customer),['requestDate'=>-1,'createdAt'=>-1])));
+        $items=array_map(fn($d)=>only($d,explode(' ','requestType requestDate meal description items status adminRemark reviewedAt createdAt updatedAt')),sorted($this->store->find('customermodificationrequests',fn($d)=>$d['customer']===$customer),['requestDate'=>-1,'createdAt'=>-1]));
+        return success(ApprovedExtras::attach($this->store,$items,false));
     }
     public function accountStatuses():array {
         return [200,['success'=>true,'accounts'=>array_map(fn($d)=>only($d,['customer','userId','loginEnabled','isFirstLogin']),$this->store->all('customeraccounts'))]];

@@ -1,4 +1,6 @@
 import ModificationProducts from "./ModificationProducts";
+import ApprovedExtras from "../components/ApprovedExtras";
+import { getBusinessDate } from "../utils/businessDate";
 import useOverlayFocus from "../hooks/useOverlayFocus";
 import { useCallback, useEffect, useState } from "react";
 import useVisibleRefresh from "../hooks/useVisibleRefresh";
@@ -57,10 +59,14 @@ const formatDate = (value) => {
 const refCode = r => "TIF-" + r._id.slice(-8).toUpperCase();
 const serviceDay = r => new Date(r.requestDate).toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});
 const submitted = r => r.createdAt ? new Date(r.createdAt).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"})+" IST" : "Time unavailable";
+const thisCycle = () => { const [year,month,day]=getBusinessDate().split("-").map(Number); return {month,year,cycle:day<=15?"1":"2"}; };
 const total = r => (r.items||[]).reduce((sum,i)=>sum+Math.round(i.price*100)*i.quantity,0)/100;
 const plan = r => r.planAtRequest || (r.customer?.status==="Active" && ["Lunch","Dinner","Both","Breakfast"].includes(r.customer.mealType) ? r.customer.mealType : "Unavailable");
 export default function CustomerModificationRequests() {
-  const [pricing,setPricing]=useState(false);
+  const [view,setView]=useState("requests");
+  const pricing=view!=="requests";
+  const setPricing=on=>setView(on?"pricing":"requests");
+  const [period,setPeriod]=useState(thisCycle);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -179,13 +185,20 @@ export default function CustomerModificationRequests() {
           {error}
         </div>
       )}
-      <nav aria-label="Modification views" className="grid grid-cols-3 gap-1 sm:flex sm:gap-2">
+      <nav aria-label="Modification views" className="grid grid-cols-2 gap-1 sm:flex sm:gap-2">
         {["Requests","Request History"].map((name,i)=><button key={name} aria-pressed={!pricing&&history===!!i}
           className="min-h-11 rounded-lg border border-slate-200 bg-white px-1 text-xs sm:px-3 sm:text-sm font-semibold aria-pressed:bg-blue-700 aria-pressed:text-white"
           onClick={()=>{setPricing(false);setHistory(!!i);setStatusFilter("ALL");setLimit(20)}}>{name}</button>)}
-        <button className="order-1 min-h-11 rounded-lg border border-slate-200 bg-white px-1 text-xs sm:px-3 sm:text-sm font-semibold aria-pressed:bg-blue-700 aria-pressed:text-white" aria-pressed={pricing} onClick={()=>setPricing(true)}>Items &amp; Pricing</button>
+        <button className="order-1 min-h-11 rounded-lg border border-slate-200 bg-white px-1 text-xs sm:px-3 sm:text-sm font-semibold aria-pressed:bg-blue-700 aria-pressed:text-white" aria-pressed={view==="pricing"} onClick={()=>setPricing(true)}>Items &amp; Pricing</button>
+        <button className="order-1 min-h-11 rounded-lg border border-slate-200 bg-white px-1 text-xs sm:px-3 sm:text-sm font-semibold aria-pressed:bg-blue-700 aria-pressed:text-white" aria-pressed={view==="extras"} onClick={()=>setView("extras")}>Approved Extras</button>
       </nav>
-      {pricing?<ModificationProducts/>:<>
+      {view==="extras"?<>
+        <div className="flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm font-medium [&_input]:block [&_input]:rounded-lg [&_input]:border [&_input]:border-slate-300 [&_input]:p-2 [&_select]:block [&_select]:rounded-lg [&_select]:border [&_select]:border-slate-300 [&_select]:p-2">
+          <label>Service month<input type="month" required value={period.year+"-"+String(period.month).padStart(2,"0")} onChange={e=>{const [year,month]=e.target.value.split("-").map(Number);if(year>=2000&&month)setPeriod({...period,year,month})}}/></label>
+          <label>Billing cycle<select value={period.cycle} onChange={e=>setPeriod({...period,cycle:e.target.value})}><option value="1">1 to 15</option><option value="2">16 to month end</option></select></label>
+        </div>
+        <ApprovedExtras key={Object.values(period).join("-")} {...period}/>
+      </>:pricing?<ModificationProducts/>:<>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {Object.entries(counts).map(([key,value])=><button key={key} aria-pressed={statusFilter===key&&!history}
           className="first:col-span-2 sm:first:col-span-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-sm text-slate-600 aria-pressed:border-blue-500 aria-pressed:bg-blue-50"
@@ -210,6 +223,7 @@ export default function CustomerModificationRequests() {
           <div className="rounded-lg bg-slate-50 p-3"><strong className="block text-slate-900">{formatDate(r.requestDate)} &middot; {MEAL_LABELS[r.meal]}</strong>{REQUEST_TYPE_LABELS[r.requestType]}</div>
           {r.items?.map((item,i)=><div key={i} className="flex justify-between gap-2"><span>{item.name} &times; {item.quantity} {item.unit} @ &#8377;{Number(item.price).toFixed(2)}</span><strong>&#8377;{(item.price*item.quantity).toFixed(2)}</strong></div>)}
           {r.description&&<p className="line-clamp-2">{r.description}</p>}
+          {r.postedExtras&&<p className="rounded-lg bg-green-50 p-2 text-green-900">Extras posted: &#8377;{(r.postedExtras.totalPaise/100).toFixed(2)}{r.postedExtras.version>1&&" (corrected)"}</p>}
           <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
             <strong className="text-slate-900">{r.items?.length?<>Requested &#8377;{total(r).toFixed(2)}</>:"No products"}</strong>
             <button type="button" className="rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white" onClick={()=>{setSelectedRequest(r);setRemark(r.adminRemark||"")}}>View Request</button>

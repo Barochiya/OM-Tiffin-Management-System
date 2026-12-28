@@ -3,12 +3,14 @@ declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/read-models.php';
 require_once __DIR__.'/billing.php';
+require_once __DIR__.'/approved-extras.php';
 final class Modifications {
     private const DEFAULTS=['adminWhatsAppNumber1'=>'','adminWhatsAppNumber2'=>'','lunchCutoffTime'=>'10:30','dinnerCutoffTime'=>'17:00','skipTiffinEnabled'=>true,'extraTiffinEnabled'=>true,'mealModificationEnabled'=>true,'otherRequestEnabled'=>true];
     public const REVIEW_TEMPLATE = 'om_tiffin_modification_review_v2';
     public const DECISION_TEMPLATE = 'om_tiffin_modification_decision_v2';
     public const DELIVERIES = 'customermodificationdeliveries';
-    public function __construct(private readonly Store $store, private readonly array $runtime = []){}
+    private readonly ApprovedExtras $extras;
+    public function __construct(private readonly Store $store, private readonly array $runtime = []){$this->extras=new ApprovedExtras($store,$runtime);}
     public function settings():array{return success($this->store->all('tiffinmodificationsettings')[0]??self::DEFAULTS);}
     private static function truthy(mixed $v):bool{return !($v===null||$v===false||$v===0||$v===0.0||$v==='');}
     public function updateSettings(array $body):array {
@@ -44,6 +46,8 @@ final class Modifications {
         if($meal!==null){
             if(!in_array($meal,['Lunch','Dinner'],true))throw new HttpError(400,'Select lunch or dinner.');
             $items=array_filter($items,fn($i)=>$i['isAvailable']&&($i['mealType']===$meal||(!empty($i['version'])&&$i['mealType']==='Both')));
+            // Posting needs to know whether a line is a tiffin or an item.
+            if($this->extras->enabled())$items=array_filter($items,fn($i)=>in_array($i['itemKind']??null,['tiffin','extra'],true));
         }
         $rows=sorted(array_values($items),['sortOrder'=>1,'name'=>1]);
         if($meal!==null)$rows=array_map(fn($i)=>only($i,['name','description','price','itemKind','mealType','unit','category','isAvailable','version']),$rows);
@@ -83,7 +87,7 @@ final class Modifications {
         $r=new ReadModels($this->store);
         if($id!==null){$doc=$this->store->get('customermodificationrequests',$id);if(!$doc)throw new HttpError(404,'Modification request not found.');return success($r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status','address']));}
         $items=sorted($this->store->all('customermodificationrequests'),['requestDate'=>-1,'createdAt'=>-1]);
-        return success(array_map(fn($doc)=>$r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$items));
+        return success(ApprovedExtras::attach($this->store,array_map(fn($doc)=>$r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$items),true));
     }
     private static function phone(string $value):?string{$value=preg_replace('/\D/','',$value);if(strlen($value)===10)return '91'.$value;return strlen($value)>=11?$value:null;}
     private function adminNumbers(array $settings): array {
@@ -203,6 +207,7 @@ final class Modifications {
                         if(in_array($meal,['LUNCH','DINNER'],true))$allowed[]='Both';
                     }
                     if(!in_array($menu['mealType']??null,$allowed,true))throw new HttpError(400,'Menu item "'.$menu['name'].'" is not available for the selected meal.');
+                    if($type==='EXTRA_TIFFIN'&&$this->extras->enabled()&&!in_array($menu['itemKind']??null,['tiffin','extra'],true))throw new HttpError(409,'Product is not ready for extra orders. Refresh the list.');
                     if(!is_numeric($menu['price']??null)||$menu['price']<0||!is_finite((float)$menu['price']))throw new HttpError(409,'Invalid product price.');
                     if(array_key_exists('expectedPaise',$item)&&$item['expectedPaise']!==(int)round($menu['price']*100))throw new HttpError(409,'Price changed. Refresh and review the request.');
                     $items[]=['_id'=>bin2hex(random_bytes(12)),'menuItem'=>$menu['_id'],'unit'=>$menu['unit']??'','itemKind'=>$menu['itemKind']??null,'version'=>$menu['version']??0,'name'=>$menu['name'],'price'=>money($menu['price']??0),'quantity'=>(int)$item['quantity']];
@@ -212,7 +217,8 @@ final class Modifications {
             $date=(new \DateTimeImmutable($day.'T00:00:00+05:30'))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.000\Z');
             if($this->store->first('customermodificationrequests',fn($d)=>($d['customer']??null)===$customerId&&($d['requestDate']??null)===$date&&($d['status']??null)==='PENDING'))throw new HttpError(409,'A pending modification request already exists for this date.');
             $plan=($customer['status']??null)==='Active'&&in_array($customer['mealType']??null,['Lunch','Dinner','Both','Breakfast'],true)?$customer['mealType']:null;
-            $request=$this->store->put('customermodificationrequests',['planAtRequest'=>$plan,'customer'=>$customerId,'requestType'=>$type,'requestDate'=>$date,'meal'=>$meal,'description'=>trim($description),'items'=>$items,'status'=>'PENDING','adminRemark'=>'','completedAt'=>null,'reviewedAt'=>null,'reviewedBy'=>null],true);
+            $request=$this->store->put('customermodificationrequests',['planAtRequest'=>$plan,'customer'=>$customerId,'requestType'=>$type,'requestDate'=>$date,'meal'=>$meal,'description'=>trim($description),'items'=>$items,'status'=>'PENDING','adminRemark'=>'','completedAt'=>null,'reviewedAt'=>null,'reviewedBy'=>null,
+                ...($type==='EXTRA_TIFFIN'&&$this->extras->enabled()?['extraPosting'=>true]:[])],true);
             $this->notice($request,$customer,$settings,null);
             return success($request,'Modification request submitted successfully.',201);
         });
@@ -230,6 +236,7 @@ final class Modifications {
                 if($status==='COMPLETED')$request['completedAt']=$now;else{$request['reviewedAt']=$now;$request['reviewedBy']=$admin;}
             if($status!=='COMPLETED')$request['adminRemark']=trim((string)($body['adminRemark']??''));
                 $request=$this->store->put('customermodificationrequests',$request);
+                if($status==='APPROVED')$this->extras->post($request,$admin);
             }
             $queued=false;if(in_array($status,['APPROVED','REJECTED'],true)&&!$already){$customer=$this->store->get('tiffins',$request['customer']);if($customer)$queued=$this->notice($request,$customer,$this->settings()[1]['data'],$status);}
             $r=new ReadModels($this->store);$result=success($r->populate($request,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$status==='APPROVED'?($already?'Modification request was already approved.':'Modification request approved successfully.'):'Modification request marked as '.strtolower($status).'.');

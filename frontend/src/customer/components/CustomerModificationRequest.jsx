@@ -681,6 +681,15 @@ export default function CustomerModificationRequest() {
                           </strong>
                         </span>
                       </div>
+                      {request.postedExtras && (
+                        <p className="mt-3 rounded-xl bg-green-50 p-3 text-sm text-green-900">
+                          Extras confirmed: <strong>&#8377;{(request.postedExtras.totalPaise / 100).toFixed(2)}</strong>
+                          {request.postedExtras.version > 1 && request.postedExtras.lines.map((line, index) => (
+                            <span key={index} className="block">{line.name}: {line.quantity} of {line.approvedQuantity} approved</span>
+                          ))}
+                          <span className="block text-xs">Listed separately from your regular meal bill and wallet.</span>
+                        </p>
+                      )}
                       {Array.isArray(request.items) &&
                         request.items.length > 0 && (
                           <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">

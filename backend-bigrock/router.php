@@ -202,6 +202,9 @@ final class Router {
         $this->route('PUT','/tiffins/:id','admin',fn($p,$q,$b)=>$customers->save($b,$p['id']));
         $this->route('PUT','/tiffins/:id/pay','admin',fn($p)=>$customers->markPaid($p['id']));
         $this->route('DELETE','/tiffins/:id','admin',fn($p)=>$customers->remove($p['id']));
+        $extras=new ApprovedExtras($store,$settings);
+        $this->route('GET','/approved-extras','admin',fn($p,$q)=>$extras->listing($q));
+        $this->route('PUT','/approved-extras/:id','admin',fn($p,$q,$b,$user)=>$extras->correct($p['id'],$b,$user['_id']));
         $this->route('GET','/customer-modification-admin/products','admin',fn()=>$modifications->productList());
         $this->route('PUT','/customer-modification-admin/products','admin',fn($p,$q,$b,$user)=>$modifications->saveProduct($b,$user['_id']));
         $this->route('GET','/customer-portal/modification-products','customer',fn($p,$q)=>$modifications->productList(is_string($q['meal']??null)?$q['meal']:''));

@@ -8,6 +8,7 @@ const runtime=['pg.php','employee-auth.php','employee-recovery.php','employee-ac
 runtime.push('recovery-documents.php','legal-recovery.php','announcement-parts.php','website-checkout.php','website-fulfillment.php','website-guest.php','website-account.php','website-offers.php','expense-evidence.php','expense-receipts.php','expenses.php','expense-categories.php','expense-classification.php','classify-expenses-cli.php','delivery-locations.php','document-originals.php','document-retention.php','storage-audit.php','storage-telemetry.php','pdf-cleanup-runner.php','payment-evidence.php','wallet-topups.php','razorpay-wallet.php','razorpay-bills.php','online-payments.php','walk-ins.php','operational-status.php','wallet-failure-notices.php');
 runtime.push('razorpay-pilot-bill.php', 'razorpay-pilot-bill-cli.php');
 runtime.push('review-snapshot.php','review-views.php','daily-entry-order.php','special-orders.php','meta-charges.php','meta-reconcile-cli.php');
+runtime.push('approved-extras.php');
 for(const file of runtime){fs.mkdirSync(path.join(output,'php'),{recursive:true});fs.copyFileSync(path.join(root,'backend-bigrock',file),path.join(output,'php',file));}
 // Check the packaged dependencies before publishing the release.
 require('node:child_process').execFileSync('php', ['-r', 'require "router.php";'], {cwd:path.join(output,'php')});

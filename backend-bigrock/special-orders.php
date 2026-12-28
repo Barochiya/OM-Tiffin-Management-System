@@ -156,6 +156,9 @@ final class SpecialOrders {
             'receipt'=>in_array($receipt,array_column($order['payments'],'receipt'),true)?$receipt:null,default=>null
         };
         if (!$number) throw new HttpError(404,'Document not found.');
+        return $this->document($order,$kind,$receipt,$number);
+    }
+    public function document(array $order,string $kind,string $receipt,string $number):array {
         $bill=(new Documents($this->store))->settings()[1]['data']['bill'];
         $contact=$bill['contact']??'';
         $assets=$this->store->all('recoveryassets')[0]??[];

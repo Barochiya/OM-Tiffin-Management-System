@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/special-orders.php';
+require_once __DIR__.'/extra-invoices.php';
 require_once __DIR__.'/meta-charges.php';
 require_once __DIR__.'/billing.php';
 require_once __DIR__.'/walk-ins.php';
@@ -120,6 +121,7 @@ final class Expenses {
         $data['todayTiffins']+=$days[$today]['websiteQty']??0;
         $this->evidence($data,$days,$query);
         (new SpecialOrders($this->store))->addToDays($days);
+        (new ExtraInvoices($this->store))->addToDays($days);
         (new MetaCharges($this->store))->includeIn($data,$days,fn($row)=>$this->expenseMatches($row,$query));
         foreach($days as &$row){
             $row['businessRevenuePaise']=$row['specialRevenuePaise']+$row['liveRevenuePaise']+$row['walkInRevenuePaise']+$row['websiteRevenuePaise']+$row['pgRevenuePaise'];

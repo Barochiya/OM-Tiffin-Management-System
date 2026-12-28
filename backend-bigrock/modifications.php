@@ -7,6 +7,9 @@ require_once __DIR__.'/approved-extras.php';
 final class Modifications {
     private const DEFAULTS=['adminWhatsAppNumber1'=>'','adminWhatsAppNumber2'=>'','lunchCutoffTime'=>'10:30','dinnerCutoffTime'=>'17:00','skipTiffinEnabled'=>true,'extraTiffinEnabled'=>true,'mealModificationEnabled'=>true,'otherRequestEnabled'=>true];
     public const REVIEW_TEMPLATE = 'om_tiffin_modification_review_v2';
+    public const REVIEW_TEMPLATE_V3 = 'om_tiffin_modification_review_v3';
+    // The exact body submitted to Meta. Values stay on one line because WhatsApp rejects line breaks inside them.
+    public const REVIEW_BODY_V3 = "*Tiffin modification request*\n\nRequest: {{1}}\nSubmitted: {{2}}\n\n*Customer*\nName: {{3}}\nCustomer ID: {{4}}\nRegular plan: {{5}} (information only)\n\n*Service*\nDate: {{6}}\nMeal: {{7}}\nRequest type: {{8}}\n\n*Requested items*\nExtra tiffins: {{9}}\nOther items: {{10}}\n*Total amount: INR {{11}}*\n\nCustomer note: {{12}}\n\nPlease approve or reject this request. The regular plan stays unchanged.";
     public const DECISION_TEMPLATE = 'om_tiffin_modification_decision_v2';
     public const DELIVERIES = 'customermodificationdeliveries';
     private readonly ApprovedExtras $extras;
@@ -123,6 +126,10 @@ final class Modifications {
                 : [$customer['customerName']??'Customer',$customer['phone']??'N/A',$customer['address']??'N/A',$date,$type,$meal,$reference.' | '.$items.' | INR '.$amount.' | '.($request['description']?:'No description')];
             $buttons=['APPROVE'];
             if($template===self::REVIEW_TEMPLATE)$buttons[]='REJECT';
+            if(($flags['reviewTemplateV3Approved']??false)===true){
+                $template=self::REVIEW_TEMPLATE_V3;$buttons=['APPROVE','REJECT'];
+                $values=self::reviewValues([$reference,$submitted??'Not recorded',$customer['customerName']??'Customer',$customer['barcode']??'N/A',$request['planAtRequest']??'Not available',$date,$meal,$type],$request['items']??[],$amount,(string)($request['description']??''));
+            }
         } else {
             $recipients=array_filter([self::phone($customer['phone']??'')]);
             $template=($flags['decisionTemplateApproved']??false)===true ? self::DECISION_TEMPLATE : 'om_tiffin_modification_approved';
@@ -139,6 +146,25 @@ final class Modifications {
             $this->store->queue('modification:'.$request['_id'].':'.$kind.':'.$recipient,['kind'=>'modification-'.$kind,'requestId'=>$request['_id'],'to'=>$recipient,'templateName'=>$template,'languageCode'=>'en_GB','components'=>$components,'actions'=>$buttons]);
         }
         return count($recipients)>0;
+    }
+
+    /** Twelve values for the v3 body, kept inside WhatsApp's 1024 character limit. */
+    private static function reviewValues(array $head,array $items,string $amount,string $note):array {
+        $groups=['tiffin'=>[],'other'=>[]];
+        foreach($items as $item){
+            $rate=(int)round($item['price']*100);
+            $groups[($item['itemKind']??null)==='tiffin'?'tiffin':'other'][]=sprintf('%s: %d%s x INR %.2f = INR %.2f',$item['name'],$item['quantity'],($item['unit']??'')===''?'':' '.$item['unit'],$rate/100,$rate*$item['quantity']/100);
+        }
+        $head[2]=mb_substr($head[2],0,50);
+        $list=function(array $lines,int $limit):string{
+            if(!$lines)return 'None';
+            $text=implode(' | ',array_map(fn($line,$i)=>count($lines)>1?($i+1).') '.$line:$line,$lines,array_keys($lines)));
+            // Never cut a rate or amount in half. The full list is always in the admin panel.
+            return mb_strlen($text)<=$limit?$text:count($lines).' lines, see the admin panel for item details';
+        };
+        $note=trim(preg_replace('/\s+/u',' ',$note)??'')?:'None';
+        $values=[...$head,$list($groups['tiffin'],160),$list($groups['other'],160),$amount,mb_strlen($note)>80?mb_substr($note,0,77).'...':$note];
+        return $values;
     }
 
     private static function templateValue(string $value): string {

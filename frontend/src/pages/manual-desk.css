@@ -53,7 +53,7 @@
 .manual-desk .md-metric,.manual-desk .md-balance,.manual-desk .so-stat{padding:15px;border:1px solid #cce3e0;background:#ebf8f5;color:#07594a;border-radius:12px}
 .manual-desk .md-balance{font-weight:650;margin:12px 0}
 .manual-desk .md-metric b{display:block;font-size:20px}
-.manual-desk .md-product,.manual-desk button.so-row{display:flex;width:100%;justify-content:space-between;flex-wrap:wrap;padding:13px;text-align:left;gap:10px;background:white;color:var(--navy);border:1px solid var(--line);margin:6px 0}
+.manual-desk .md-product{display:flex;width:100%;justify-content:space-between;flex-wrap:wrap;padding:13px;text-align:left;gap:10px;background:white;color:var(--navy);border:1px solid var(--line);margin:6px 0}
 .manual-desk .md-product strong{margin-left:auto;color:#11614e}
 .manual-desk .md-preview{max-width:800px;margin:auto}
 .manual-desk .md-preview-line{border-bottom:1px solid var(--line)}
@@ -77,4 +77,57 @@
 .manual-desk .md-item-top>label:first-of-type{grid-column:1/3}
 .manual-desk .md-item-top>button{grid-column:3;grid-row:1}
 .manual-desk .md-item-top>label:last-of-type{grid-column:2/4}
+}
+
+/* The register follows the available panel width, including inside the admin sidebar. */
+.manual-desk .md-register-filters{grid-template-columns:1.4fr 1fr 1fr 1fr;margin-top:0}
+.manual-desk .md-register-filters :is(input,select){height:44px}
+.manual-desk .md-register-totals{grid-template-columns:repeat(3,minmax(0,1fr))}
+.manual-desk .md-register-totals .so-stat{display:flex;flex-direction:column;justify-content:space-between}
+.manual-desk .md-register-totals h2{margin:6px 0 0}
+.manual-desk .md-columns,.manual-desk button.so-row{
+  display:grid;grid-template-columns:minmax(0,1.4fr) minmax(174px,1.1fr) minmax(112px,.8fr) minmax(96px,.7fr);
+  align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;
+  width:100%;margin:6px 0;color:var(--navy);background:white;text-align:left;
+}
+.manual-desk .md-columns{background:var(--soft);color:#425775;font-size:12px;font-weight:700;padding-block:10px}
+.manual-desk :is(.md-columns,.so-row)>:last-child{text-align:right}
+.manual-desk .so-row strong{font-size:14px;font-weight:700}
+.manual-desk .so-row span:nth-child(2){color:#405678;font-weight:500}
+.manual-desk .so-row [data-status]{justify-self:start;font-size:12px;padding:4px 9px;border-radius:14px;background:var(--soft)}
+.manual-desk .so-row [data-status="Fully Paid"]{background:#e1f6ed;color:#086044}
+.manual-desk .so-row [data-status="Partially Paid"]{background:#fff2cf;color:#834808}
+.manual-desk .so-row [data-status="Unpaid"]{background:#ffebec;color:#a02335}
+@container desk (max-width:820px){
+  .manual-desk .md-register-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container desk (max-width:660px){
+  .manual-desk .md-columns{display:none}
+  .manual-desk button.so-row{grid-template-columns:minmax(0,1fr) minmax(0,34%);gap:6px;padding:12px}
+  .manual-desk .so-row strong:last-child{grid-area:1/2}
+  .manual-desk .so-row [data-status]{justify-self:end;text-align:center;padding:3px 6px}
+  .manual-desk .so-row span:nth-child(2){font-size:12px}
+  .manual-desk .md-register-totals{grid-template-columns:1fr;gap:6px}
+  .manual-desk .md-register-totals .so-stat{flex-direction:row;gap:8px;align-items:center;padding:10px 12px;font-size:13px}
+  .manual-desk .md-register-totals h2{font-size:16px;margin:0;text-align:right;flex-shrink:0;max-width:62%}
+}
+@container desk (max-width:510px){
+  .manual-desk:has(.md-register-filters) .so-bar>div{flex-basis:100%}
+  .manual-desk .md-register-totals+.so-actions{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:6px}
+  .manual-desk .md-register-totals+.so-actions button{margin:0;padding-inline:4px}
+}
+@container desk (max-width:445px){
+  .manual-desk .md-register-filters label:nth-child(-n+2){grid-column:1/-1}
+  .manual-desk .md-register-filters{gap:8px}
+  .manual-desk .md-register-filters input[type=date]{padding-inline:4px;font-size:12px}
+}
+@container desk (max-width:335px){
+  .manual-desk .md-register-filters{grid-template-columns:1fr}
+  .manual-desk .md-register-filters input::placeholder{font-size:12px}
+  .manual-desk:has(.md-register-filters) .so-bar button{margin:0;padding-inline:9px}
+  .manual-desk button.so-row{grid-template-columns:1fr auto}
+  .manual-desk .so-row span:nth-child(2){grid-area:2/1/3/-1}
+  .manual-desk .so-row [data-status]{justify-self:start}
+  .manual-desk .so-row strong:last-child{grid-area:3/2}
+  .manual-desk .so-row strong:first-child{grid-column:1/-1}
 }

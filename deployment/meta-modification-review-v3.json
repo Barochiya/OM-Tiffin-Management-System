@@ -1,0 +1,43 @@
+{
+  "name": "om_tiffin_modification_review_v3",
+  "language": "en_GB",
+  "category": "UTILITY",
+  "parameter_format": "POSITIONAL",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "*Tiffin modification request*\n\nRequest: {{1}}\nSubmitted: {{2}}\n\n*Customer*\nName: {{3}}\nCustomer ID: {{4}}\nRegular plan: {{5}} (information only)\n\n*Service*\nDate: {{6}}\nMeal: {{7}}\nRequest type: {{8}}\n\n*Requested items*\nExtra tiffins: {{9}}\nOther items: {{10}}\n*Total amount: INR {{11}}*\n\nCustomer note: {{12}}\n\nPlease approve or reject this request. The regular plan stays unchanged.",
+      "example": {
+        "body_text": [
+          [
+            "TIF-A1B2C3D4",
+            "28/12/2026 09:15 IST",
+            "Sample Customer",
+            "OMT-0001",
+            "Both",
+            "29/12/2026",
+            "Lunch",
+            "Extra Tiffin",
+            "Extra Lunch Tiffin: 2 tiffin x INR 100.00 = INR 200.00",
+            "1) Roti: 3 piece x INR 8.00 = INR 24.00 | 2) Curd: 1 bowl x INR 20.00 = INR 20.00",
+            "244.00",
+            "Please pack separately"
+          ]
+        ]
+      }
+    },
+    {
+      "type": "BUTTONS",
+      "buttons": [
+        {
+          "type": "QUICK_REPLY",
+          "text": "Approve"
+        },
+        {
+          "type": "QUICK_REPLY",
+          "text": "Reject"
+        }
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/wallet.php';
+require_once __DIR__.'/bill-extras.php';
 require_once __DIR__.'/payment-evidence.php';
 function dayKey(mixed $value):string {
     $text=(string)$value;
@@ -40,7 +41,7 @@ final class BillDues {
         if (!empty($b['dailyDetails'])) {
             $sum=0;
             foreach ($b['dailyDetails'] as $line) $sum+=Wallet::paise($line['dailyTotal']??null);
-            if ($sum!==$total-$carry) throw new HttpError(409,'Invoice details need review.');
+            if ($sum+($b['approvedExtras']['totalPaise']??0)!==$total-$carry) throw new HttpError(409,'Invoice details need review.');
         }
         $direct=0;
         foreach ($this->payments[$id]??[] as $payment) {
@@ -154,14 +155,20 @@ final class Billing {
                 $details[]=$d;$extraTotal+=$dayExtra+$extra;
             }
             $amounts=[];foreach($quantities as $meal=>$quantity)$amounts[$meal]=array_sum(array_column($details,$meal.'Amount'));$current=array_sum($amounts)+$extraTotal;
-            if($current==0)throw new HttpError(400,'No meals found for selected billing cycle.');
+            // This cycle's extras alone can open an invoice, late ones cannot. An existing one never gains extras here.
+            if($current==0&&!BillExtras::lines($this->store,$customer,substr($period['startDate'],0,10),substr($period['endDate'],0,10)))throw new HttpError(400,'No meals found for selected billing cycle.');
             $bill=$this->store->first('bills',fn($b)=>$b['customer']===$customer&&(int)$b['month']===$period['month']&&(int)$b['year']===$period['year']&&(string)$b['cycle']===$period['cycle']);$insert=$bill===null;
+            // Everything below works on the regular charge. Approved extras are added back before saving.
+            $stored=$bill;if($bill)$bill=BillExtras::regular($bill);
             if(($bill['status']??'')==='Cancelled')throw new HttpError(409,'This invoice was cancelled. Its audit history must be retained.');
             $prevMonth=$period['month'];$prevYear=$period['year'];$prevCycle='1';
             if($period['cycle']==='1'){$prevCycle='2';$prevMonth--;if($prevMonth===0){$prevMonth=12;$prevYear--;}}
             $previous=$this->store->first('bills',fn($b)=>$b['customer']===$customer&&(int)$b['month']===$prevMonth&&(int)$b['year']===$prevYear&&(string)$b['cycle']===$prevCycle&&($b['carriedForward']??false)!==true);
-            $carry=$insert&&$previous?max(0,numeric($previous['pendingAmount']??0)):numeric($bill['previousPendingAmount']??0);
-            $previousId=$insert&&$carry>0?($previous['_id']??null):($bill['previousPendingBill']??null);
+            $extraCarry=$insert&&$previous?BillExtras::due($previous):0;
+            $extras=$insert?BillExtras::snapshot($this->store,$customer,$period,$extraCarry):($stored['approvedExtras']??null);
+            if($current==0&&empty($extras['tiffinPaise'])&&empty($extras['itemPaise']))throw new HttpError(400,'No meals found for selected billing cycle.');
+            $carry=$insert&&$previous?max(0,numeric(BillExtras::regular($previous)['pendingAmount']??0)):numeric($bill['previousPendingAmount']??0);
+            $previousId=$insert&&($carry>0||$extraCarry>0)?($previous['_id']??null):($bill['previousPendingBill']??null);
             if($insert){
                 $prefix=sprintf('OMTS-%04d%02d-',$period['year'],$period['month']);$last=0;
                 foreach($this->store->all('bills')as $b)if(str_starts_with($b['invoiceNo']??'',$prefix))$last=max($last,(int)substr($b['invoiceNo'],strlen($prefix)));
@@ -189,8 +196,10 @@ final class Billing {
             $bill['pendingAmount']=max(0,$bill['totalAmount']-numeric($bill['paidAmount']??0));$bill['status']=$bill['pendingAmount']<=0?'Paid':(numeric($bill['paidAmount']??0)>0?'Partial':'Pending');
             $account=(new Wallet($this->store))->account($customer);
             if($account)$bill['walletStatement']=['sequence'=>$account['sequence'],'startDay'=>substr($period['startDate'],0,10),'endDay'=>substr($period['endDate'],0,10),'generatedAt'=>gmdate('c')];
+            if($extras)$bill['approvedExtras']=$extras;else unset($bill['approvedExtras']);
+            $bill=BillExtras::combine($bill);
             $bill=$this->read->hydrate('bills',$bill);$bill=$this->store->put('bills',$bill,$insert);
-            if($insert&&$previous&&$carry>0&&$previous['_id']!==$bill['_id']){$previous['carriedForward']=true;$previous['carriedForwardTo']=$bill['_id'];$this->store->put('bills',$previous);}
+            if($insert&&$previous&&($carry>0||$extraCarry>0)&&$previous['_id']!==$bill['_id']){$previous['carriedForward']=true;$previous['carriedForwardTo']=$bill['_id'];$this->store->put('bills',$previous);}
             (new Wallet($this->store))->settleBills($customer);
             $bill=$this->store->get('bills',$bill['_id']);
             return success($this->read->populate($bill,'customer','tiffins'));
@@ -216,10 +225,13 @@ final class Billing {
             PaymentEvidence::assertUnused($this->store,$reference,$proof);
             $applied=min(Wallet::paise($amount),Wallet::paise($bill['pendingAmount']??0));
             $excess=Wallet::paise($amount)-$applied;
+            // Regular balance first. The extras part never becomes wallet credit.
+            $extrasApplied=max(0,$applied-(Wallet::paise($bill['pendingAmount']??0)-BillExtras::due($bill)));
             if ($verifiedGateway !== null && $excess > 0) throw new HttpError(409, 'Gateway payment exceeds the current bill balance.');
-            $payment=$this->store->put('payments',['__v'=>0,'customer'=>$customer,'bill'=>$billId,'amount'=>$amount,'amountAppliedPaise'=>$applied,'excessWalletCreditPaise'=>$excess,'requestId'=>$key?:null,'approvedBy'=>$actor,'approvedAt'=>gmdate(DATE_ATOM),'paymentMethod'=>$method,'note'=>(string)($body['remark']??''),'transactionId'=>$reference,'proofSha256'=>$proof,'gateway'=>$verifiedGateway===null?'':'Razorpay','paymentDate'=>$verifiedGateway['capturedAt']??gmdate('Y-m-d\TH:i:s.000\Z'),'status'=>'Success',...($verifiedGateway===null?[]:['gatewayPaymentId'=>$verifiedGateway['paymentId'],'gatewayLinkId'=>$verifiedGateway['linkId']])],true);
+            $payment=$this->store->put('payments',['__v'=>0,'customer'=>$customer,'bill'=>$billId,'amount'=>$amount,'amountAppliedPaise'=>$applied,'excessWalletCreditPaise'=>$excess,...($extrasApplied?['extrasAppliedPaise'=>$extrasApplied]:[]),'requestId'=>$key?:null,'approvedBy'=>$actor,'approvedAt'=>gmdate(DATE_ATOM),'paymentMethod'=>$method,'note'=>(string)($body['remark']??''),'transactionId'=>$reference,'proofSha256'=>$proof,'gateway'=>$verifiedGateway===null?'':'Razorpay','paymentDate'=>$verifiedGateway['capturedAt']??gmdate('Y-m-d\TH:i:s.000\Z'),'status'=>'Success',...($verifiedGateway===null?[]:['gatewayPaymentId'=>$verifiedGateway['paymentId'],'gatewayLinkId'=>$verifiedGateway['linkId']])],true);
             $paid=Wallet::paise($bill['paidAmount']??0)+$applied;if(!(new Wallet($this->store))->account($customer))$person['advanceBalance']=(Wallet::paise($person['advanceBalance']??0)+$excess)/100.0;
             $bill['directPaymentsAppliedPaise']=(int)($bill['directPaymentsAppliedPaise']??0)+$applied;
+            if($extrasApplied)$bill['approvedExtras']['paidPaise']+=$extrasApplied;
             $bill['paidAmount']=min($paid,Wallet::paise($bill['totalAmount']))/100.0;$bill['pendingAmount']=max(0,(Wallet::paise($bill['totalAmount'])-$paid)/100.0);$bill['status']=$bill['pendingAmount']<=0?'Paid':($bill['paidAmount']>0?'Partial':'Pending');
             $this->store->put('tiffins',$person);$this->store->put('bills',$bill);
             (new Wallet($this->store))->payment($payment);
@@ -251,6 +263,7 @@ final class Billing {
                 $person['advanceBalance']=(Wallet::paise($person['advanceBalance']??0)-$excess)/100;$this->store->put('tiffins',$person);
             }
             $applied=(int)$payment['amountAppliedPaise'];
+            if(!empty($payment['extrasAppliedPaise']))$bill['approvedExtras']['paidPaise']-=$payment['extrasAppliedPaise'];
             $bill['directPaymentsAppliedPaise']=max(0,(int)($bill['directPaymentsAppliedPaise']??0)-$applied);
             $bill['paidAmount']=max(0,Wallet::paise($bill['paidAmount'])-$applied)/100;
             $bill['pendingAmount']=max(0,Wallet::paise($bill['totalAmount'])-Wallet::paise($bill['paidAmount']))/100;
@@ -265,6 +278,7 @@ final class Billing {
             $bill=$this->store->get('bills',$id)??throw new HttpError(404,'Invoice not found');
             if(($bill['status']??'')==='Cancelled')return success($bill);
             if(!isset($bill['generatedAt'])||($bill['previousPendingAmount']??0)>0||($bill['carriedForward']??false))throw new HttpError(409,'This historical or carried invoice needs reconciliation before cancellation');
+            if(!empty($bill['approvedExtras']['paidPaise']))throw new HttpError(409,'Reverse the payments for approved extras before cancelling this invoice');
             (new Wallet($this->store))->reverseInvoice($bill,$reason,$actor);
             $bill['cancellation']=['reason'=>$reason,'approvedBy'=>$actor,'cancelledAt'=>gmdate(DATE_ATOM),'previousOutstanding'=>$bill['pendingAmount']];
             $bill['status']='Cancelled';$bill['pendingAmount']=0;

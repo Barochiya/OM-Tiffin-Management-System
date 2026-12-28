@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/bill-extras.php';
 
 /** All mutations run under Store's shared business lock and database transaction. */
 final class Wallet {
@@ -28,7 +29,8 @@ final class Wallet {
     public function preview(string $customer):array {
         $person=$this->store->get('tiffins',$customer);if(!$person)throw new HttpError(404,'Customer not found');
         $rates=$this->rates($person);$issues=[];$basis=[];$days=[];$covered=[];$periods=[];$outstanding=0;$unbilled=0;
-        $bills=$this->store->find('bills',fn($b)=>$b['customer']===$customer);
+        // Approved extras stay out of wallet balances, so only the regular part is reconciled.
+        $bills=array_map(BillExtras::regular(...),$this->store->find('bills',fn($b)=>$b['customer']===$customer));
         $entries=$this->store->find('dailyentries',fn($e)=>$e['customer']===$customer);
         foreach($bills as $bill){
             $period=($bill['year']??'').'-'.($bill['month']??'').'-'.($bill['cycle']??'');
@@ -102,12 +104,14 @@ final class Wallet {
         if(!$this->account($payment['customer'])||($payment['status']??'')!=='Success')return;
         $excess=(int)($payment['excessWalletCreditPaise']??0);
         $source=['payment'=>$payment['_id'],'bill'=>$payment['bill']??null,'reference'=>$payment['transactionId']??''];
-        $this->post($payment['customer'],'payment:'.$payment['_id'],'payment',self::paise($payment['amount'])-$excess,'Payment received',$payment['approvedBy']??'',$source);
+        // Kept even when it is zero, because reversal finds the payment through this entry.
+        $regular=self::paise($payment['amount'])-$excess-($payment['extrasAppliedPaise']??0);
+        $this->post($payment['customer'],'payment:'.$payment['_id'],'payment',$regular,$regular===0&&!empty($payment['extrasAppliedPaise'])?'Payment for approved extras, not added to the wallet':'Payment received',$payment['approvedBy']??'',$source);
         if($excess>0)$this->post($payment['customer'],'payment-excess:'.$payment['_id'],'excess_credit',$excess,'Excess approved payment credited to wallet',$payment['approvedBy']??'',$source);
     }
     public function settleBills(string $customer,string $actor=''):void {
         $account=$this->account($customer);if(!$account)return;
-        $bills=sorted($this->store->find('bills',fn($b)=>$b['customer']===$customer&&($b['carriedForward']??false)!==true&&($b['status']??'')!=='Cancelled'),['createdAt'=>1]);
+        $bills=array_map(BillExtras::regular(...),sorted($this->store->find('bills',fn($b)=>$b['customer']===$customer&&($b['carriedForward']??false)!==true&&($b['status']??'')!=='Cancelled'),['createdAt'=>1]));
         $pending=array_sum(array_map(fn($b)=>self::paise($b['pendingAmount']??0),$bills));
         // Meal charges already debit this ledger. Recover the funding available for
         // allocation without charging those same meals a second time at invoicing.
@@ -127,7 +131,7 @@ final class Wallet {
             $bill['paidAmount']=(self::paise($bill['paidAmount']??0)+$amount)/100;
             $bill['pendingAmount']=max(0,self::paise($bill['totalAmount'])-self::paise($bill['paidAmount']))/100;
             $bill['status']=$bill['pendingAmount']<=0?'Paid':'Partial';
-            $this->store->put('bills',$bill);$available-=$amount;
+            $this->store->put('bills',BillExtras::combine($bill));$available-=$amount;
         }
     }
     public function reversePayment(array $payment,string $reason,string $actor):void {
@@ -137,11 +141,11 @@ final class Wallet {
         if(!$last)throw new HttpError(409,'Legacy payment requires wallet reconciliation before reversal');
         foreach($events as $event)if($event['sequence']>$last&&($event['type']??'')!=='invoice_allocation')throw new HttpError(409,'Later wallet activity exists. Reconcile it before reversing this payment');
         foreach($events as $event)if($event['sequence']>$last&&($event['source']['bill']??null)!==$payment['bill'])throw new HttpError(409,'This payment has funded another invoice. Reconcile its allocation before reversal');
-        $this->post($payment['customer'],'payment-reversal:'.$payment['_id'],'payment_reversal',-self::paise($payment['amount']),$reason,$actor,['payment'=>$payment['_id'],'bill'=>$payment['bill']]);
+        $this->post($payment['customer'],'payment-reversal:'.$payment['_id'],'payment_reversal',-self::paise($payment['amount'])+($payment['extrasAppliedPaise']??0),$reason,$actor,['payment'=>$payment['_id'],'bill'=>$payment['bill']]);
     }
     public function reverseInvoice(array $bill,string $reason,string $actor):void {
         if(!$this->account($bill['customer']))throw new HttpError(409,'Activate and reconcile this customer wallet before cancelling an invoice');
-        $gross=self::paise($bill['totalAmount'])-self::paise($bill['previousPendingAmount']??0);
+        $gross=self::paise($bill['totalAmount'])-self::paise($bill['previousPendingAmount']??0)-($bill['approvedExtras']['totalPaise']??0);
         $this->post($bill['customer'],'invoice-cancel:'.$bill['_id'],'invoice_reversal',$gross,$reason,$actor,['bill'=>$bill['_id'],'walletAppliedPaise'=>$bill['walletAppliedPaise']??0,'directAppliedPaise'=>$bill['directPaymentsAppliedPaise']??0]);
     }
     public function adjust(string $customer,array $body,string $actor):array {

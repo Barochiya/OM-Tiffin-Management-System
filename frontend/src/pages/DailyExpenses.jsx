@@ -164,6 +164,7 @@ export default function DailyExpenses(){
   ['Walk-in Earnings',summary.walkInRevenuePaise],
   ['Combined Tiffin Earnings',(summary.liveRevenuePaise??0)+(summary.walkInRevenuePaise??0)],
   ['PG Earnings',summary.pgRevenuePaise],
+  ...(summary.approvedExtrasPaise ? [['Approved Extras Earnings',summary.approvedExtrasPaise,'Extras approved from customer requests, by service date.']] : []),
   ...(summary.specialRevenuePaise || summary.specialReceiptsPaise ? [['Manual invoices',summary.specialRevenuePaise],['Special order receipts',summary.specialReceiptsPaise]] : []),
   ['Total Business Earnings',summary.businessRevenuePaise],
   ['Total Payment Received',summary.paymentReceivedPaise,'Verified payments by receipt date, including qualifying payments against older bills.'],

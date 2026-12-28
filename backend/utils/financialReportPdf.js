@@ -51,6 +51,7 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       ['Website refunds',(metrics.websiteRefundPaise||0)/100],['Website Tiffins',metrics.websiteQty||0,true],['Change in Website Advances',(metrics.websiteAdvanceChangePaise||0)/100],
       ['Regular Tiffin Earnings',metrics.liveRevenuePaise/100],['Walk-in Earnings',metrics.walkInRevenuePaise/100],
       ['PG Earnings',metrics.pgRevenuePaise/100],['Total Business Earnings',metrics.businessRevenuePaise/100],
+      ...(metrics.approvedExtrasPaise?[['Approved Extras Earnings',metrics.approvedExtrasPaise/100]]:[]),
       ['Actual Cash Outflow',metrics.cashOutflowPaise/100],['Worker Salary Expense',metrics.salaryExpensePaise/100],
     ]:[['Gross invoice revenue',total(revenues,'grossAmount')],['Approved collections',total(collections,'amount')],['Wallet closing balance',walletClosing],['Current invoice outstanding',total(dues,'outstanding')]];
     if(!live&&metrics)summary.push(['Recorded business expenses',metrics.expensePaise/100],['Net after recorded expenses',metrics.netEarningsPaise/100]);

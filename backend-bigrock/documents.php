@@ -50,7 +50,8 @@ final class Documents {
     }
     public function bill(string $id,?string $customerId=null):array {
         $r=new ReadModels($this->store);$bill=$this->store->get('bills',$id);if(!$bill||($customerId!==null&&($bill['customer']??null)!==$customerId))throw new HttpError(404,'Bill not found.');
-        $bytes=$this->originals->restore('bill',$id,$bill['customer']);
+        // An archived PDF predates any approved adjustment, so render an adjusted invoice again.
+        $bytes=empty($bill['extraAdjustments'])?$this->originals->restore('bill',$id,$bill['customer']):null;
         if ($bytes===null) {
             $customer=$this->store->get('tiffins',$bill['customer'])??[];$design=$this->settings()[1]['data']['bill'];
             $bytes=$this->renderer->run(['type'=>'bill','data'=>$r->hydrate('bills',$bill),'customer'=>$customer,'design'=>$design]);

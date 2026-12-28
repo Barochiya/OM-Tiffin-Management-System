@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__).'/router.php';
-final class AccountStore extends OMT\Store {
+class AccountStore extends OMT\Store {
     public array $data=[],$events=[];public function __construct(){}
     public function all(string $c):array{return array_values($this->data[$c]??[]);}
     public function get(string $c,string $id):?array{return $this->data[$c][$id]??null;}

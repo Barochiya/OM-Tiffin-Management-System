@@ -1,0 +1,47 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/accounts.php';
+$s=new AccountStore();
+$config=['JWT_SECRET'=>'synthetic-test-key','CUSTOMER_JWT_SECRET'=>'synthetic-test-customer','migration'=>['writesEnabled'=>true],
+ 'modificationWhatsApp'=>['reviewTemplateApproved'=>true,'decisionTemplateApproved'=>true]];
+$r=new OMT\Router($s,$config);
+$m=new OMT\Modifications($s,$config);
+$m->updateSettings(['adminWhatsAppNumber1'=>'9888888888']);
+$admin=$s->put('admins',['name'=>'Fixture'],true)['_id'];
+$customer=$s->put('tiffins',['customerName'=>'Example','status'=>'Active','mealType'=>'Both','barcode'=>'T-TEST','phone'=>'9999999999'],true)['_id'];
+$account=$s->put('customeraccounts',['customer'=>$customer,'loginEnabled'=>true,'isFirstLogin'=>false],true);
+$token=OMT\signToken(['id'=>$admin],$config['JWT_SECRET'],3600);
+$user=OMT\signToken(['id'=>$account['_id'],'type'=>'customer'],$config['CUSTOMER_JWT_SECRET'],3600);
+$path='/api/customer-modification-admin/products';
+$body=['name'=>'Lunch','price'=>'100','category'=>'Meals','unit'=>'box','itemKind'=>'tiffin','mealType'=>'Lunch','isAvailable'=>true,'sortOrder'=>1];
+denied(fn()=>$r->dispatch('PUT',$path,[],$body,$user),401);
+denied(fn()=>$r->dispatch('GET',$path),401);
+$meal=$r->dispatch('PUT',$path,[],$body,$token)[1]['data'];
+$food=$m->saveProduct(['name'=>'Roti','itemKind'=>'extra','mealType'=>'Both','price'=>'8','unit'=>'piece']+$body,$admin)[1]['data'];
+check(count($r->dispatch('GET','/api/customer-portal/modification-products',['meal'=>'Dinner'],[],$user)[1]['data'])===1);
+denied(fn()=>$m->saveProduct($body,$admin),409);
+denied(fn()=>$m->saveProduct(['price'=>'-1']+$body,$admin),400);
+$original=$s->data['tiffins'];
+$date=(new DateTimeImmutable('+3 days'))->format('Y-m-d');
+$lines=[['menuItem'=>$meal['_id'],'quantity'=>1,'expectedPaise'=>10000,'version'=>1,'price'=>1],
+        ['menuItem'=>$food['_id'],'quantity'=>3,'expectedPaise'=>800,'version'=>1]];
+$input=['requestType'=>'EXTRA_TIFFIN','requestDate'=>$date,'meal'=>'LUNCH','items'=>$lines];
+denied(fn()=>$m->create($customer,['meal'=>'DINNER']+$input),400);
+denied(fn()=>$m->create($customer,['items'=>[['quantity'=>0]+$lines[0]]]+$input),400);
+denied(fn()=>$m->create($customer,['items'=>[['expectedPaise'=>1]+$lines[0]]]+$input),409);
+$request=$m->create($customer,$input)[1]['data'];
+$id=$request['_id'];
+denied(fn()=>$m->create($customer,$input),409);
+check($request['status']==='PENDING'&&$request['planAtRequest']==='Both'&&!$s->all('dailyentries'));
+$event=array_values($s->events)[0];
+$values=array_column($event['components'][0]['parameters'],'text');
+check($values[7]==='124.00'&&str_contains($values[6],'24.00')&&str_contains($values[2],'Both')&&$event['actions']===['APPROVE','REJECT']);
+$m->saveProduct(['price'=>'12','isAvailable'=>false]+$food,$admin);
+denied(fn()=>$m->saveProduct(['price'=>'13']+$food,$admin),409);
+check(count($m->productList('Lunch')[1]['data'])===1);
+$m->status($id,['status'=>'APPROVED'],$admin);
+$m->status($id,['status'=>'APPROVED'],$admin);
+denied(fn()=>$m->status($id,['status'=>'REJECTED'],$admin),400);
+check(count($s->events)===2&&$s->get('customermodificationrequests',$id)['items'][1]['price']==8);
+check($s->data['tiffins']===$original&&!$s->all('dailyentries')&&!$s->all('bills')&&!$s->all('websitemenus')&&!$s->all('wallettransactions'));
+echo "PASS modification pricing isolation, ownership, meal availability, amount, snapshot, stale updates, one decision, no automatic posting or provider calls.\n";

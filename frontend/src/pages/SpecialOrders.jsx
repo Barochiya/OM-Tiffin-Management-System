@@ -247,13 +247,16 @@ export default function SpecialOrders({quotes=false}){
       <div ref={paper} className="so-preview"><Paper {...{order,quotes,receipt,contact}} report={report?sheets:null}/></div>
       {order&&<Activity {...{order,setReceipt}}/>}
     </>:<>
-      <div className="so-grid"><label>Search<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Customer, mobile or number"/></label>
+      <div className={quotes?"so-grid":"so-grid md-register-filters"}><label>Search<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Customer, mobile or number"/></label>
         <label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{(quotes?["Draft","Sent","Accepted","Rejected","Expired","Converted to Bill"]:["Unpaid","Partially Paid","Fully Paid","Cancelled"]).map(v=><option key={v}>{v}</option>)}</select></label>
         <label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>
-      <div className="so-grid">{totals.map(([k,v])=><div className="so-stat" key={k}>{k}<h2>{money(v)}</h2></div>)}</div>
+      <div className={quotes?"so-grid":"so-grid md-register-totals"}>{totals.map(([k,v])=><div className="so-stat" key={k}>{k}<h2>{money(v)}</h2></div>)}</div>
       <div className="so-actions"><button onClick={()=>setReport(true)}>PDF report</button><button onClick={()=>download(financeXlsx(sheets),"special-orders.xlsx")}>Excel</button><button onClick={()=>download(financeCsv(sheets),"special-orders.csv")}>CSV</button></div>
       {!rows.length&&!error&&<p>No matching orders.</p>}
-      {rows.map(r=><button className="so-row" key={r._id} onClick={()=>setOrder(r)}><strong>{r.details.name}</strong><span>{quotes?r.quotation:r.invoice}</span><span>{phase(r)}</span><strong>{money(r.details.total)}</strong></button>)}
+      {!quotes&&rows.length>0&&<div className="md-columns" aria-hidden="true">
+        <span>Customer</span><span>Invoice number</span><span>Payment status</span><span>Amount</span>
+      </div>}
+      {rows.map(r=><button className="so-row" key={r._id} onClick={()=>setOrder(r)}><strong>{r.details.name}</strong><span>{quotes?r.quotation:r.invoice}</span><span data-status={quotes?undefined:phase(r)}>{phase(r)}</span><strong>{money(r.details.total)}</strong></button>)}
     </>}
     </fieldset>
   </main>;

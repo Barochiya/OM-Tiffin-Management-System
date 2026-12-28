@@ -1,4 +1,5 @@
 import logo from "../assets/logo.png";
+import BillExtras from "./BillExtras";
 import "./InvoiceTemplate.css";
 // Shared presentation of an existing bill. No API requests or data updates.
 export default function InvoiceTemplate({ bill }) {
@@ -237,6 +238,7 @@ export default function InvoiceTemplate({ bill }) {
           </div>
 
         </div>
+        <BillExtras bill={bill} />
       <div className="invoice-payment bg-slate-50 p-4 sm:p-6 rounded-2xl min-w-0">
 
           <h2 className="text-xl sm:text-2xl font-bold mb-4">

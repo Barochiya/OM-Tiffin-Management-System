@@ -3,12 +3,17 @@ declare(strict_types=1);
 namespace OMT;
 require_once __DIR__.'/read-models.php';
 require_once __DIR__.'/billing.php';
+require_once __DIR__.'/approved-extras.php';
 final class Modifications {
     private const DEFAULTS=['adminWhatsAppNumber1'=>'','adminWhatsAppNumber2'=>'','lunchCutoffTime'=>'10:30','dinnerCutoffTime'=>'17:00','skipTiffinEnabled'=>true,'extraTiffinEnabled'=>true,'mealModificationEnabled'=>true,'otherRequestEnabled'=>true];
     public const REVIEW_TEMPLATE = 'om_tiffin_modification_review_v2';
+    public const REVIEW_TEMPLATE_V3 = 'om_tiffin_modification_review_v3';
+    // The exact body submitted to Meta. Values stay on one line because WhatsApp rejects line breaks inside them.
+    public const REVIEW_BODY_V3 = "*Tiffin modification request*\n\nRequest: {{1}}\nSubmitted: {{2}}\n\n*Customer*\nName: {{3}}\nCustomer ID: {{4}}\nRegular plan: {{5}} (information only)\n\n*Service*\nDate: {{6}}\nMeal: {{7}}\nRequest type: {{8}}\n\n*Requested items*\nExtra tiffins: {{9}}\nOther items: {{10}}\n*Total amount: INR {{11}}*\n\nCustomer note: {{12}}\n\nPlease approve or reject this request. The regular plan stays unchanged.";
     public const DECISION_TEMPLATE = 'om_tiffin_modification_decision_v2';
     public const DELIVERIES = 'customermodificationdeliveries';
-    public function __construct(private readonly Store $store, private readonly array $runtime = []){}
+    private readonly ApprovedExtras $extras;
+    public function __construct(private readonly Store $store, private readonly array $runtime = []){$this->extras=new ApprovedExtras($store,$runtime);}
     public function settings():array{return success($this->store->all('tiffinmodificationsettings')[0]??self::DEFAULTS);}
     private static function truthy(mixed $v):bool{return !($v===null||$v===false||$v===0||$v===0.0||$v==='');}
     public function updateSettings(array $body):array {
@@ -26,11 +31,66 @@ final class Modifications {
         }
         return $this->store->transaction(function()use($updates){$existing=$this->store->all('tiffinmodificationsettings')[0]??null;$doc=$this->store->put('tiffinmodificationsettings',array_replace($existing??[],$updates),$existing===null);return success($doc,'Modification settings updated successfully.');});
     }
+    // Only modification-specific overrides live in modification settings.
+    private function products(array $settings):array {
+        $items=[];
+        foreach($this->store->all('websitemenus') as $menu){
+            if(!empty($menu['archivedAt'])||!($menu['active']??true)||empty($menu['isAvailable']))continue;
+            $items[$menu['_id']]=only($menu,['name','description','itemKind','mealType','unit','category','price','sortOrder','isAvailable']);
+        }
+        foreach($settings['requestProducts']??[] as $item){
+            if(!empty($item['linked'])&&!isset($items[$item['_id']]))continue;
+            $items[$item['_id']]=$item;
+        }
+        return $items;
+    }
+    public function productList(?string $meal=null):array {
+        $items=$this->products($this->settings()[1]['data']);
+        if($meal!==null){
+            if(!in_array($meal,['Lunch','Dinner'],true))throw new HttpError(400,'Select lunch or dinner.');
+            $items=array_filter($items,fn($i)=>$i['isAvailable']&&($i['mealType']===$meal||(!empty($i['version'])&&$i['mealType']==='Both')));
+            // Posting needs to know whether a line is a tiffin or an item.
+            if($this->extras->enabled())$items=array_filter($items,fn($i)=>in_array($i['itemKind']??null,['tiffin','extra'],true));
+        }
+        $rows=sorted(array_values($items),['sortOrder'=>1,'name'=>1]);
+        if($meal!==null)$rows=array_map(fn($i)=>only($i,['name','description','price','itemKind','mealType','unit','category','isAvailable','version']),$rows);
+        return success($rows);
+    }
+    public function saveProduct(array $body,string $actor):array {
+        foreach(['name'=>70,'category'=>50,'unit'=>24] as $key=>$size){
+            if(!is_string($body[$key]??null)||trim($body[$key])===''||mb_strlen($body[$key])>$size||preg_match('/[[:cntrl:]]/',$body[$key]))
+                throw new HttpError(400,'Check product name, category and unit.');
+        }
+        if(!in_array($body['itemKind']??null,['tiffin','extra'],true)||!in_array($body['mealType']??null,['Lunch','Dinner','Both'],true)
+            ||!is_bool($body['isAvailable']??null)||!is_int($body['sortOrder']??null)||$body['sortOrder']<0||$body['sortOrder']>9999
+            ||!is_string($body['price']??null)||!preg_match('/^\d{1,6}(?:\.\d{1,2})?$/D',$body['price'])||(float)$body['price']<=0)
+            throw new HttpError(400,'Check meal, type, price and display order.');
+        return $this->store->transaction(function()use($body,$actor){
+            $settings=$this->store->all('tiffinmodificationsettings')[0]??null;
+            $doc=$settings??self::DEFAULTS;
+            $items=$this->products($doc);
+            $id=$body['_id']??bin2hex(random_bytes(12));
+            if(!is_string($id)||isset($body['_id'])&&!isset($items[$id]))throw new HttpError(409,'Product unavailable. Refresh the list.');
+            $prev=$items[$id]??[];
+            if(($prev['version']??0)!==($body['version']??0))throw new HttpError(409,'Product changed. Refresh the list.');
+            foreach($items as $other)if($other['_id']!==$id&&mb_strtolower(trim($other['name']))===mb_strtolower(trim($body['name']))
+                &&($other['mealType']===$body['mealType']||in_array('Both',[$other['mealType'],$body['mealType']],true)))
+                throw new HttpError(409,'This product is already listed for the meal.');
+            $item=['_id'=>$id,'name'=>trim($body['name']),'unit'=>trim($body['unit']),'category'=>trim($body['category']),
+                'price'=>(float)$body['price'],'itemKind'=>$body['itemKind'],'mealType'=>$body['mealType'],'isAvailable'=>$body['isAvailable'],
+                'sortOrder'=>$body['sortOrder'],'linked'=>$prev['linked']??isset($body['_id']),'version'=>($prev['version']??0)+1];
+            $doc['requestProducts'][$id]=$item;
+            $doc['requestProducts'][$id]['updatedAt']=gmdate('c');
+            $doc['requestProducts'][$id]['updatedBy']=$actor;
+            $this->store->put('tiffinmodificationsettings',$doc,$settings===null);
+            return success($item);
+        });
+    }
     public function requests(?string $id=null):array {
         $r=new ReadModels($this->store);
         if($id!==null){$doc=$this->store->get('customermodificationrequests',$id);if(!$doc)throw new HttpError(404,'Modification request not found.');return success($r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status','address']));}
         $items=sorted($this->store->all('customermodificationrequests'),['requestDate'=>-1,'createdAt'=>-1]);
-        return success(array_map(fn($doc)=>$r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$items));
+        return success(ApprovedExtras::attach($this->store,array_map(fn($doc)=>$r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$items),true));
     }
     private static function phone(string $value):?string{$value=preg_replace('/\D/','',$value);if(strlen($value)===10)return '91'.$value;return strlen($value)>=11?$value:null;}
     private function adminNumbers(array $settings): array {
@@ -41,25 +101,42 @@ final class Modifications {
         $types=['SKIP_TIFFIN'=>'Skip Tiffin','EXTRA_TIFFIN'=>'Extra Tiffin','MEAL_MODIFICATION'=>'Meal Modification','OTHER'=>'Other'];$meals=['BREAKFAST'=>'Breakfast','LUNCH'=>'Lunch','DINNER'=>'Dinner','BOTH'=>'Lunch + Dinner','ALL'=>'All Meals'];
         $date=(new \DateTimeImmutable($request['requestDate']))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('d/m/Y');$type=$types[$request['requestType']]??$request['requestType'];$meal=$meals[$request['meal']]??$request['meal'];
         $items=implode(', ',array_map(fn($item)=>($item['name']??'Item').' x '.($item['quantity']??1),$request['items']??[])) ?: 'None';
-        $amount=number_format(array_sum(array_map(fn($item)=>($item['price']??0)*($item['quantity']??0),$request['items']??[])),2,'.','');
         $reference='TIF-'.strtoupper(substr($request['_id'],-8));
+        $lines=[];
+        $paise=0;
+        foreach($request['items']??[] as $item){
+            $rate=(int)round($item['price']*100);
+            $line=$rate*$item['quantity'];
+            $paise+=$line;
+            $lines[]=sprintf('%s x %d %s @ INR %.2f = INR %.2f',$item['name'],$item['quantity'],$item['unit']??'',$rate/100,$line/100);
+        }
+        $amount=number_format($paise/100,2,'.','');
+        $breakdown=implode('; ',$lines)?:$items;
+        if(mb_strlen($breakdown)>160)$breakdown=count($lines).' lines. See request '.$reference.' for item details.';
         $flags=$this->runtime['modificationWhatsApp']??[];
         $buttons=[];
         if($decision===null){
             $recipients=$this->adminNumbers($settings);
             $template=($flags['reviewTemplateApproved']??false)===true ? self::REVIEW_TEMPLATE : 'om_tiffin_modification_approval';
+            $submitted=isset($request['createdAt'])?(new \DateTimeImmutable($request['createdAt']))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('d/m/Y H:i').' IST':null;
+            $reviewRef=$reference.($submitted?' submitted '.$submitted:'');
+            $identity=($customer['barcode']??'N/A').' | Plan '.($request['planAtRequest']??'unavailable');
             $values=$template===self::REVIEW_TEMPLATE
-                ? [$reference,$customer['customerName']??'Customer',$customer['barcode']??'N/A',$date,$meal,$type,$items,$amount,$request['description']?:'None']
+                ? [$reviewRef,$customer['customerName']??'Customer',$identity,$date,$meal,$type,$breakdown,$amount,$request['description']?:'None']
                 : [$customer['customerName']??'Customer',$customer['phone']??'N/A',$customer['address']??'N/A',$date,$type,$meal,$reference.' | '.$items.' | INR '.$amount.' | '.($request['description']?:'No description')];
             $buttons=['APPROVE'];
             if($template===self::REVIEW_TEMPLATE)$buttons[]='REJECT';
+            if(($flags['reviewTemplateV3Approved']??false)===true){
+                $template=self::REVIEW_TEMPLATE_V3;$buttons=['APPROVE','REJECT'];
+                $values=self::reviewValues([$reference,$submitted??'Not recorded',$customer['customerName']??'Customer',$customer['barcode']??'N/A',$request['planAtRequest']??'Not available',$date,$meal,$type],$request['items']??[],$amount,(string)($request['description']??''));
+            }
         } else {
             $recipients=array_filter([self::phone($customer['phone']??'')]);
             $template=($flags['decisionTemplateApproved']??false)===true ? self::DECISION_TEMPLATE : 'om_tiffin_modification_approved';
             if($template!==self::DECISION_TEMPLATE&&$decision==='REJECTED')return false;
             $note=$request['adminRemark']?:'No additional note';
             $values=$template===self::DECISION_TEMPLATE
-                ? [$reference,ucfirst(strtolower($decision)),$date,$meal,$type,$items,$decision==='APPROVED'?$amount:'0.00',$note]
+                ? [$reference,ucfirst(strtolower($decision)),$date,$meal,$type,$breakdown,$decision==='APPROVED'?$amount:'0.00',$note]
                 : [$date,$type.' | '.$items.' | INR '.$amount.' | '.$reference,$meal];
         }
         $components=[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>self::templateValue((string)$v)],$values)]];
@@ -69,6 +146,25 @@ final class Modifications {
             $this->store->queue('modification:'.$request['_id'].':'.$kind.':'.$recipient,['kind'=>'modification-'.$kind,'requestId'=>$request['_id'],'to'=>$recipient,'templateName'=>$template,'languageCode'=>'en_GB','components'=>$components,'actions'=>$buttons]);
         }
         return count($recipients)>0;
+    }
+
+    /** Twelve values for the v3 body, kept inside WhatsApp's 1024 character limit. */
+    private static function reviewValues(array $head,array $items,string $amount,string $note):array {
+        $groups=['tiffin'=>[],'other'=>[]];
+        foreach($items as $item){
+            $rate=(int)round($item['price']*100);
+            $groups[($item['itemKind']??null)==='tiffin'?'tiffin':'other'][]=sprintf('%s: %d%s x INR %.2f = INR %.2f',$item['name'],$item['quantity'],($item['unit']??'')===''?'':' '.$item['unit'],$rate/100,$rate*$item['quantity']/100);
+        }
+        $head[2]=mb_substr($head[2],0,50);
+        $list=function(array $lines,int $limit):string{
+            if(!$lines)return 'None';
+            $text=implode(' | ',array_map(fn($line,$i)=>count($lines)>1?($i+1).') '.$line:$line,$lines,array_keys($lines)));
+            // Never cut a rate or amount in half. The full list is always in the admin panel.
+            return mb_strlen($text)<=$limit?$text:count($lines).' lines, see the admin panel for item details';
+        };
+        $note=trim(preg_replace('/\s+/u',' ',$note)??'')?:'None';
+        $values=[...$head,$list($groups['tiffin'],160),$list($groups['other'],160),$amount,mb_strlen($note)>80?mb_substr($note,0,77).'...':$note];
+        return $values;
     }
 
     private static function templateValue(string $value): string {
@@ -122,18 +218,33 @@ final class Modifications {
             $items=[];
             if(in_array($type,['EXTRA_TIFFIN','MEAL_MODIFICATION'],true)){
                 if(!is_array($body['items']??null)||!$body['items'])throw new HttpError(400,'Please select at least one menu item.');
+                $catalog=$type==='EXTRA_TIFFIN'?$this->products($settings):[];
+                $seen=[];
                 foreach($body['items'] as $item){
-                    if(!is_array($item)||empty($item['menuItem'])||!is_numeric($item['quantity']??null)||(float)$item['quantity']!=(int)$item['quantity']||(int)$item['quantity']<1)continue;
-                    $menu=$this->store->get('websitemenus',(string)$item['menuItem']);if(!$menu||empty($menu['isAvailable']))throw new HttpError(400,'One or more selected menu items are unavailable.');
+                    if(!is_array($item)||empty($item['menuItem'])||!is_numeric($item['quantity']??null)||(float)$item['quantity']!=(int)$item['quantity']||(int)$item['quantity']<1||(int)$item['quantity']>1000000)throw new HttpError(400,'Invalid item or quantity.');
+                    $key=$item['menuItem'];
+                    if(!is_string($key)||isset($seen[$key]))throw new HttpError(400,'Invalid or duplicate product.');
+                    $seen[$key]=true;
+                    $menu=$type==='EXTRA_TIFFIN'?($catalog[$key]??null):$this->store->get('websitemenus',$key);
+                    if(!$menu||empty($menu['isAvailable'])||!empty($menu['archivedAt'])||!($menu['active']??true))throw new HttpError(400,'One or more selected menu items are unavailable.');
                     $allowed=match($meal){'LUNCH'=>$type==='EXTRA_TIFFIN'?['Lunch']:['Lunch','Both'],'DINNER'=>$type==='EXTRA_TIFFIN'?['Dinner']:['Dinner','Both'],'BOTH'=>$type==='MEAL_MODIFICATION'?['Lunch','Dinner','Both']:[],default=>[]};
+                    if($type==='EXTRA_TIFFIN'&&!empty($menu['version'])){
+                        if(($item['version']??null)!==$menu['version']||!isset($item['expectedPaise']))throw new HttpError(409,'Product changed. Reload before confirming.');
+                        if(in_array($meal,['LUNCH','DINNER'],true))$allowed[]='Both';
+                    }
                     if(!in_array($menu['mealType']??null,$allowed,true))throw new HttpError(400,'Menu item "'.$menu['name'].'" is not available for the selected meal.');
-                    $items[]=['_id'=>bin2hex(random_bytes(12)),'menuItem'=>$menu['_id'],'name'=>$menu['name'],'price'=>money($menu['price']??0),'quantity'=>(int)$item['quantity']];
+                    if($type==='EXTRA_TIFFIN'&&$this->extras->enabled()&&!in_array($menu['itemKind']??null,['tiffin','extra'],true))throw new HttpError(409,'Product is not ready for extra orders. Refresh the list.');
+                    if(!is_numeric($menu['price']??null)||$menu['price']<0||!is_finite((float)$menu['price']))throw new HttpError(409,'Invalid product price.');
+                    if(array_key_exists('expectedPaise',$item)&&$item['expectedPaise']!==(int)round($menu['price']*100))throw new HttpError(409,'Price changed. Refresh and review the request.');
+                    $items[]=['_id'=>bin2hex(random_bytes(12)),'menuItem'=>$menu['_id'],'unit'=>$menu['unit']??'','itemKind'=>$menu['itemKind']??null,'version'=>$menu['version']??0,'name'=>$menu['name'],'price'=>money($menu['price']??0),'quantity'=>(int)$item['quantity']];
                 }
                 if(!$items)throw new HttpError(400,'Please select valid menu items and quantities.');
             }
             $date=(new \DateTimeImmutable($day.'T00:00:00+05:30'))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.000\Z');
             if($this->store->first('customermodificationrequests',fn($d)=>($d['customer']??null)===$customerId&&($d['requestDate']??null)===$date&&($d['status']??null)==='PENDING'))throw new HttpError(409,'A pending modification request already exists for this date.');
-            $request=$this->store->put('customermodificationrequests',['customer'=>$customerId,'requestType'=>$type,'requestDate'=>$date,'meal'=>$meal,'description'=>trim($description),'items'=>$items,'status'=>'PENDING','adminRemark'=>'','completedAt'=>null,'reviewedAt'=>null,'reviewedBy'=>null],true);
+            $plan=($customer['status']??null)==='Active'&&in_array($customer['mealType']??null,['Lunch','Dinner','Both','Breakfast'],true)?$customer['mealType']:null;
+            $request=$this->store->put('customermodificationrequests',['planAtRequest'=>$plan,'customer'=>$customerId,'requestType'=>$type,'requestDate'=>$date,'meal'=>$meal,'description'=>trim($description),'items'=>$items,'status'=>'PENDING','adminRemark'=>'','completedAt'=>null,'reviewedAt'=>null,'reviewedBy'=>null,
+                ...($type==='EXTRA_TIFFIN'&&$this->extras->enabled()?['extraPosting'=>true]:[])],true);
             $this->notice($request,$customer,$settings,null);
             return success($request,'Modification request submitted successfully.',201);
         });
@@ -151,6 +262,7 @@ final class Modifications {
                 if($status==='COMPLETED')$request['completedAt']=$now;else{$request['reviewedAt']=$now;$request['reviewedBy']=$admin;}
             if($status!=='COMPLETED')$request['adminRemark']=trim((string)($body['adminRemark']??''));
                 $request=$this->store->put('customermodificationrequests',$request);
+                if($status==='APPROVED')$this->extras->post($request,$admin);
             }
             $queued=false;if(in_array($status,['APPROVED','REJECTED'],true)&&!$already){$customer=$this->store->get('tiffins',$request['customer']);if($customer)$queued=$this->notice($request,$customer,$this->settings()[1]['data'],$status);}
             $r=new ReadModels($this->store);$result=success($r->populate($request,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$status==='APPROVED'?($already?'Modification request was already approved.':'Modification request approved successfully.'):'Modification request marked as '.strtolower($status).'.');

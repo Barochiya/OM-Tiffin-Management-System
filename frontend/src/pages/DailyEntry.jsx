@@ -1,5 +1,6 @@
 import { getPrices } from "../services/customerService";
 import { Link } from "react-router-dom";
+import ApprovedExtras from "../components/ApprovedExtras";
 import { notify } from "../services/notifications";
 import { getBusinessDate } from "../utils/businessDate";
 import { useEffect, useState } from "react";
@@ -526,6 +527,8 @@ const filteredCustomers = customers.filter(
 
           </div>
         </div>
+
+        <ApprovedExtras key={date} date={date} hideEmpty />
 
         {/* =====================================
             SUMMARY CARDS

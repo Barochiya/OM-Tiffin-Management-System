@@ -791,6 +791,43 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
           doc.fillColor(colors.muted).text('Note: '+String(day.remark),LEFT+8,noteY+5,{width:CONTENT_WIDTH-16});doc.y=Math.max(doc.y+5,noteY+h);
         }
       };
+      // Bills without approved extras keep the original single table.
+      const extras = bill.approvedExtras?.lines?.length ? bill.approvedExtras : null;
+      const paise = (value) => formatMoney(Number(value || 0) / 100);
+      const drawExtras = (title, lines) => {
+        if (!lines.length) return;
+        const cells = [["Date", 62], ["Meal", 50], ["Item", CONTENT_WIDTH - 332], ["Qty", 70], ["Rate", 70], ["Amount", 80]];
+        const row = (values, y, height, color, font) => {
+          let x = LEFT;
+          cells.forEach(([, width], index) => {
+            doc.font(font).fontSize(8).fillColor(color).text(String(values[index]), x + 6, y + 8,
+              { width: width - 12, height: height - 8, align: index > 2 ? "right" : "left" });
+            x += width;
+          });
+        };
+        const header = () => {
+          const y = doc.y;
+          doc.rect(LEFT, y, CONTENT_WIDTH, 26).fill(colors.tableHeader);
+          row(cells.map(([name]) => name), y, 26, colors.white, "Helvetica-Bold");
+          doc.y = y + 26;
+        };
+        pageBreak(80);
+        drawSectionTitle(title);
+        header();
+        lines.forEach((line, index) => {
+          const values = [line.day.split("-").reverse().join("/"), line.meal, line.name,
+            line.quantity + (line.unit ? " " + line.unit : ""), paise(line.ratePaise), paise(line.amountPaise)];
+          doc.font("Helvetica").fontSize(8);
+          const height = Math.max(...[2, 3].map((i) => doc.heightOfString(String(values[i]), { width: cells[i][1] - 12 }))) + 16;
+          if (pageBreak(height)) header();
+          const y = doc.y;
+          doc.rect(LEFT, y, CONTENT_WIDTH, height).fill(index % 2 ? colors.tableAlt : colors.white);
+          drawLine(y + height);
+          row(values, y, height, colors.text, "Helvetica");
+          doc.y = y + height;
+        });
+        doc.y += 16;
+      };
       const drawDailyTable = () => {
         drawSectionTitle("Date-wise Meal Details");
         pageBreak(30);
@@ -803,6 +840,19 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
         dailyDetails.forEach((day, index) => {
           drawDailyRow(day, index);
         });
+        if (!extras) return drawTotalRow("Grand Total", formatMoney(bill.totalAmount));
+        const previous = Number(bill.previousPendingAmount || 0);
+        drawTotalRow("Regular Tiffin Subtotal", paise(Math.round((Number(bill.totalAmount) - previous) * 100) - extras.totalPaise));
+        drawExtras("Approved Extra Tiffins", extras.lines.filter((line) => !line.lateFrom && line.kind === "tiffin"));
+        drawExtras("Approved Extra Items", extras.lines.filter((line) => !line.lateFrom && line.kind !== "tiffin"));
+        drawExtras("Previous Cycle Extra Adjustment", extras.lines.filter((line) => line.lateFrom)
+          .map((line) => ({ ...line, name: line.name + " (from invoice " + line.lateFrom + ")" })));
+        pageBreak(previous ? 124 : 88);
+        drawTotalRow("Extra Amount Subtotal", paise(extras.totalPaise), 36);
+        if (previous) drawTotalRow("Previous Outstanding", formatMoney(previous), 36);
+        drawTotalRow("Combined Grand Total", formatMoney(bill.totalAmount));
+      };
+      const drawTotalRow = (label, value, advance = 52) => {
         // Grand total row.
         if (doc.y + 36 > BOTTOM_SAFE) {
           doc.addPage();
@@ -818,7 +868,7 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
           .fontSize(10)
           .fillColor(colors.text)
           .text(
-            "Grand Total",
+            label,
             LEFT + 8,
             y + 12,
             {
@@ -831,7 +881,7 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
           .fontSize(10)
           .fillColor(colors.green)
           .text(
-            formatMoney(bill.totalAmount),
+            value,
             RIGHT - 88,
             y + 12,
             {
@@ -839,7 +889,7 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
               align: "right",
             }
           );
-        doc.y = y + 52;
+        doc.y = y + advance;
       };
       // =========================================================
       // PAYMENT SUMMARY

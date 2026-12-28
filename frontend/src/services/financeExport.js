@@ -7,7 +7,7 @@ export function financeSheets(report){
  const moneyFields=[
   ['Regular tiffin earnings','liveRevenuePaise'],['Walk-in earnings','walkInRevenuePaise'],
   ['Website refunds','websiteRefundPaise'],['Website earnings','websiteRevenuePaise'],['Website collections','websiteReceiptsPaise'],['Change in website advances','websiteAdvanceChangePaise'],
-  ['PG earnings','pgRevenuePaise'],['Total business earnings','businessRevenuePaise'],
+  ['PG earnings','pgRevenuePaise'],...(summary.approvedExtrasPaise?[['Approved extras earnings','approvedExtrasPaise']]:[]),['Total business earnings','businessRevenuePaise'],
   ['Total operating expenses','expensePaise'],['Operating profit or loss','operatingResultPaise'],
   ['Verified payments received','paymentReceivedPaise'],['Actual cash outflow','cashOutflowPaise'],
   ['Cash surplus or deficit','cashResultPaise'],['Worker salary obligations','salaryExpensePaise'],

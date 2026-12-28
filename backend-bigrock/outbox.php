@@ -292,12 +292,16 @@ final class WhatsAppTransport {
         return $this->templateDefinition($account,'id,name,language,status,category,parameter_format,components',
             '/message_templates','&name='.rawurlencode($name));
     }
-    private function templateDefinition(mixed $id, string $fields,string $path='',string $filter=''): ?array {
+    /** Read-only message counts. Costs are left out because Meta reports them as approximate here. */
+    public function pricingVolumes(int $start,int $end): ?array {
+        return $this->templateDefinition($this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450',rawurlencode("pricing_analytics.start($start).end($end).granularity(HALF_HOUR).metric_types(VOLUME).dimensions(PRICING_CATEGORY,PRICING_TYPE)"),timeout:20);
+    }
+    private function templateDefinition(mixed $id, string $fields,string $path='',string $filter='',int $timeout=5): ?array {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';
         $version=$this->settings['WHATSAPP_API_VERSION']??'v26.0';
         if(!$token||!ctype_digit((string)$id)||!preg_match('/^v\d+\.\d+$/D',$version)||!function_exists('curl_init'))return null;
         $handle=curl_init('https://graph.facebook.com/'.$version.'/'.$id.$path.'?fields='.$fields.$filter);
-        curl_setopt_array($handle,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>5,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
+        curl_setopt_array($handle,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>$timeout,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
         $raw=curl_exec($handle);
         $http=curl_getinfo($handle,CURLINFO_RESPONSE_CODE);
         curl_close($handle);

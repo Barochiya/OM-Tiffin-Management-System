@@ -1,6 +1,8 @@
 # WhatsApp statement reconciliation
 
-Production starts disabled. No historical imports. The owner must approve the first covered IST date and any adjustment before use. A server operator with private configuration and database access performs the manual verification. No web endpoint or outgoing provider requests are involved.
+Production starts disabled. No historical imports. The owner must approve the first covered IST date and any adjustment before use. After the private configuration in step 3 exists, a signed-in admin can enter the final invoice or payment with its original PDF in Admin > Daily Expenses > WhatsApp / Meta Messaging Charges. A server operator can use the command below instead. Both use the same checks.
+
+The scheduled worker also reads message volumes from Meta every six hours. Volumes are counts only. They never create an expense, and Meta's approximate costs are not stored. Set metaBilling.volumeSync to false to stop this request.
 
 1. In Meta Billing & payments select the business's Paid Messaging account. Match the account privately to the active WhatsApp integration. Obtain the final itemized invoice and any separate settlement receipts. Insights, running balance, template category, pricing tables and delivery statuses are insufficient. Preserve original PDFs privately.
 2. Check the market, dates, INR total, category, tier, free eligibility, discounts, credits, tax and fees against the official statement. Compare existing expenses and bank evidence to prevent duplicate tax or cash. If missing evidence affects the total, leave pending. Only a confirmed final INR statement is supported. Do not convert currencies or allocate totals.

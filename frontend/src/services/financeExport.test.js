@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {strFromU8, unzipSync} from 'fflate';
+import {toPaise, usageGroups, usageSheet, usageTotals} from './messagingUsage.js';
 import {financeCsv, financeSheets, financeXlsx} from './financeExport.js';
 
 test('finance exports preserve numeric totals, original bill details and inert descriptions',()=>{
@@ -29,6 +30,15 @@ test('finance exports preserve numeric totals, original bill details and inert d
  assert.match(expenseSheet,/<c r="M2" t="inlineStr">/);
  assert.doesNotMatch(expenseSheet,/<f>/);
  assert.match(strFromU8(files['xl/worksheets/sheet4.xml']),/<v>99.95<\/v>/);
+});
+
+test('WhatsApp usage totals never guess an unreported status or a charge',()=>{
+ const rows=[['read','billable',3],['delivered',null,2],['failed',null,1],['unknown',null,4],['accepted','free',2]].map(([status,billing,count])=>({date:'2026-12-01',template:'t',category:'Utility',verified:false,status,billing,count}));
+ assert.deepEqual(usageTotals(rows),{count:12,pending:10,sent:7,delivered:5,read:3,failed:1,unknown:4,rate:62.5});
+ assert.equal(usageTotals([rows[3]]).rate,null);
+ assert.equal(usageGroups(rows,'template')[0].count,12);
+ assert.equal(usageSheet(rows)[2][4],'Pending verification');
+ assert.deepEqual(['1','1.5','0.07','1.234','-1','','1e3'].map(toPaise),[100,150,7,null,null,null,null]);
 });
 
 test('Meta statements keep charges exact and unknown breakdowns blank of numeric values',()=>{

@@ -144,6 +144,12 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       {title:'Reference',width:140,get:r=>r.payment+' / '+(r.utr||r.settlement||'Pending')},
       metric('Gross','grossPaise',75),metric('Base','basePaise',75),metric('GST','gstPaise',75),metric('Fee','feePaise',75),metric('Settled','netPaise',75)
     ],report.gatewayCosts,'No tax credit assumed. Settlement transfers do not add revenue.');
+    const usage={};
+    for(const r of report.messaging?.usage||[]){const key=r.template+'|'+r.category,g=usage[key]??={template:r.template,category:r.category,count:0,delivered:0,failed:0};g.count+=r.count;if(['delivered','read'].includes(r.status))g.delivered+=r.count;if(r.status==='failed')g.failed+=r.count;}
+    if(Object.keys(usage).length)table('WhatsApp usage','Message counts by template and by the category Meta reported. Counts do not prove a charge.',[
+      {title:'Template',width:215,get:r=>r.template==='Unavailable'?'Not available':r.template},{title:'Meta category',width:120,get:r=>r.category==='Unavailable'?'Not reported':r.category},
+      ...[['Messages','count'],['Delivered','delivered'],['Failed','failed']].map(([title,key])=>({title,width:60,align:'right',get:r=>r[key]})),
+    ],Object.values(usage).sort((a,b)=>b.count-a.count),report.messaging.lines?.length?'Verified Meta charges are listed under Business expenses.':'Actual charge unavailable / Pending verification.');
     const allocated=report.expenses?.flatMap(r=>Object.entries(r.allocations||{}).map(([day,amount])=>({day,amount,source:r._id,basis:r.provisional?'Estimate':'Actual'})))||[];
     if(allocated.length)table('Fixed costs','Selected days only. Source payments retain their actual dates.',[
       {title:'Source',width:200,get:r=>r.source},{title:'Day',width:100,get:r=>r.day},{title:'Basis',width:100,get:r=>r.basis},metric('Expense','amount',115)

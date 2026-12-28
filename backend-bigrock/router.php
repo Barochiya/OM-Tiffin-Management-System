@@ -249,6 +249,7 @@ final class Router {
         $this->route('POST','/expenses/:id/supplier-payments','admin',fn($p,$q,$b,$u)=>$expenses->supplierPayment($p['id'],$b,$u['_id']));
         $expenseCategories=new ExpenseCategories($store);
         $this->route('GET','/expenses','admin',fn($p,$q)=>$expenses->report($q));
+        $this->route('POST','/expenses/meta-statements','admin',fn($p,$q,$b,$u)=>(new MetaCharges($store))->record($b,$settings,$u['_id']));
         $this->route('GET','/expense-categories','admin',fn()=>success($expenseCategories->catalog()));
         $this->route('PUT','/expense-categories','admin',fn($p,$q,$b,$u)=>$expenseCategories->save($b,$u['_id']));
         $this->route('POST','/expenses','admin',fn($p,$q,$b,$u)=>$expenses->save($b,$u['_id']));

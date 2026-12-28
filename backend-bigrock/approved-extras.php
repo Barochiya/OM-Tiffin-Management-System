@@ -4,12 +4,13 @@ namespace OMT;
 require_once __DIR__.'/billing.php';
 
 /**
- * Extras approved from customer requests. Kept apart from dailyentries, bills and wallets:
+ * Extras approved from customer requests. Kept apart from dailyentries and wallets, and copied
+ * to the regular invoice only when an admin generates it (see BillExtras):
  * the regular daily save rewrites meal quantities and can post wallet charges.
  * The request ID is the record ID, so the primary key allows one posting per request.
  */
 final class ApprovedExtras {
-    public const COLLECTION='approvedextras';
+    public const COLLECTION=BillExtras::LEDGER;
     public function __construct(private readonly Store $store,private readonly array $settings=[]){}
     /** Off unless the private configuration explicitly turns it on. */
     public function enabled():bool {return ($this->settings['approvedExtras']['postingEnabled']??false)===true;}
@@ -62,8 +63,23 @@ final class ApprovedExtras {
             $doc=array_replace($doc,self::totals($doc['lines']));
             $doc['corrections'][]=['changes'=>$changes,'beforePaise'=>$before,'afterPaise'=>$doc['totalPaise'],'reason'=>$reason,'by'=>$actor,'at'=>gmdate(DATE_ATOM)];
             $doc['version']++;
-            return success($this->store->put(self::COLLECTION,$doc),'Extras corrected.');
+            $doc=$this->store->put(self::COLLECTION,$doc);
+            if($bill=$this->bill($doc)){
+                if(($bill['status']??'')==='Cancelled'||!empty($bill['carriedForward']))throw new HttpError(409,'This invoice is closed or carried forward, so its extras cannot change.');
+                // Checks that paid extras are still covered. The invoice itself changes only when it is generated again.
+                BillExtras::snapshot($this->store,$doc['customer'],(new ReadModels($this->store))->period($bill),$bill,0);
+            }
+            return success($doc,'Extras corrected.');
         });
+    }
+    private function bill(array $doc):?array {
+        [$year,$month,$day]=array_map('intval',explode('-',$doc['day']));
+        return $this->store->first('bills',fn($b)=>$b['customer']===$doc['customer']&&(int)($b['year']??0)===$year&&(int)($b['month']??0)===$month&&(string)($b['cycle']??'')===($day<=15?'1':'2'));
+    }
+    /** Service-day revenue, billed or not, as regular meals are reported. Payments are counted by the regular bill. */
+    public static function addToDays(Store $store,array &$days):void {
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        foreach($store->all(self::COLLECTION) as $doc)if(isset($days[$doc['day']])&&$doc['day']<=$today)$days[$doc['day']]['approvedExtrasPaise']+=$doc['totalPaise'];
     }
     /** One service day, or one billing cycle. Reads never change any record. */
     public function listing(array $query):array {
@@ -72,6 +88,14 @@ final class ApprovedExtras {
         $rows=$this->store->find(self::COLLECTION,fn($d)=>$d['day']>=$start&&$d['day']<$end);
         $people=$rows?array_column($this->store->all('tiffins'),null,'_id'):[];
         $rows=array_map(fn($d)=>[...$d,'customer'=>only($people[$d['customer']]??['_id'=>$d['customer']],['customerName','barcode'])],sorted($rows,['day'=>1,'createdAt'=>1]));
+        $rows=array_map(function($row){
+            $bill=$this->bill(['customer'=>$row['customer']['_id']]+$row);
+            $billed=array_column($bill['approvedExtras']['lines']??[],'version','source')[$row['_id']]??null;
+            $state=$billed===$row['version']||($billed===null&&!$row['totalPaise'])?'current':($billed===null?'pending':'changed');
+            // A closed invoice cannot take more extras, so the admin must bill these by hand.
+            if($state!=='current'&&$bill&&(($bill['status']??'')==='Cancelled'||!empty($bill['carriedForward'])))$state='closed';
+            return $row+['invoice'=>$bill['invoiceNo']??null,'billing'=>$state];
+        },$rows);
         $totals=['tiffinQuantity'=>0,'tiffinPaise'=>0,'itemPaise'=>0,'totalPaise'=>0];
         foreach($rows as $row)foreach($totals as $key=>$value)$totals[$key]=$value+$row[$key];
         return success(['enabled'=>$this->enabled(),'rows'=>$rows,'totals'=>$totals]);

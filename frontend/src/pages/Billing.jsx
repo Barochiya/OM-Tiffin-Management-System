@@ -10,6 +10,7 @@ import { Wheat, Cookie, Soup, Salad, Candy, UtensilsCrossed, ReceiptText, Calend
 const loadPdfRenderer = () => import("html2pdf.js").then(module => module.default);
 
 import logo from "../assets/logo.png";
+import BillExtras from "../components/BillExtras";
 
 import { getCustomersForEntry } from "../services/dailyEntryService";
 import {
@@ -1266,13 +1267,15 @@ setActionsCompleted(true);
           className="border px-4 py-4 text-right text-lg"
         >
 
-          Grand Total
+          {bill.approvedExtras?.lines?.length ? "Regular Tiffin Subtotal" : "Grand Total"}
 
         </td>
 
         <td className="border px-4 py-4 text-right text-lg text-green-700">
 
-          ₹{bill.totalAmount || 0}
+          ₹{bill.approvedExtras?.lines?.length
+            ? (Math.round((Number(bill.totalAmount) - Number(bill.previousPendingAmount || 0)) * 100) - bill.approvedExtras.totalPaise) / 100
+            : bill.totalAmount || 0}
 
         </td>
 
@@ -1281,6 +1284,8 @@ setActionsCompleted(true);
     </tbody>
 
   </table>
+
+  <BillExtras bill={bill} />
 
 </div>
 

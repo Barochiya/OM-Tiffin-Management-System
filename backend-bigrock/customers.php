@@ -58,6 +58,10 @@ final class Customers {
     public function markPaid(string $billId):array {
         return $this->store->transaction(function()use($billId){$bill=$this->store->get('bills',$billId);if(!$bill)throw new HttpError(404,'Bill not found');
             if((new Wallet($this->store))->account($bill['customer'])){if(numeric($bill['pendingAmount']??0)>0)(new Billing($this->store))->addPayment(['customer'=>$bill['customer'],'bill'=>$billId,'amount'=>$bill['pendingAmount'],'paymentMethod'=>'Cash','remark'=>'Admin marked invoice paid']);return success((new ReadModels($this->store))->hydrate('bills',$this->store->get('bills',$billId)),'Payment marked as Paid');}
+            if(!empty($bill['approvedExtras'])){
+                $due=BillExtras::due($bill);$bill['approvedExtras']['paidPaise']+=$due;
+                if(isset($bill['directPaymentsAppliedPaise']))$bill['directPaymentsAppliedPaise']+=$due;
+            }
             $bill['paidAmount']=$bill['totalAmount'];$bill['pendingAmount']=0;$bill['status']='Paid';$bill=$this->store->put('bills',$bill);return success((new ReadModels($this->store))->hydrate('bills',$bill),'Payment marked as Paid');});
     }
 }

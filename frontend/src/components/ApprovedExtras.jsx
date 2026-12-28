@@ -51,6 +51,12 @@ function ExtraRow({ row, showDay, onSaved }) {
       </div> : <button type="button" className="min-h-11 rounded-lg bg-blue-50 px-3 font-semibold text-blue-800" aria-label={`Correct extras for ${row.customer.customerName || "customer"}, ${row.meal}`}
         onClick={() => setDraft(Object.fromEntries(row.lines.map(line => [line._id, String(line.quantity)])))}>Correct quantity</button>}
     </form>
+    <p className={["changed", "closed"].includes(row.billing) ? "text-amber-900" : "text-xs"}>{{
+      current: row.invoice ? `On invoice ${row.invoice}` : "Nothing to bill",
+      pending: row.invoice ? `Not on invoice ${row.invoice} yet. Generate the bill again to add it.` : "Will be added when the bill is generated.",
+      changed: `Corrected after invoice ${row.invoice}. Generate the bill again to update it.`,
+      closed: `Not billed. Invoice ${row.invoice} is closed or carried forward, so bill these extras with a manual invoice.`,
+    }[row.billing]}</p>
     {row.corrections.length > 0 && <p className="text-xs">Last correction: {row.corrections.at(-1).reason} ({rupees(row.corrections.at(-1).beforePaise)} to {rupees(row.corrections.at(-1).afterPaise)})</p>}
   </li>;
 }
@@ -74,7 +80,7 @@ export default function ApprovedExtras({ date, month, year, cycle, hideEmpty = f
       <h2 className="text-lg font-bold text-slate-900">Approved Extras</h2>
       <button type="button" className="min-h-11 rounded-lg border border-slate-200 px-3" onClick={() => setReload(value => value + 1)}>Refresh extras</button>
     </div>
-    <p>Posted from approved requests. Not added to regular quantities, the regular bill or the wallet. Do not enter them again in Daily Entry.</p>
+    <p>Posted from approved requests. Regular quantities and the wallet do not change. Generating the customer's bill for this cycle adds them as separate lines. Do not enter them again in Daily Entry.</p>
     {error && <p role="alert" className="text-red-800">{error}</p>}
     {!data && !error && <p role="status">Loading extras...</p>}
     {data && !data.enabled && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Automatic posting is off. Approvals record the decision only.</p>}

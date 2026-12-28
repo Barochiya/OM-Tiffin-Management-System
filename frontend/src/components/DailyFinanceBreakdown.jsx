@@ -99,6 +99,7 @@ export default function DailyFinanceBreakdown({daily,entries=[],monthlyAdjustmen
                   ['Website advance change',row.websiteAdvanceChangePaise||0],
                   ['Walk-in · '+count(row.walkInQty)+' recorded meals',row.walkInRevenuePaise],
                   ['PG daily earnings',row.pgRevenuePaise],
+                  ...(row.approvedExtrasPaise?[['Approved extras',row.approvedExtrasPaise]]:[]),
                   ['Business earnings',row.businessRevenuePaise],
                 ].map(([name,amount])=><div key={name} className="flex flex-wrap justify-between gap-x-3"><dt>{name}</dt><dd className="font-semibold">{money(amount)}</dd></div>)}
                 {!!row.walkInMissingMeals&&<div><dt>Walk-in orders with unavailable meal counts</dt><dd>{count(row.walkInMissingMeals)}</dd></div>}

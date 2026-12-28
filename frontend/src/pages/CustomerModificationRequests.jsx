@@ -75,6 +75,7 @@ export default function CustomerModificationRequests() {
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [remark, setRemark] = useState("");
   const [updating, setUpdating] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const loadRequests = useCallback(async (showRefresh = false, background = false) => {
     try {
       if (background) {
@@ -116,13 +117,16 @@ export default function CustomerModificationRequests() {
       await updateModificationRequestStatus(
         selectedRequest._id,
         status,
-        remark.trim()
+        remark.trim(),
+        status === "APPROVED" && selectedRequest.rateReview && accepted ? selectedRequest.pricing.totalPaise : undefined
       );
       setSelectedRequest(null);
       setRemark("");
       await loadRequests(true);
     } catch (err) {
       console.error("Failed to update modification request:", err);
+      // The rate moved while this was open. Reopening from the fresh list shows the comparison.
+      if (err?.response?.data?.code === "RATE_REVIEW_REQUIRED") { setSelectedRequest(null); await loadRequests(true); }
       setError(
         err?.response?.data?.message ||
           "Unable to update the modification request."
@@ -222,11 +226,12 @@ export default function CustomerModificationRequests() {
           <p className="text-xs">{refCode(r)} &middot; {submitted(r)}</p>
           <div className="rounded-lg bg-slate-50 p-3"><strong className="block text-slate-900">{formatDate(r.requestDate)} &middot; {MEAL_LABELS[r.meal]}</strong>{REQUEST_TYPE_LABELS[r.requestType]}</div>
           {r.items?.map((item,i)=><div key={i} className="flex justify-between gap-2"><span>{item.name} &times; {item.quantity} {item.unit} @ &#8377;{Number(item.price).toFixed(2)}</span><strong>&#8377;{(item.price*item.quantity).toFixed(2)}</strong></div>)}
+          {r.rateReview&&<p className="rounded-lg bg-amber-50 p-2 font-semibold text-amber-900">Rate changed since this request. Review before approving.</p>}
           {r.description&&<p className="line-clamp-2">{r.description}</p>}
           {r.postedExtras&&<p className="rounded-lg bg-green-50 p-2 text-green-900">Extras posted: &#8377;{(r.postedExtras.totalPaise/100).toFixed(2)}{r.postedExtras.version>1&&" (corrected)"}</p>}
           <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
             <strong className="text-slate-900">{r.items?.length?<>Requested &#8377;{total(r).toFixed(2)}</>:"No products"}</strong>
-            <button type="button" className="rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white" onClick={()=>{setSelectedRequest(r);setRemark(r.adminRemark||"")}}>View Request</button>
+            <button type="button" className="rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white" onClick={()=>{setSelectedRequest(r);setRemark(r.adminRemark||"");setAccepted(false)}}>View Request</button>
           </footer>
         </article>)}
       </div>
@@ -338,7 +343,7 @@ export default function CustomerModificationRequests() {
               ).toFixed(2)}
             </div>
             <div className="text-xs text-slate-600">
-              ₹{Number(item.price || 0).toFixed(2)} / {item.unit||"item"}
+              ₹{Number(item.price || 0).toFixed(2)} / {item.unit||"item"}{item.rateSource==="plan"&&" (customer plan rate)"}
             </div>
           </div>
         </div>
@@ -384,6 +389,12 @@ export default function CustomerModificationRequests() {
                   disabled={updating || selectedRequest.status === "COMPLETED"}
                 />
               </div>
+              {selectedRequest.rateReview && <section role="alert" className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                <h3 className="font-bold">Rate changed since this request</h3>
+                <ul>{selectedRequest.rateReview.map(change => <li key={change.item}>{change.name}: requested &#8377;{(change.requestedPaise / 100).toFixed(2)}, now {change.currentPaise === null ? "not available" : <>&#8377;{(change.currentPaise / 100).toFixed(2)}</>}</li>)}</ul>
+                <label className="flex items-start gap-2 font-semibold"><input type="checkbox" className="mt-1" checked={accepted} disabled={updating} onChange={event => setAccepted(event.target.checked)}/>Approve at the requested total of &#8377;{total(selectedRequest).toFixed(2)}</label>
+                <p>To charge the new rate, reject this request and ask the customer to submit it again.</p>
+              </section>}
               {selectedRequest.status === "PENDING" && (
                 <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
                   <button
@@ -398,7 +409,7 @@ export default function CustomerModificationRequests() {
                   <button
                     type="button"
                     onClick={() => handleStatusUpdate("APPROVED")}
-                    disabled={updating}
+                    disabled={updating || (!!selectedRequest.rateReview && !accepted)}
                     className="inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-2.5 font-semibold text-white hover:bg-green-700 disabled:opacity-60"
                   >
                     <FaCheck />

@@ -15,7 +15,6 @@ import customerApi, {
   createModificationRequest,
   getCustomerModificationRequests,
 } from "../../services/customerModificationService";
-import { getPublicMenuItems } from "../../services/websiteMenuService";
 const REQUEST_TYPES = [
   { value: "SKIP_TIFFIN", label: "Skip Tiffin" },
   { value: "EXTRA_TIFFIN", label: "Extra Tiffin / Extra Item" },
@@ -77,13 +76,20 @@ const getToday = () => {
 const isProductRequest = (requestType) =>
   requestType === "EXTRA_TIFFIN" ||
   requestType === "MEAL_MODIFICATION";
+const MEAL_QUERY = { LUNCH: "Lunch", DINNER: "Dinner", BOTH: "Both" };
+const PLAN_LABELS = { Both: "Lunch + Dinner", Lunch: "Lunch", Dinner: "Dinner", Breakfast: "Breakfast" };
+const paise = (price) => Math.round(Number(price || 0) * 100);
+const rupees = (value) => "₹" + (value / 100).toFixed(2);
 export default function CustomerModificationRequest() {
   const [requestDate, setRequestDate] = useState(getToday());
   const [requestType, setRequestType] = useState("SKIP_TIFFIN");
   const [meal, setMeal] = useState("LUNCH");
   const [description, setDescription] = useState("");
   const [menuItems, setMenuItems] = useState([]);
-  const [selectedItems, setSelectedItems] = useState([]);
+  const [planRates, setPlanRates] = useState(null);
+  const [quantities, setQuantities] = useState({});
+  const [menuError, setMenuError] = useState("");
+  const [menuVersion, setMenuVersion] = useState(0);
   const [requests, setRequests] = useState([]);
   const [loadingRequests, setLoadingRequests] = useState(true);
   const [loadingMenu, setLoadingMenu] = useState(false);
@@ -139,46 +145,31 @@ export default function CustomerModificationRequest() {
       );
     }
   }, [requestType]);
+  useEffect(() => { setQuantities({}); }, [requestType, meal]);
+  // Rates belong to one customer, meal and service date, so any change loads them again.
   useEffect(() => {
-    setSelectedItems([]);
     setMenuItems([]);
-    if (!isProductRequest(requestType)) return;
-    let cancelled=false;
-    async function loadMenuItems(){
-      try {
-        setLoadingMenu(true);
-        setError("");
-        let response;
-        if (requestType==="EXTRA_TIFFIN") {
-          if(!["LUNCH","DINNER"].includes(meal))return;
-          const res=await customerApi.get("/customer-portal/modification-products",{params:{meal:meal==="LUNCH"?"Lunch":"Dinner"}});
-          response=res.data;
-        } else if (meal === "LUNCH") {
-          response = await getPublicMenuItems("Lunch");
-        } else if (meal === "DINNER") {
-          response = await getPublicMenuItems("Dinner");
-        } else {
-          response = await getPublicMenuItems();
-        }
-        const items = Array.isArray(response?.data)
-          ? response.data
-          : [];
-        const filteredItems=items.filter(item=>item?.isAvailable);
-        if(!cancelled)setMenuItems(filteredItems);
-      } catch (err) {
-        if(cancelled)return;
-        setMenuItems([]);
-        setError(
-          err?.response?.data?.message ||
-            "Unable to load available menu items."
-        );
-      } finally {
-        if(!cancelled)setLoadingMenu(false);
-      }
-    };
-    loadMenuItems();
-    return ()=>{cancelled=true};
-  }, [requestType, meal]);
+    setPlanRates(null);
+    setMenuError("");
+    if (!isProductRequest(requestType) || !requestDate || (requestType === "EXTRA_TIFFIN" && meal === "BOTH")) {
+      setLoadingMenu(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingMenu(true);
+    customerApi.get("/customer-portal/modification-products", {
+      params: { meal: MEAL_QUERY[meal], date: requestDate, type: requestType },
+      signal: controller.signal,
+    }).then(({ data }) => {
+      setMenuItems(Array.isArray(data?.data) ? data.data : []);
+      setPlanRates(data?.plan || null);
+    }).catch((err) => {
+      if (!controller.signal.aborted) setMenuError(err?.response?.data?.message || "Unable to load products and rates.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoadingMenu(false);
+    });
+    return () => controller.abort();
+  }, [requestType, meal, requestDate, menuVersion]);
   const requestTypeLabel = useMemo(() => {
     return (
       REQUEST_TYPES.find(
@@ -186,62 +177,17 @@ export default function CustomerModificationRequest() {
       )?.label || requestType
     );
   }, [requestType]);
-  const selectedTotal = useMemo(
-    () =>
-      selectedItems.reduce(
-        (total, item) =>
-          total +
-          Number(item.price || 0) *
-            Number(item.quantity || 0),
-        0
-      ),
-    [selectedItems]
-  );
-  const addProduct = (menuItem) => {
-    setSelectedItems((current) => {
-      const existing = current.find(
-        (item) => item.menuItem === menuItem._id
-      );
-      if (existing) {
-        return current.map((item) =>
-          item.menuItem === menuItem._id
-            ? {
-                ...item,
-                quantity: item.quantity + 1,
-              }
-            : item
-        );
-      }
-      return [
-        ...current,
-        {
-          menuItem: menuItem._id,
-          version: menuItem.version||0,
-          name: menuItem.name,
-          price: Number(menuItem.price || 0),
-          quantity: 1,
-        },
-      ];
-    });
-  };
-  const updateQuantity = (menuItemId, delta) => {
-    setSelectedItems((current) =>
-      current
-        .map((item) =>
-          item.menuItem === menuItemId
-            ? {
-                ...item,
-                quantity: item.quantity + delta,
-              }
-            : item
-        )
-        .filter((item) => item.quantity > 0)
-    );
-  };
-  const getSelectedQuantity = (menuItemId) =>
-    selectedItems.find(
-      (item) => item.menuItem === menuItemId
-    )?.quantity || 0;
+  const selectedItems = menuItems.filter((item) => quantities[item._id] > 0)
+    .map((item) => ({ ...item, quantity: quantities[item._id], linePaise: paise(item.price) * quantities[item._id] }));
+  const tiffinItems = menuItems.filter((item) => item.itemKind === "tiffin");
+  const extraItems = menuItems.filter((item) => item.itemKind !== "tiffin");
+  const subtotal = (tiffin) => selectedItems.reduce((sum, item) => sum + ((item.itemKind === "tiffin") === tiffin ? item.linePaise : 0), 0);
+  const updateQuantity = (id, delta) =>
+    setQuantities((current) => ({ ...current, [id]: Math.max(0, (current[id] || 0) + delta) }));
+  // Says why a tiffin has no price instead of showing a guessed one.
+  const rateMessages = planRates ? [...new Set(["Lunch", "Dinner"]
+    .filter((name) => meal === "BOTH" || meal === name.toUpperCase())
+    .map((name) => planRates[name.toLowerCase() + "Message"]).filter(Boolean))] : [];
   const handleSubmit = async (event) => {
     event.preventDefault();
     try {
@@ -263,23 +209,25 @@ export default function CustomerModificationRequest() {
         meal,
         description: description.trim(),
         items: selectedItems.map((item) => ({
-          menuItem: item.menuItem,
+          menuItem: item._id,
           quantity: item.quantity,
-          version: item.version,
-          expectedPaise: Math.round(item.price*100),
+          version: item.version || 0,
+          expectedPaise: paise(item.price),
         })),
       });
       setMessage(
         `${requestTypeLabel} request submitted successfully.`
       );
       setDescription("");
-      setSelectedItems([]);
+      setQuantities({});
       await loadRequests(true);
     } catch (err) {
       console.error(
         "Create modification request error:",
         err
       );
+      // A rate or product changed. Load it again so the customer reviews the new amount.
+      if (err?.response?.status === 409) setMenuVersion((value) => value + 1);
       setError(
         err?.response?.data?.message ||
           "Unable to submit your modification request."
@@ -413,156 +361,97 @@ export default function CustomerModificationRequest() {
             </div>
           </div>
           {isProductRequest(requestType) && (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="text-sm font-bold text-slate-800">
-                    Select Products
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Select items for {meal.toLowerCase()}. Review the amount before submitting.
-                  </p>
-                </div>
-                {selectedItems.length > 0 && (
-                  <div className="text-sm font-bold text-blue-700">
-                    Selected Total: &#8377;
-                    {selectedTotal.toFixed(2)}
-                  </div>
-                )}
-              </div>
+            <section aria-label="Products and rates" className="space-y-5 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:p-5">
               {loadingMenu ? (
-                <div className="py-8 text-center text-sm text-slate-500">
-                  Loading available menu items...
-                </div>
-              ) : menuItems.length === 0 ? (
-                <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-4 text-sm text-amber-700">
-                  No available products found for the selected
-                  meal.
+                <p role="status" className="py-8 text-center text-sm text-slate-600">Loading your plan rates and items...</p>
+              ) : menuError ? (
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-3 text-sm text-red-800">
+                  {menuError}
+                  <button type="button" className="rounded-lg border border-red-300 bg-white px-3 py-2 font-semibold" onClick={() => setMenuVersion((value) => value + 1)}>Try again</button>
                 </div>
               ) : (
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  {menuItems.map((item) => {
-                    const quantity = getSelectedQuantity(
-                      item._id
-                    );
-                    return (
-                      <div
-                        key={item._id}
-                        className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3 [overflow-wrap:anywhere]">
-                          <div className="min-w-0">
-                            <h5 className="font-bold text-slate-800">
-                              {item.name}
-                            </h5>
-                            <p className="mt-1 text-xs text-slate-600">{item.mealType} {item.itemKind==="extra"?" / Extra item":item.itemKind==="tiffin"?" / Tiffin":""}</p>
-                            {item.description && (
-                              <p className="mt-1 text-xs text-slate-500">
-                                {item.description}
-                              </p>
-                            )}
-                            <p className="mt-2 text-sm font-bold text-blue-700">
-                              &#8377;
-                              {Number(
-                                item.price || 0
-                              ).toFixed(2)} / {item.unit||"item"}
-                              {quantity>0&&<span className="block text-emerald-800">Line total &#8377;{(item.price*quantity).toFixed(2)}</span>}
-                            </p>
-                          </div>
-                          {quantity === 0 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                addProduct(item)
-                              }
-                              disabled={submitting}
-                              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
-                            >
-                              <FaPlus />
-                              Add
-                            </button>
-                          ) : (
-                            <div className="flex shrink-0 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 p-1">
-                              <button
-                                aria-label={`Decrease ${item.name}`} type="button"
-                                onClick={() =>
-                                  updateQuantity(
-                                    item._id,
-                                    -1
-                                  )
-                                }
-                                disabled={submitting}
-                                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-blue-700 shadow-sm hover:bg-blue-100"
-                              >
-                                <FaMinus />
-                              </button>
-                              <span className="min-w-6 text-center text-sm font-bold text-slate-800">
-                                {quantity}
-                              </span>
-                              <button
-                                aria-label={`Increase ${item.name}`} type="button"
-                                onClick={() =>
-                                  updateQuantity(
-                                    item._id,
-                                    1
-                                  )
-                                }
-                                disabled={submitting}
-                                className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white shadow-sm hover:bg-blue-700"
-                              >
-                                <FaPlus />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <>
+                  {planRates && (
+                    <dl className="grid grid-cols-2 gap-3 rounded-xl border border-blue-200 bg-white p-3 text-sm lg:grid-cols-4">
+                      {[
+                        ["Your current plan", PLAN_LABELS[planRates.plan] || "Not active"],
+                        ["Lunch rate", planRates.lunchPaise ? rupees(planRates.lunchPaise) : "Not available"],
+                        ["Dinner rate", planRates.dinnerPaise ? rupees(planRates.dinnerPaise) : "Not available"],
+                        ["Service date", planRates.day.split("-").reverse().join("/")],
+                      ].map(([name, value]) => (
+                        <div key={name} className="min-w-0"><dt className="text-xs text-slate-600">{name}</dt><dd className="font-bold text-slate-900">{value}</dd></div>
+                      ))}
+                    </dl>
+                  )}
+                  {[["Extra Tiffins", tiffinItems], ["Extra Items", extraItems]].map(([title, items]) => (
+                    <section key={title}>
+                      <h4 className="font-bold text-slate-900">{title}</h4>
+                      {items === tiffinItems && rateMessages.map((text) => (
+                        <p key={text} role="status" className="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{text}</p>
+                      ))}
+                      {!items.length && !(items === tiffinItems && rateMessages.length) && (
+                        <p className="mt-2 text-sm text-slate-600">None available for this meal.</p>
+                      )}
+                      {items.length > 0 && (
+                        <ul className="mt-2 grid gap-2 lg:grid-cols-2">
+                          {items.map((item) => {
+                            const quantity = quantities[item._id] || 0;
+                            return (
+                              <li key={item._id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 [overflow-wrap:anywhere]">
+                                <div className="min-w-0 flex-1 basis-36">
+                                  <strong className="block text-sm text-slate-900">{item.name}</strong>
+                                  {item.description && <span className="block text-xs text-slate-600">{item.description}</span>}
+                                  <span className="text-sm font-bold text-blue-700">{rupees(paise(item.price))} / {item.unit || "item"}</span>
+                                  {item.rateSource === "plan" && <span className="ml-2 inline-block rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-800">Your Plan Rate</span>}
+                                </div>
+                                {quantity === 0 ? (
+                                  <button type="button" aria-label={"Add " + item.name} disabled={submitting} onClick={() => updateQuantity(item._id, 1)}
+                                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60"><FaPlus aria-hidden="true" />Add</button>
+                                ) : (
+                                  <div className="flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 p-1">
+                                    <button type="button" aria-label={"Decrease " + item.name} disabled={submitting} onClick={() => updateQuantity(item._id, -1)}
+                                      className="flex h-11 w-11 items-center justify-center rounded-lg bg-white text-blue-700"><FaMinus aria-hidden="true" /></button>
+                                    <span aria-live="polite" className="min-w-8 text-center text-sm font-bold text-slate-900">{quantity}</span>
+                                    <button type="button" aria-label={"Increase " + item.name} disabled={submitting} onClick={() => updateQuantity(item._id, 1)}
+                                      className="flex h-11 w-11 items-center justify-center rounded-lg bg-blue-600 text-white"><FaPlus aria-hidden="true" /></button>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </section>
+                  ))}
+                  {selectedItems.length > 0 && (
+                    <section aria-label="Amount summary" className="rounded-xl border border-blue-200 bg-white p-3 text-sm sm:p-4">
+                      <ul className="space-y-2">
+                        {selectedItems.map((item) => (
+                          <li key={item._id} className="flex flex-wrap justify-between gap-x-3 text-slate-700 [overflow-wrap:anywhere]">
+                            <span>{item.name} <span className="text-slate-600">{item.quantity} &times; {rupees(paise(item.price))}</span></span>
+                            <strong className="ml-auto text-slate-900">{rupees(item.linePaise)}</strong>
+                          </li>
+                        ))}
+                      </ul>
+                      <dl className="mt-3 space-y-1 border-t border-slate-200 pt-3">
+                        {[["Extra Tiffin subtotal", subtotal(true)], ["Extra Item subtotal", subtotal(false)]].map(([name, value]) => (
+                          <div key={name} className="flex justify-between gap-3"><dt>{name}</dt><dd>{rupees(value)}</dd></div>
+                        ))}
+                        <div className="flex justify-between gap-3 text-base font-bold text-slate-900"><dt>Total Extra Amount</dt><dd>{rupees(subtotal(true) + subtotal(false))}</dd></div>
+                      </dl>
+                    </section>
+                  )}
+                </>
               )}
-              {selectedItems.length > 0 && (
-                <div className="mt-5 rounded-2xl border border-blue-100 bg-white p-4">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-bold text-slate-800">
-                      Selected Products
-                    </p>
-                    <span className="text-xs font-semibold text-slate-500">
-                      {selectedItems.length} item
-                      {selectedItems.length !== 1
-                        ? "s"
-                        : ""}
-                    </span>
-                  </div>
-                  <div className="mt-3 space-y-2">
-                    {selectedItems.map((item) => (
-                      <div
-                        key={item.menuItem}
-                        className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2"
-                      >
-                        <span className="text-sm font-semibold text-slate-700">
-                          {item.name} &#215; {item.quantity}
-                        </span>
-                        <span className="text-sm font-bold text-slate-800">
-                          &#8377;
-                          {(
-                            Number(item.price || 0) *
-                            Number(item.quantity || 0)
-                          ).toFixed(2)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <p className="mt-3 text-xs text-slate-600">Pending requests do not create a charge or confirm delivery.</p>
-            </div>
+              <p className="text-xs text-slate-600">A pending request creates no charge and does not confirm delivery.</p>
+            </section>
           )}
           <div>
             <label
               htmlFor="modification-description"
               className="mb-1.5 block text-sm font-semibold text-slate-700"
             >
-              Reason / Description
+              Reason or Instructions (optional)
             </label>
             <textarea
               id="modification-description"
@@ -592,7 +481,7 @@ export default function CustomerModificationRequest() {
             </div>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || loadingMenu}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <FaPaperPlane />
@@ -657,6 +546,7 @@ export default function CustomerModificationRequest() {
                         </span>
                       </div>
                       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-500">
+                        <span>TIF-{request._id.slice(-8).toUpperCase()}</span>
                         <span>
                           Date:{" "}
                           <strong className="text-slate-700">
@@ -687,7 +577,7 @@ export default function CustomerModificationRequest() {
                           {request.postedExtras.version > 1 && request.postedExtras.lines.map((line, index) => (
                             <span key={index} className="block">{line.name}: {line.quantity} of {line.approvedQuantity} approved</span>
                           ))}
-                          <span className="block text-xs">Added as separate lines on your invoice for this billing period. Not taken from your wallet.</span>
+                          <span className="block text-xs">After approval, this is added to your wallet dues and shown as separate lines on your regular bill. It is charged once.</span>
                         </p>
                       )}
                       {Array.isArray(request.items) &&
@@ -708,7 +598,8 @@ export default function CustomerModificationRequest() {
                                   >
                                     <span className="font-medium text-slate-700">
                                       {item.name} &#215;{" "}
-                                      {item.quantity}
+                                      {item.quantity} @ {rupees(paise(item.price))}
+                                      {item.rateSource === "plan" && <span className="block text-xs text-slate-600">Your Plan Rate</span>}
                                     </span>
                                     <span className="font-bold text-slate-800">
                                       &#8377;

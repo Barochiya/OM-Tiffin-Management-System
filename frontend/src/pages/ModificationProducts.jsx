@@ -38,7 +38,7 @@ export default function ModificationProducts(){
   const filtered=items?.filter(i=>(i.name+" "+(i.category||"")).toLowerCase().includes(query.trim().toLowerCase()));
   return <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
     <h2 className="text-lg font-bold text-slate-900">Items &amp; Pricing</h2>
-    <p>Prices apply to new extra requests only. Website prices and existing requests stay unchanged.</p>
+    <p>Extra Items use the prices below for new requests. Extra Tiffins always use each customer's own lunch or dinner plan rate. Website prices and existing requests stay unchanged.</p>
     {error&&<p role="alert" className="text-red-800">{error}</p>}
     {!items&&!error&&<p role="status">Loading products...</p>}
     {draft?<form onSubmit={save}>
@@ -46,7 +46,7 @@ export default function ModificationProducts(){
         {fields.map(([key,title,maxLength])=><label key={key} className="grid min-w-0 gap-1">{title}<input className="min-w-0" required maxLength={maxLength} {...bind(key)}/></label>)}
         <label className="grid gap-1">Type<select required {...bind("itemKind")}><option value="">Select type</option><option value="tiffin">Extra Tiffin</option><option value="extra">Extra Item</option></select></label>
         <label className="grid gap-1">Meal<select required {...bind("mealType")}><option value="">Select meal</option><option>Lunch</option><option>Dinner</option><option>Both</option></select></label>
-        <label className="grid min-w-0 gap-1">Price (INR)<input className="min-w-0" type="number" min="0.01" max="999999.99" step="0.01" required {...bind("price")}/></label>
+        <label className="grid min-w-0 gap-1">{draft.itemKind==="tiffin"?"List price (INR), not charged to plan customers":"Price (INR)"}<input className="min-w-0" type="number" min="0.01" max="999999.99" step="0.01" required {...bind("price")}/></label>
         <label className="grid min-w-0 gap-1">Display order<input className="min-w-0" type="number" min="0" max="9999" required {...bind("sortOrder")}/></label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={draft.isAvailable} onChange={e=>setDraft({...draft,isAvailable:e.target.checked})}/>Active</label>
         <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={()=>{setError("");setDraft(null)}}>Cancel</button>
@@ -59,7 +59,7 @@ export default function ModificationProducts(){
       <ul className="divide-y divide-slate-200">{filtered.map(i=><li key={i._id} className="flex flex-wrap items-center gap-3 py-3">
         <div className="min-w-0 flex-1"><strong className="block text-slate-900">{i.name}</strong>{i.category||"Menu"} &middot; {i.itemKind==="extra"?"Extra Item":i.itemKind==="tiffin"?"Extra Tiffin":"Unclassified"} &middot; {i.mealType}
         <div>{!i.isAvailable?"Inactive":i.version?"Active":"Website rate"}</div></div>
-        <strong>&#8377;{Number(i.price).toFixed(2)} / {i.unit||"item"}</strong>
+        <strong>{i.itemKind==="tiffin"?"Customer plan rate":<>&#8377;{Number(i.price).toFixed(2)} / {i.unit||"item"}</>}</strong>
         <button className="rounded-lg bg-blue-50 px-3 py-2 font-semibold text-blue-800" aria-label={"Edit "+i.name} onClick={()=>setDraft({...empty,...i,sortOrder:Math.max(0,Math.round(i.sortOrder||0))})}>Edit</button>
       </li>)}</ul>
     </>}

@@ -15,7 +15,7 @@ export default function BillExtras({ bill }) {
       <h3 className="mb-3 text-lg font-bold text-slate-900">{title}</h3>
       <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
         {lines.map((line, index) => <li key={index} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 p-3">
-          <span className="min-w-0"><strong className="block text-slate-900">{line.name}</strong>{line.day.split("-").reverse().join("/")} &middot; {line.meal}{line.lateFrom && ` · from invoice ${line.lateFrom}`}</span>
+          <span className="min-w-0"><strong className="block text-slate-900">{line.name}</strong>{line.day.split("-").reverse().join("/")} &middot; {line.meal}{line.lateFrom && ` · request TIF-${line.source.slice(-8).toUpperCase()} · from invoice ${line.lateFrom}`}</span>
           <span className="ml-auto text-right"><span className="block">{line.quantity}{line.unit && " " + line.unit} &times; {rupees(line.ratePaise)}</span><strong className="text-slate-900">{rupees(line.amountPaise)}</strong></span>
         </li>)}
       </ul>

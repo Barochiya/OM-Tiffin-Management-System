@@ -23,7 +23,7 @@ function InvoiceState({ row, onSaved }) {
       setBusy(false);
     }
   }
-  if (row.billing === "review") return <p className="rounded-lg bg-amber-50 p-3 text-amber-900"><strong>Needs review.</strong> Invoice {row.invoice} is closed and already charges an earlier quantity. Nothing is billed automatically, to avoid charging twice.</p>;
+  if (row.billing === "review") return <p className="rounded-lg bg-amber-50 p-3 text-amber-900"><strong>Needs review.</strong> Invoice {row.invoice} is closed and already charges an earlier quantity. Nothing is billed automatically, to avoid charging twice. An active wallet already uses the corrected amount.</p>;
   if (row.billing === "scheduled") return <p className="rounded-lg bg-slate-50 p-3"><strong>Approved for the next invoice.</strong> It will show as Previous Cycle Extra Adjustment on the next regular bill generated for a later cycle. Invoice {row.invoice} stays unchanged. Reason: {row.lateApproval.reason}</p>;
   if (!next && row.billing !== "adjustment") return <p className="text-xs">{row.billing === "waiting" ? "Will be added when this cycle's bill is first generated." : row.invoice ? `Matches invoice ${row.invoice}` : "Nothing to bill"}</p>;
   return <form onSubmit={approve} className="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-900">
@@ -107,7 +107,7 @@ export default function ApprovedExtras({ date, month, year, cycle, hideEmpty = f
       <h2 className="text-lg font-bold text-slate-900">Approved Extras</h2>
       <button type="button" className="min-h-11 rounded-lg border border-slate-200 px-3" onClick={() => setReload(value => value + 1)}>Refresh extras</button>
     </div>
-    <p>Posted from approved requests. Regular quantities and the wallet do not change. The first bill generated for this cycle includes them as separate lines. Later changes to a finalized invoice need approval here. Do not enter them again in Daily Entry.</p>
+    <p>Posted from approved requests. Regular quantities do not change. An active wallet is charged once on approval, and a correction changes it only by the difference. The first bill generated for this cycle includes them as separate lines. Later changes to a finalized invoice need approval here. Do not enter them again in Daily Entry.</p>
     {error && <p role="alert" className="text-red-800">{error}</p>}
     {!data && !error && <p role="status">Loading extras...</p>}
     {data && !data.enabled && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Automatic posting is off. Approvals record the decision only.</p>}

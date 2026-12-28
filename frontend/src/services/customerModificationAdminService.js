@@ -25,13 +25,15 @@ export const getModificationRequestById = async (id) => {
 export const updateModificationRequestStatus = async (
   id,
   status,
-  adminRemark = ""
+  adminRemark = "",
+  acceptRequestedPaise
 ) => {
   const response = await adminModificationApi.patch(
     `/customer-modification-admin/requests/${id}/status`,
     {
       status,
       adminRemark,
+      ...(acceptRequestedPaise === undefined ? {} : { acceptRequestedPaise }),
     }
   );
   return response.data;

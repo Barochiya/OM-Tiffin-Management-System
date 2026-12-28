@@ -44,17 +44,79 @@ final class Modifications {
         }
         return $items;
     }
-    public function productList(?string $meal=null):array {
-        $items=$this->products($this->settings()[1]['data']);
-        if($meal!==null){
-            if(!in_array($meal,['Lunch','Dinner'],true))throw new HttpError(400,'Select lunch or dinner.');
-            $items=array_filter($items,fn($i)=>$i['isAvailable']&&($i['mealType']===$meal||(!empty($i['version'])&&$i['mealType']==='Both')));
-            // Posting needs to know whether a line is a tiffin or an item.
-            if($this->extras->enabled())$items=array_filter($items,fn($i)=>in_array($i['itemKind']??null,['tiffin','extra'],true));
+    public function productList():array {
+        return success(sorted(array_values($this->products($this->settings()[1]['data'])),['sortOrder'=>1,'name'=>1]));
+    }
+    /**
+     * The customer's own lunch and dinner rates for one service day, or null with a reason.
+     * A saved daily entry keeps the rates it is billed at. Otherwise these are the rates billing would use now.
+     * There is never a default amount.
+     */
+    public function planRates(array $customer,string $day):array {
+        $plan=($customer['status']??null)==='Active'&&in_array($customer['mealType']??null,['Lunch','Dinner','Both','Breakfast'],true)?$customer['mealType']:null;
+        $entry=sorted($this->store->find('dailyentries',fn($d)=>$d['customer']===$customer['_id']&&substr($d['date'],0,10)===$day),['createdAt'=>1])[0]??[];
+        $rates=$entry['walletBasis']['rates']??$entry['entryRates']??null;$source=$rates===null?'plan':'dailyentry';
+        try{$rates??=(new Wallet($this->store))->rates($customer);}catch(HttpError){$rates=[];}
+        $result=['day'=>$day,'plan'=>$plan,'source'=>$source];
+        foreach(['Lunch','Dinner'] as $meal){
+            $rate=$rates[strtolower($meal)]??null;$covered=in_array($plan,[$meal,'Both'],true);
+            $result[strtolower($meal).'Paise']=$covered&&is_int($rate)&&$rate>0?$rate:null;
+            $result[strtolower($meal).'Message']=$plan===null?'Your tiffin plan is not active, so extra tiffins cannot be priced. Please contact OM Tiffin Service.'
+                :(!$covered?'Your plan does not include '.strtolower($meal).', so an extra '.strtolower($meal).' tiffin has no plan rate.'
+                :($result[strtolower($meal).'Paise']===null?'Your '.strtolower($meal).' plan rate is not set. Please contact OM Tiffin Service.':null));
         }
-        $rows=sorted(array_values($items),['sortOrder'=>1,'name'=>1]);
-        if($meal!==null)$rows=array_map(fn($i)=>only($i,['name','description','price','itemKind','mealType','unit','category','isAvailable','version']),$rows);
-        return success($rows);
+        return $result;
+    }
+    private static function mealOf(array $product,string $meal):?string {
+        if(in_array($meal,['Lunch','Dinner'],true))return $meal;
+        return in_array($product['mealType']??null,['Lunch','Dinner'],true)?$product['mealType']:null;
+    }
+    /** Tiffins cost the customer's own plan rate. Items keep their configured rate. */
+    private static function priced(array $product,array $rates,string $meal):array {
+        if(($product['itemKind']??null)!=='tiffin')return [...$product,'rateSource'=>'item'];
+        $meal=self::mealOf($product,$meal);$paise=$meal===null?null:$rates[strtolower($meal).'Paise'];
+        if($meal!==null&&preg_match('/^Regular (?:Lunch|Dinner) Tiffin$/iD',trim($product['name'])))$product['name']='Extra '.$meal.' Tiffin';
+        return [...$product,'price'=>$paise===null?null:$paise/100,'rateSource'=>'plan','unavailable'=>$paise===null?($meal===null?'Request lunch and dinner separately.':$rates[strtolower($meal).'Message']):null];
+    }
+    private static function offered(array $item,string $type,string $meal):bool {
+        // A line must be a known tiffin or item before it can be priced.
+        if(empty($item['isAvailable'])||!in_array($item['itemKind']??null,['tiffin','extra'],true))return false;
+        if($type==='MEAL_MODIFICATION')return $meal==='Both'?in_array($item['mealType']??null,['Lunch','Dinner','Both'],true):in_array($item['mealType']??null,[$meal,'Both'],true);
+        return $meal!=='Both'&&(($item['mealType']??null)===$meal||(!empty($item['version'])&&$item['mealType']==='Both'));
+    }
+    /** The signed-in customer's list for one service day. */
+    public function customerProducts(string $customerId,array $query):array {
+        $meal=$query['meal']??null;$type=$query['type']??'EXTRA_TIFFIN';
+        if(!in_array($type,['EXTRA_TIFFIN','MEAL_MODIFICATION'],true))throw new HttpError(400,'Invalid modification request type.');
+        if(!in_array($meal,$type==='EXTRA_TIFFIN'?['Lunch','Dinner']:['Lunch','Dinner','Both'],true))throw new HttpError(400,'Select lunch or dinner.');
+        $date=$query['date']??(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        if(!is_string($date)||$date==='')throw new HttpError(400,'Select a service date.');
+        $customer=$this->store->get('tiffins',$customerId)??throw new HttpError(404,'Customer profile not found.');
+        $rates=$this->planRates($customer,dayKey($date));
+        $items=array_filter($this->products($type==='EXTRA_TIFFIN'?$this->settings()[1]['data']:[]),fn($i)=>self::offered($i,$type,$meal));
+        $rows=array_map(fn($i)=>self::priced($i,$rates,$meal),sorted(array_values($items),['sortOrder'=>1,'name'=>1]));
+        // Pages opened before this release read a missing price as zero, so an unpriced tiffin is explained in the plan instead.
+        $rows=array_values(array_filter($rows,fn($i)=>is_numeric($i['price']??null)));
+        $result=success(array_map(fn($i)=>only($i,['name','description','price','itemKind','mealType','unit','category','isAvailable','version','rateSource']),$rows));
+        $result[1]['plan']=$rates;
+        return $result;
+    }
+    /** Rates that moved between the request and its review. Requests without a pricing snapshot are not compared. */
+    private function rateChanges(array $request):array {
+        if(!isset($request['pricing'])||($request['status']??null)!=='PENDING')return [];
+        $customer=$this->store->get('tiffins',$request['customer']);
+        $rates=$this->planRates($customer??['_id'=>$request['customer']],$request['pricing']['day']);
+        $catalog=$this->products($request['requestType']==='EXTRA_TIFFIN'?$this->settings()[1]['data']:[]);$changes=[];
+        foreach($request['items'] as $item){
+            if($item['rateSource']==='plan')$now=$rates[strtolower($item['rateMeal']).'Paise'];
+            else{$price=$catalog[$item['menuItem']]['price']??null;$now=is_numeric($price)?Wallet::paise($price):null;}
+            $was=Wallet::paise($item['price']);
+            if($now!==$was)$changes[]=['item'=>$item['_id'],'name'=>$item['name'],'requestedPaise'=>$was,'currentPaise'=>$now];
+        }
+        return $changes;
+    }
+    private function reviewed(array $request):array {
+        $changes=$this->rateChanges($request);return $changes?[...$request,'rateReview'=>$changes]:$request;
     }
     public function saveProduct(array $body,string $actor):array {
         foreach(['name'=>70,'category'=>50,'unit'=>24] as $key=>$size){
@@ -88,9 +150,9 @@ final class Modifications {
     }
     public function requests(?string $id=null):array {
         $r=new ReadModels($this->store);
-        if($id!==null){$doc=$this->store->get('customermodificationrequests',$id);if(!$doc)throw new HttpError(404,'Modification request not found.');return success($r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status','address']));}
+        if($id!==null){$doc=$this->store->get('customermodificationrequests',$id);if(!$doc)throw new HttpError(404,'Modification request not found.');return success($r->populate($this->reviewed($doc),'customer','tiffins',['customerName','phone','barcode','mealType','status','address']));}
         $items=sorted($this->store->all('customermodificationrequests'),['requestDate'=>-1,'createdAt'=>-1]);
-        return success(ApprovedExtras::attach($this->store,array_map(fn($doc)=>$r->populate($doc,'customer','tiffins',['customerName','phone','barcode','mealType','status']),$items),true));
+        return success(ApprovedExtras::attach($this->store,array_map(fn($doc)=>$r->populate($this->reviewed($doc),'customer','tiffins',['customerName','phone','barcode','mealType','status']),$items),true));
     }
     private static function phone(string $value):?string{$value=preg_replace('/\D/','',$value);if(strlen($value)===10)return '91'.$value;return strlen($value)>=11?$value:null;}
     private function adminNumbers(array $settings): array {
@@ -195,6 +257,8 @@ final class Modifications {
         $expires=$action['expiresAt']??((int)strtotime($action['createdAt']??'')+86400);
         $request=$this->store->get('customermodificationrequests',$id);
         if($expires<=time()||($request['status']??null)!=='PENDING')return false;
+        // A changed rate needs a decision in the admin panel, so the button leaves the request pending.
+        if($parts[1]==='APPROVE'&&$this->rateChanges($request))return false;
         $this->status($id,['status'=>$parts[1]==='APPROVE'?'APPROVED':'REJECTED'],null);
         $this->store->put('customermodificationwhatsappactions',[...$action,'status'=>'USED','usedAt'=>gmdate(DATE_ATOM)]);
         return true;
@@ -218,25 +282,28 @@ final class Modifications {
             $items=[];
             if(in_array($type,['EXTRA_TIFFIN','MEAL_MODIFICATION'],true)){
                 if(!is_array($body['items']??null)||!$body['items'])throw new HttpError(400,'Please select at least one menu item.');
-                $catalog=$type==='EXTRA_TIFFIN'?$this->products($settings):[];
-                $seen=[];
+                $catalog=$this->products($type==='EXTRA_TIFFIN'?$settings:[]);$rates=$this->planRates($customer,$day);
+                $choice=['LUNCH'=>'Lunch','DINNER'=>'Dinner','BOTH'=>'Both'][$meal]??'';
+                $seen=[];$sums=['tiffinPaise'=>0,'itemPaise'=>0];
                 foreach($body['items'] as $item){
                     if(!is_array($item)||empty($item['menuItem'])||!is_numeric($item['quantity']??null)||(float)$item['quantity']!=(int)$item['quantity']||(int)$item['quantity']<1||(int)$item['quantity']>1000000)throw new HttpError(400,'Invalid item or quantity.');
                     $key=$item['menuItem'];
                     if(!is_string($key)||isset($seen[$key]))throw new HttpError(400,'Invalid or duplicate product.');
                     $seen[$key]=true;
-                    $menu=$type==='EXTRA_TIFFIN'?($catalog[$key]??null):$this->store->get('websitemenus',$key);
-                    if(!$menu||empty($menu['isAvailable'])||!empty($menu['archivedAt'])||!($menu['active']??true))throw new HttpError(400,'One or more selected menu items are unavailable.');
-                    $allowed=match($meal){'LUNCH'=>$type==='EXTRA_TIFFIN'?['Lunch']:['Lunch','Both'],'DINNER'=>$type==='EXTRA_TIFFIN'?['Dinner']:['Dinner','Both'],'BOTH'=>$type==='MEAL_MODIFICATION'?['Lunch','Dinner','Both']:[],default=>[]};
-                    if($type==='EXTRA_TIFFIN'&&!empty($menu['version'])){
-                        if(($item['version']??null)!==$menu['version']||!isset($item['expectedPaise']))throw new HttpError(409,'Product changed. Reload before confirming.');
-                        if(in_array($meal,['LUNCH','DINNER'],true))$allowed[]='Both';
-                    }
-                    if(!in_array($menu['mealType']??null,$allowed,true))throw new HttpError(400,'Menu item "'.$menu['name'].'" is not available for the selected meal.');
-                    if($type==='EXTRA_TIFFIN'&&$this->extras->enabled()&&!in_array($menu['itemKind']??null,['tiffin','extra'],true))throw new HttpError(409,'Product is not ready for extra orders. Refresh the list.');
+                    $menu=$catalog[$key]??null;
+                    if(!$menu||empty($menu['isAvailable']))throw new HttpError(400,'One or more selected menu items are unavailable.');
+                    if($type==='EXTRA_TIFFIN'&&!empty($menu['version'])&&(($item['version']??null)!==$menu['version']||!isset($item['expectedPaise'])))throw new HttpError(409,'Product changed. Reload before confirming.');
+                    if(!in_array($menu['itemKind']??null,['tiffin','extra'],true))throw new HttpError(409,'Product is not ready for extra orders. Refresh the list.');
+                    if(!self::offered($menu,$type,$choice))throw new HttpError(400,'Menu item "'.$menu['name'].'" is not available for the selected meal.');
+                    $menu=self::priced($menu,$rates,$choice);$tiffin=$menu['rateSource']==='plan';
+                    if($tiffin&&$menu['price']===null)throw new HttpError(409,$menu['unavailable'],['code'=>'PLAN_RATE_UNAVAILABLE']);
                     if(!is_numeric($menu['price']??null)||$menu['price']<0||!is_finite((float)$menu['price']))throw new HttpError(409,'Invalid product price.');
-                    if(array_key_exists('expectedPaise',$item)&&$item['expectedPaise']!==(int)round($menu['price']*100))throw new HttpError(409,'Price changed. Refresh and review the request.');
-                    $items[]=['_id'=>bin2hex(random_bytes(12)),'menuItem'=>$menu['_id'],'unit'=>$menu['unit']??'','itemKind'=>$menu['itemKind']??null,'version'=>$menu['version']??0,'name'=>$menu['name'],'price'=>money($menu['price']??0),'quantity'=>(int)$item['quantity']];
+                    $paise=Wallet::paise($menu['price']);
+                    // The customer must have seen this exact plan rate.
+                    if(($tiffin||array_key_exists('expectedPaise',$item))&&($item['expectedPaise']??null)!==$paise)throw new HttpError(409,'Price changed. Refresh and review the request.',['code'=>'PRICE_CHANGED']);
+                    $sums[$tiffin?'tiffinPaise':'itemPaise']+=$paise*(int)$item['quantity'];
+                    $items[]=['_id'=>bin2hex(random_bytes(12)),'menuItem'=>$menu['_id'],'unit'=>$menu['unit']??'','itemKind'=>$menu['itemKind']??null,'version'=>$menu['version']??0,'name'=>$menu['name'],'price'=>money($menu['price']),'quantity'=>(int)$item['quantity'],
+                        'rateSource'=>$menu['rateSource'],...($tiffin?['rateMeal'=>self::mealOf($menu,$choice)]:[])];
                 }
                 if(!$items)throw new HttpError(400,'Please select valid menu items and quantities.');
             }
@@ -244,6 +311,7 @@ final class Modifications {
             if($this->store->first('customermodificationrequests',fn($d)=>($d['customer']??null)===$customerId&&($d['requestDate']??null)===$date&&($d['status']??null)==='PENDING'))throw new HttpError(409,'A pending modification request already exists for this date.');
             $plan=($customer['status']??null)==='Active'&&in_array($customer['mealType']??null,['Lunch','Dinner','Both','Breakfast'],true)?$customer['mealType']:null;
             $request=$this->store->put('customermodificationrequests',['planAtRequest'=>$plan,'customer'=>$customerId,'requestType'=>$type,'requestDate'=>$date,'meal'=>$meal,'description'=>trim($description),'items'=>$items,'status'=>'PENDING','adminRemark'=>'','completedAt'=>null,'reviewedAt'=>null,'reviewedBy'=>null,
+                ...($items?['pricing'=>[...array_intersect_key($rates,array_flip(['day','plan','source','lunchPaise','dinnerPaise'])),...$sums,'totalPaise'=>array_sum($sums),'resolvedAt'=>gmdate(DATE_ATOM)]]:[]),
                 ...($type==='EXTRA_TIFFIN'&&$this->extras->enabled()?['extraPosting'=>true]:[])],true);
             $this->notice($request,$customer,$settings,null);
             return success($request,'Modification request submitted successfully.',201);
@@ -258,6 +326,11 @@ final class Modifications {
             if(!$already){
                 if($status==='COMPLETED'&&$request['status']!=='APPROVED')throw new HttpError(400,'Only approved requests can be marked as completed.');
                 if($request['status']!=='PENDING'&&$status!=='COMPLETED')throw new HttpError(400,'Only pending requests can be approved or rejected.');
+                if($status==='APPROVED'&&($changes=$this->rateChanges($request))){
+                    // The requested amount is never changed silently. An admin accepts exactly that amount or rejects it.
+                    if($admin===null||($body['acceptRequestedPaise']??null)!==$request['pricing']['totalPaise'])throw new HttpError(409,'A rate changed after this request was made. Review the rates before approving.',['code'=>'RATE_REVIEW_REQUIRED']);
+                    $request['acceptedRates']=['changes'=>$changes,'totalPaise'=>$request['pricing']['totalPaise'],'by'=>$admin,'at'=>gmdate(DATE_ATOM)];
+                }
                 $request['status']=$status;$now=(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.v\Z');
                 if($status==='COMPLETED')$request['completedAt']=$now;else{$request['reviewedAt']=$now;$request['reviewedBy']=$admin;}
             if($status!=='COMPLETED')$request['adminRemark']=trim((string)($body['adminRemark']??''));

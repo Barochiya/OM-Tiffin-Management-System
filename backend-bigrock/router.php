@@ -209,7 +209,7 @@ final class Router {
         $this->route('PUT','/approved-extras/:id','admin',fn($p,$q,$b,$user)=>$extras->correct($p['id'],$b,$user['_id']));
         $this->route('GET','/customer-modification-admin/products','admin',fn()=>$modifications->productList());
         $this->route('PUT','/customer-modification-admin/products','admin',fn($p,$q,$b,$user)=>$modifications->saveProduct($b,$user['_id']));
-        $this->route('GET','/customer-portal/modification-products','customer',fn($p,$q)=>$modifications->productList(is_string($q['meal']??null)?$q['meal']:''));
+        $this->route('GET','/customer-portal/modification-products','customer',fn($p,$q,$b,$user)=>$modifications->customerProducts($user['customer'],$q));
         $this->route('GET','/customer-modification-admin/settings','admin',fn()=>$modifications->settings());
         $this->route('PUT','/customer-modification-admin/settings','admin',fn($p,$q,$b)=>$modifications->updateSettings($b));
         $this->route('GET','/customer-modification-admin/requests','admin',fn()=>$modifications->requests());

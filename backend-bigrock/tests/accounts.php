@@ -7,6 +7,7 @@ class AccountStore extends OMT\Store {
     public function get(string $c,string $id):?array{return $this->data[$c][$id]??null;}
     public function put(string $c,array $d,bool $insert=false):array{$d['_id']??=bin2hex(random_bytes(12));$this->data[$c][$d['_id']]=$d;return $d;}
     public function transaction(callable $f):mixed{$old=[$this->data,$this->events];try{return $f($this);}catch(Throwable $e){[$this->data,$this->events]=$old;throw $e;}}
+    public function prepareCollections(array $names):void{}
     public function queue(string $key,array $payload):void{$this->events[$key]=$payload;}
 }
 function check(bool $v):void{if(!$v)throw new RuntimeException('Account assertion failed');}

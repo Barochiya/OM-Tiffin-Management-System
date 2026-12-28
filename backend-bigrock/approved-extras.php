@@ -4,9 +4,9 @@ namespace OMT;
 require_once __DIR__.'/billing.php';
 
 /**
- * Extras approved from customer requests. Kept apart from dailyentries and wallets, and copied
- * to the regular invoice only when an admin generates it (see BillExtras):
- * the regular daily save rewrites meal quantities and can post wallet charges.
+ * Extras approved from customer requests. Kept apart from dailyentries, because the regular
+ * daily save rewrites meal quantities. The amount is debited from an active wallet once, like a
+ * saved meal, and copied to the regular invoice when an admin generates it (see BillExtras).
  * The request ID is the record ID, so the primary key allows one posting per request.
  */
 final class ApprovedExtras {
@@ -26,9 +26,10 @@ final class ApprovedExtras {
             'kind'=>$item['itemKind'],'ratePaise'=>Wallet::paise($item['price']),'approvedQuantity'=>$item['quantity'],'quantity'=>$item['quantity']];
         $day=(new \DateTimeImmutable($request['requestDate']))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('Y-m-d');
         $this->store->prepareCollections([self::COLLECTION]);
-        return $this->store->put(self::COLLECTION,['_id'=>$request['_id'],'customer'=>$request['customer'],'day'=>$day,
+        $row=['_id'=>$request['_id'],'customer'=>$request['customer'],'day'=>$day,
             'meal'=>$request['meal']==='LUNCH'?'Lunch':'Dinner','lines'=>$lines,...self::totals($lines),
-            'approvedBy'=>$actor,'approvedVia'=>$actor===null?'whatsapp':'admin','approvedAt'=>gmdate(DATE_ATOM),'version'=>1,'corrections'=>[]],true);
+            'approvedBy'=>$actor,'approvedVia'=>$actor===null?'whatsapp':'admin','approvedAt'=>gmdate(DATE_ATOM),'version'=>1,'corrections'=>[]];
+        return $this->store->put(self::COLLECTION,(new Wallet($this->store))->extras($row,$actor??''),true);
     }
     private static function totals(array $lines):array {
         $sum=['tiffinQuantity'=>0,'tiffinPaise'=>0,'itemPaise'=>0,'totalPaise'=>0];
@@ -63,7 +64,8 @@ final class ApprovedExtras {
             $doc=array_replace($doc,self::totals($doc['lines']));
             $doc['corrections'][]=['changes'=>$changes,'beforePaise'=>$before,'afterPaise'=>$doc['totalPaise'],'reason'=>$reason,'by'=>$actor,'at'=>gmdate(DATE_ATOM)];
             $doc['version']++;
-            $doc=$this->store->put(self::COLLECTION,$doc);
+            // The wallet moves only by the difference, in the same transaction.
+            $doc=$this->store->put(self::COLLECTION,(new Wallet($this->store))->extras($doc,$actor));
             // Only checks that the invoice could take it. Changing the invoice needs its own approval.
             // Extras that no invoice charges yet can still be corrected before they are approved for the next one.
             $bills=$this->bills($doc['customer']);
@@ -82,7 +84,8 @@ final class ApprovedExtras {
             $before=Wallet::paise($bill['totalAmount']);$bill=BillExtras::adjust($bill,$doc);$after=Wallet::paise($bill['totalAmount']);
             if($doc['version']!==($body['version']??null)||$after!==($body['expectedPaise']??null))throw new HttpError(409,'The invoice or extras changed. Refresh before approving.');
             $bill['extraAdjustments'][]=['request'=>$id,'version'=>$doc['version'],'beforePaise'=>$before,'afterPaise'=>$after,'reason'=>$reason,'by'=>$actor,'at'=>gmdate(DATE_ATOM)];
-            $this->store->put('bills',$bill);
+            $this->store->put('bills',Billing::allocate($this->store,$bill));(new Wallet($this->store))->settleBills($doc['customer'],$actor);
+            $bill=$this->store->get('bills',$bill['_id']);
             return success(['invoice'=>$bill['invoiceNo'],'totalPaise'=>$after,'status'=>$bill['status']],'Invoice adjusted.');
         });
     }

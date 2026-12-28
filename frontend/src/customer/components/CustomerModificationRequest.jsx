@@ -577,7 +577,7 @@ export default function CustomerModificationRequest() {
                           {request.postedExtras.version > 1 && request.postedExtras.lines.map((line, index) => (
                             <span key={index} className="block">{line.name}: {line.quantity} of {line.approvedQuantity} approved</span>
                           ))}
-                          <span className="block text-xs">Added as separate lines on your invoice for this billing period. Not taken from your wallet.</span>
+                          <span className="block text-xs">After approval, this is added to your wallet dues and shown as separate lines on your regular bill. It is charged once.</span>
                         </p>
                       )}
                       {Array.isArray(request.items) &&

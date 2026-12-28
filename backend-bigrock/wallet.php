@@ -29,9 +29,9 @@ final class Wallet {
     public function preview(string $customer):array {
         $person=$this->store->get('tiffins',$customer);if(!$person)throw new HttpError(404,'Customer not found');
         $rates=$this->rates($person);$issues=[];$basis=[];$days=[];$covered=[];$periods=[];$outstanding=0;$unbilled=0;
-        // Approved extras stay out of wallet balances, so only the regular part is reconciled.
-        $bills=array_map(BillExtras::regular(...),$this->store->find('bills',fn($b)=>$b['customer']===$customer));
+        $bills=$this->store->find('bills',fn($b)=>$b['customer']===$customer);
         $entries=$this->store->find('dailyentries',fn($e)=>$e['customer']===$customer);
+        $approved=$this->store->find(BillExtras::LEDGER,fn($d)=>$d['customer']===$customer);
         foreach($bills as $bill){
             $period=($bill['year']??'').'-'.($bill['month']??'').'-'.($bill['cycle']??'');
             if(isset($periods[$period]))$issues[]='Duplicate invoice period '.$period;$periods[$period]=true;
@@ -40,7 +40,7 @@ final class Wallet {
             else $outstanding+=self::paise($bill['pendingAmount']??0);
             $sum=0;
             foreach($bill['dailyDetails']??[]as $detail){$day=substr((string)($detail['date']??''),0,10);if(isset($covered[$day]))$issues[]='Duplicate billed day '.$day;$covered[$day]=$detail;$sum+=self::paise($detail['dailyTotal']??0);}
-            if($sum!==self::paise($bill['totalAmount']??0)-self::paise($bill['previousPendingAmount']??0))$issues[]='Invoice details do not match total '.$bill['_id'];
+            if($sum+($bill['approvedExtras']['totalPaise']??0)!==self::paise($bill['totalAmount']??0)-self::paise($bill['previousPendingAmount']??0))$issues[]='Invoice details do not match total '.$bill['_id'];
         }
         foreach($entries as $entry){
             $day=substr($entry['date'],0,10);if(isset($days[$day]))$issues[]='Duplicate daily entry '.$day;$days[$day]=true;$snapshot=$entry['entryRates']??$rates;
@@ -61,9 +61,11 @@ final class Wallet {
             $basis[$entry['_id']]=['rates'=>$snapshot,'chargePaise'=>$charge,'date'=>$day];
         }
         foreach($covered as $day=>$detail)if(!isset($days[$day]))$issues[]='Billed day has no daily entry '.$day;
+        // Approved extras not on an invoice yet are owed exactly like unbilled meals.
+        foreach($approved as $row)$unbilled+=$row['totalPaise']-BillExtras::billed($row,$bills);
         $advance=self::paise($person['advanceBalance']??0);if($advance<0||$outstanding<0)$issues[]='Negative legacy advance or outstanding';
         $proposal=['advancePaise'=>$advance,'outstandingPaise'=>$outstanding,'unbilledPaise'=>$unbilled,'balancePaise'=>$advance-$outstanding-$unbilled,'issues'=>array_values(array_unique($issues)),'basis'=>$basis];
-        $proposal['fingerprint']=hash('sha256',json_encode([$person,$bills,$entries,$rates],JSON_THROW_ON_ERROR));return $proposal;
+        $proposal['fingerprint']=hash('sha256',json_encode([$person,$bills,$entries,$rates,...($approved?[$approved]:[])],JSON_THROW_ON_ERROR));return $proposal;
     }
     public function activate(string $customer,string $fingerprint,string $actor):array {
         return $this->store->transaction(function()use($customer,$fingerprint,$actor){
@@ -73,6 +75,7 @@ final class Wallet {
             $this->store->prepareWalletCollections();
             $account=$this->store->put('walletaccounts',['_id'=>$this->identity($customer),'customer'=>$customer,'balancePaise'=>0,'sequence'=>0,'opening'=>$p,'activatedBy'=>$actor],true);
             foreach($p['basis']as $id=>$basis){$entry=$this->store->get('dailyentries',$id);$entry['walletBasis']=$basis;$this->store->put('dailyentries',$entry);}
+            foreach($this->store->find(BillExtras::LEDGER,fn($d)=>$d['customer']===$customer)as $row)$this->store->put(BillExtras::LEDGER,['walletPaise'=>$row['totalPaise']]+$row);
             $this->post($customer,'opening','opening',$p['balancePaise'],'Opening: advance less outstanding and unbilled meals',$actor);
             return $this->view($customer);
         });
@@ -100,18 +103,23 @@ final class Wallet {
         if($changed||$amount!==$priorAmount)$this->post($person['_id'],'entry:'.$entry['_id'].':'.$version,'meal',$priorAmount-$amount,'Meal charge adjustment for '.substr($entry['date'],0,10),'',['entry'=>$entry['_id'],'date'=>$entry['date'],'chargePaise'=>$amount]);
         $entry['walletBasis']=['rates'=>$rates,'chargePaise'=>$amount,'version'=>$version,'modified'=>($old['modified']??false)||($changed&&$previous!==null),'date'=>substr($entry['date'],0,10)];return $entry;
     }
+    /** Debits approved extras like a saved meal, and a correction only by its difference. Negative balances are allowed. */
+    public function extras(array $row,string $actor=''):array {
+        if(!$this->account($row['customer']))return $row;
+        $delta=($row['walletPaise']??0)-$row['totalPaise'];
+        if($delta!==0)$this->post($row['customer'],'extras:'.$row['_id'].':'.$row['version'],'extras',$delta,($row['version']===1?'Approved extras for ':'Approved extras corrected for ').$row['day'],$actor,['request'=>$row['_id'],'date'=>$row['day'],'chargePaise'=>$row['totalPaise']]);
+        return ['walletPaise'=>$row['totalPaise']]+$row;
+    }
     public function payment(array $payment):void {
         if(!$this->account($payment['customer'])||($payment['status']??'')!=='Success')return;
         $excess=(int)($payment['excessWalletCreditPaise']??0);
         $source=['payment'=>$payment['_id'],'bill'=>$payment['bill']??null,'reference'=>$payment['transactionId']??''];
-        // Kept even when it is zero, because reversal finds the payment through this entry.
-        $regular=self::paise($payment['amount'])-$excess-($payment['extrasAppliedPaise']??0);
-        $this->post($payment['customer'],'payment:'.$payment['_id'],'payment',$regular,$regular===0&&!empty($payment['extrasAppliedPaise'])?'Payment for approved extras, not added to the wallet':'Payment received',$payment['approvedBy']??'',$source);
+        $this->post($payment['customer'],'payment:'.$payment['_id'],'payment',self::paise($payment['amount'])-$excess,'Payment received',$payment['approvedBy']??'',$source);
         if($excess>0)$this->post($payment['customer'],'payment-excess:'.$payment['_id'],'excess_credit',$excess,'Excess approved payment credited to wallet',$payment['approvedBy']??'',$source);
     }
     public function settleBills(string $customer,string $actor=''):void {
         $account=$this->account($customer);if(!$account)return;
-        $bills=array_map(BillExtras::regular(...),sorted($this->store->find('bills',fn($b)=>$b['customer']===$customer&&($b['carriedForward']??false)!==true&&($b['status']??'')!=='Cancelled'),['createdAt'=>1]));
+        $bills=sorted($this->store->find('bills',fn($b)=>$b['customer']===$customer&&($b['carriedForward']??false)!==true&&($b['status']??'')!=='Cancelled'),['createdAt'=>1]);
         $pending=array_sum(array_map(fn($b)=>self::paise($b['pendingAmount']??0),$bills));
         // Meal charges already debit this ledger. Recover the funding available for
         // allocation without charging those same meals a second time at invoicing.
@@ -121,6 +129,14 @@ final class Wallet {
             foreach($statement['history'] as $row)if($row['type']==='meal')$unbilled+=max(0,-$row['amountPaise']);
             $query['before']=$statement['nextBefore'];
         }while($query['before']!==null);
+        // Approved extras are debited on approval, so the same applies until an invoice charges them.
+        $rows=$this->store->find(BillExtras::LEDGER,fn($d)=>$d['customer']===$customer&&isset($d['walletPaise']));
+        $all=$rows?$this->store->find('bills',fn($b)=>$b['customer']===$customer):[];
+        foreach($rows as $row){
+            $open=$row['walletPaise']-BillExtras::billed($row,$all);
+            // A correction credit waiting for its invoice is not spare money, unless that invoice is already paid.
+            if($open>0||($open<0&&!BillExtras::settled($row,$all)))$unbilled+=$open;
+        }
         $available=max(0,$account['balancePaise']+$pending+$unbilled);
         foreach($bills as $bill){
             $amount=min($available,self::paise($bill['pendingAmount']??0));if($amount<=0)continue;
@@ -131,7 +147,7 @@ final class Wallet {
             $bill['paidAmount']=(self::paise($bill['paidAmount']??0)+$amount)/100;
             $bill['pendingAmount']=max(0,self::paise($bill['totalAmount'])-self::paise($bill['paidAmount']))/100;
             $bill['status']=$bill['pendingAmount']<=0?'Paid':'Partial';
-            $this->store->put('bills',BillExtras::combine($bill));$available-=$amount;
+            $this->store->put('bills',$bill);$available-=$amount;
         }
     }
     public function reversePayment(array $payment,string $reason,string $actor):void {
@@ -141,11 +157,12 @@ final class Wallet {
         if(!$last)throw new HttpError(409,'Legacy payment requires wallet reconciliation before reversal');
         foreach($events as $event)if($event['sequence']>$last&&($event['type']??'')!=='invoice_allocation')throw new HttpError(409,'Later wallet activity exists. Reconcile it before reversing this payment');
         foreach($events as $event)if($event['sequence']>$last&&($event['source']['bill']??null)!==$payment['bill'])throw new HttpError(409,'This payment has funded another invoice. Reconcile its allocation before reversal');
-        $this->post($payment['customer'],'payment-reversal:'.$payment['_id'],'payment_reversal',-self::paise($payment['amount'])+($payment['extrasAppliedPaise']??0),$reason,$actor,['payment'=>$payment['_id'],'bill'=>$payment['bill']]);
+        $this->post($payment['customer'],'payment-reversal:'.$payment['_id'],'payment_reversal',-self::paise($payment['amount']),$reason,$actor,['payment'=>$payment['_id'],'bill'=>$payment['bill']]);
     }
     public function reverseInvoice(array $bill,string $reason,string $actor):void {
         if(!$this->account($bill['customer']))throw new HttpError(409,'Activate and reconcile this customer wallet before cancelling an invoice');
         $gross=self::paise($bill['totalAmount'])-self::paise($bill['previousPendingAmount']??0)-($bill['approvedExtras']['totalPaise']??0);
+        // Approved extras stay charged. An admin approves them for the next invoice.
         $this->post($bill['customer'],'invoice-cancel:'.$bill['_id'],'invoice_reversal',$gross,$reason,$actor,['bill'=>$bill['_id'],'walletAppliedPaise'=>$bill['walletAppliedPaise']??0,'directAppliedPaise'=>$bill['directPaymentsAppliedPaise']??0]);
     }
     public function adjust(string $customer,array $body,string $actor):array {
@@ -169,7 +186,11 @@ final class Wallet {
         $events=sorted($this->store->find('wallettransactions',fn($t)=>$t['customer']===$customer),['sequence'=>1]);$rows=[];
         foreach($events as $event){
             unset($event['actor']);$entryId=$event['source']['entry']??null;
-            $event['serviceDate']=$event['type']==='meal'?substr($event['source']['date']??$event['createdAt'],0,10):(new \DateTimeImmutable($event['createdAt']))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('Y-m-d');
+            $event['serviceDate']=in_array($event['type'],['meal','extras'],true)?substr($event['source']['date']??$event['createdAt'],0,10):(new \DateTimeImmutable($event['createdAt']))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('Y-m-d');
+            if($mode!=='audit'&&$event['type']==='extras'){
+                $key='extras:'.$event['source']['request'];$count=($rows[$key]['updateCount']??0)+1;
+                $rows[$key]=['amountPaise'=>-$event['source']['chargePaise'],'modified'=>$count>1,'updateCount'=>$count]+$event;continue;
+            }
             if($mode==='audit'||$event['type']!=='meal'||!$entryId){$rows['event:'.$event['_id']]=$event;continue;}
             $key='meal:'.$event['serviceDate'];$count=($rows[$key]['updateCount']??0)+1;$entry=$entries[$entryId]??null;
             $event['amountPaise']=-($entry['walletBasis']['chargePaise']??$event['source']['chargePaise']??0);
@@ -187,7 +208,7 @@ final class Wallet {
         $closed=$this->store->find('bills',fn($b)=>$b['customer']===$customer);
 
         foreach($rows as $key=>$row){
-            $day=$row['serviceDate'];$archived=false;
+            $day=$row['serviceDate'];$archived=$mode!=='audit'&&$row['type']==='extras'&&-$row['amountPaise']===BillExtras::billed(['_id'=>$row['source']['request']],$closed);
             foreach($closed as $bill){
                 $snapshot=$bill['walletStatement']??null;
                 if($snapshot&&$row['type']==='meal'&&$row['sequence']<=$snapshot['sequence']&&$day>=$snapshot['startDay']&&$day<$snapshot['endDay']){$archived=true;break;}

@@ -383,7 +383,7 @@ export default function CustomerModificationRequest() {
                       ))}
                     </dl>
                   )}
-                  {[["Extra Tiffins", tiffinItems], ["Extra Items", extraItems]].map(([title, items]) => (
+                  {[...(requestType === "EXTRA_TIFFIN" ? [["Extra Tiffins", tiffinItems]] : []), ["Extra Items", extraItems]].map(([title, items]) => (
                     <section key={title}>
                       <h4 className="font-bold text-slate-900">{title}</h4>
                       {items === tiffinItems && rateMessages.map((text) => (
@@ -434,7 +434,7 @@ export default function CustomerModificationRequest() {
                         ))}
                       </ul>
                       <dl className="mt-3 space-y-1 border-t border-slate-200 pt-3">
-                        {[["Extra Tiffin subtotal", subtotal(true)], ["Extra Item subtotal", subtotal(false)]].map(([name, value]) => (
+                        {[...(requestType === "EXTRA_TIFFIN" ? [["Extra Tiffin subtotal", subtotal(true)]] : []), ["Extra Item subtotal", subtotal(false)]].map(([name, value]) => (
                           <div key={name} className="flex justify-between gap-3"><dt>{name}</dt><dd>{rupees(value)}</dd></div>
                         ))}
                         <div className="flex justify-between gap-3 text-base font-bold text-slate-900"><dt>Total Extra Amount</dt><dd>{rupees(subtotal(true) + subtotal(false))}</dd></div>

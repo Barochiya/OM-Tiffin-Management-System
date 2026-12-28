@@ -12,6 +12,7 @@ final class Modifications {
     public const REVIEW_BODY_V3 = "*Tiffin modification request*\n\nRequest: {{1}}\nSubmitted: {{2}}\n\n*Customer*\nName: {{3}}\nCustomer ID: {{4}}\nRegular plan: {{5}} (information only)\n\n*Service*\nDate: {{6}}\nMeal: {{7}}\nRequest type: {{8}}\n\n*Requested items*\nExtra tiffins: {{9}}\nOther items: {{10}}\n*Total amount: INR {{11}}*\n\nCustomer note: {{12}}\n\nPlease approve or reject this request. The regular plan stays unchanged.";
     public const DECISION_TEMPLATE = 'om_tiffin_modification_decision_v2';
     public const DELIVERIES = 'customermodificationdeliveries';
+    public const PRODUCT_AUDIT = 'modificationproductaudit';
     private readonly ApprovedExtras $extras;
     public function __construct(private readonly Store $store, private readonly array $runtime = []){$this->extras=new ApprovedExtras($store,$runtime);}
     public function settings():array{return success($this->store->all('tiffinmodificationsettings')[0]??self::DEFAULTS);}
@@ -31,8 +32,8 @@ final class Modifications {
         }
         return $this->store->transaction(function()use($updates){$existing=$this->store->all('tiffinmodificationsettings')[0]??null;$doc=$this->store->put('tiffinmodificationsettings',array_replace($existing??[],$updates),$existing===null);return success($doc,'Modification settings updated successfully.');});
     }
-    // Only modification-specific overrides live in modification settings.
-    private function products(array $settings):array {
+    // Only modification-specific overrides live in modification settings. Deleted products are left out unless asked for.
+    private function products(array $settings,bool $archived=false):array {
         $items=[];
         foreach($this->store->all('websitemenus') as $menu){
             if(!empty($menu['archivedAt'])||!($menu['active']??true)||empty($menu['isAvailable']))continue;
@@ -40,12 +41,67 @@ final class Modifications {
         }
         foreach($settings['requestProducts']??[] as $item){
             if(!empty($item['linked'])&&!isset($items[$item['_id']]))continue;
+            if(!$archived&&!empty($item['archived'])){unset($items[$item['_id']]);continue;}
             $items[$item['_id']]=$item;
         }
         return $items;
     }
     public function productList():array {
-        return success(sorted(array_values($this->products($this->settings()[1]['data'])),['sortOrder'=>1,'name'=>1]));
+        $settings=$this->settings()[1]['data'];$names=[];
+        $who=function(?string $id)use(&$names):string{return $names[$id??'']??=($id===null?null:$this->store->get('admins',$id)['name']??null)??'Admin';};
+        $result=success(sorted(array_values($this->products($settings)),['sortOrder'=>1,'name'=>1]));
+        $gone=array_filter($settings['requestProducts']??[],fn($i)=>!empty($i['archived']));
+        $result[1]['archived']=array_map(fn($i)=>[...only($i,['name','category','unit','itemKind','mealType','price','version']),
+            'hidden'=>!$i['archived']['wasAvailable'],'deletedAt'=>$i['archived']['at'],'deletedBy'=>$who($i['archived']['by'])],sorted(array_values($gone),['name'=>1]));
+        $result[1]['history']=array_map(fn($a)=>['_id'=>$a['_id'],'action'=>$a['action'],'name'=>($a['after']??$a['before'])['name'],'by'=>$who($a['actor']),'at'=>$a['at'],'changes'=>self::changes($a)],
+            array_slice(sorted($this->store->all(self::PRODUCT_AUDIT),['at'=>-1]),0,20));
+        return $result;
+    }
+    private static function changes(array $audit):array {
+        $changes=[];
+        if($audit['action']==='EDITED')foreach(['name','category','unit','itemKind','mealType','price','sortOrder','isAvailable'] as $key)
+            if(($audit['before'][$key]??null)!=($audit['after'][$key]??null))$changes[]=['field'=>$key,'from'=>$audit['before'][$key]??null,'to'=>$audit['after'][$key]??null];
+        return $changes;
+    }
+    private function auditProduct(string $action,string $id,?array $before,?array $after,string $actor):void {
+        $this->store->prepareCollections([self::PRODUCT_AUDIT]);
+        $this->store->put(self::PRODUCT_AUDIT,['action'=>$action,'target'=>$id,'before'=>$before,'after'=>$after,'actor'=>$actor,'at'=>(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z')],true);
+    }
+    private static function assertUnlisted(array $items,string $id,string $name,?string $meal):void {
+        foreach($items as $other)if($other['_id']!==$id&&mb_strtolower(trim($other['name']))===mb_strtolower(trim($name))
+            &&($other['mealType']===$meal||in_array('Both',[$other['mealType'],$meal],true)))
+            throw new HttpError(409,'This product is already listed for the meal.');
+    }
+    /** Deleting only removes a product from this catalogue. The website menu, plans, requests and bills are not touched. */
+    public function archiveProduct(string $id,array $body,string $actor):array {
+        return $this->store->transaction(function()use($id,$body,$actor){
+            $settings=$this->store->all('tiffinmodificationsettings')[0]??null;$doc=$settings??self::DEFAULTS;
+            $item=$this->products($doc)[$id]??throw new HttpError(409,'Product unavailable. Refresh the list.');
+            if(($body['version']??null)!==($item['version']??0))throw new HttpError(409,'Product changed. Refresh the list.');
+            $saved=isset($doc['requestProducts'][$id]);
+            // Also marked unavailable, so a release without this feature keeps it away from customers.
+            $doc['requestProducts'][$id]=[...$item,'linked'=>$item['linked']??true,'version'=>($item['version']??0)+1,'isAvailable'=>false,
+                'archived'=>['at'=>gmdate('c'),'by'=>$actor,'wasAvailable'=>!empty($item['isAvailable']),'wasSaved'=>$saved],'updatedAt'=>gmdate('c'),'updatedBy'=>$actor];
+            $this->store->put('tiffinmodificationsettings',$doc,$settings===null);
+            $this->auditProduct('DELETED',$id,$item,$doc['requestProducts'][$id],$actor);
+            return success(['_id'=>$id],'Item deleted from Tiffin Modifications.');
+        });
+    }
+    /** Returns a deleted product with the price and shown or hidden state it had before. */
+    public function restoreProduct(string $id,array $body,string $actor):array {
+        return $this->store->transaction(function()use($id,$body,$actor){
+            $doc=$this->store->all('tiffinmodificationsettings')[0]??[];$item=$doc['requestProducts'][$id]??[];
+            if(empty($item['archived']))throw new HttpError(409,'Product is not archived. Refresh the list.');
+            if(($body['version']??null)!==$item['version'])throw new HttpError(409,'Product changed. Refresh the list.');
+            if(!isset($this->products($doc,true)[$id]))throw new HttpError(409,'Its website menu item is unavailable, so it cannot be restored now.');
+            self::assertUnlisted($this->products($doc),$id,$item['name'],$item['mealType']??null);
+            $was=$item['archived'];$before=$item;unset($item['archived']);
+            if($was['wasSaved'])$doc['requestProducts'][$id]=[...$item,'isAvailable'=>$was['wasAvailable'],'version'=>$item['version']+1,'updatedAt'=>gmdate('c'),'updatedBy'=>$actor];
+            else unset($doc['requestProducts'][$id]); // It followed the website menu before, so it does again.
+            $this->store->put('tiffinmodificationsettings',$doc);
+            $this->auditProduct('RESTORED',$id,$before,$this->products($doc)[$id],$actor);
+            return success(['_id'=>$id],'Item restored.');
+        });
     }
     /**
      * The customer's own lunch and dinner rates for one service day, or null with a reason.
@@ -108,7 +164,8 @@ final class Modifications {
         if(!isset($request['pricing'])||($request['status']??null)!=='PENDING')return [];
         $customer=$this->store->get('tiffins',$request['customer']);
         $rates=$this->planRates($customer??['_id'=>$request['customer']],$request['pricing']['day']);
-        $catalog=$this->products($this->settings()[1]['data']);$changes=[];
+        // A product deleted after the request keeps its agreed price, so the request can still be decided.
+        $catalog=$this->products($this->settings()[1]['data'],true);$changes=[];
         foreach($request['items'] as $item){
             if($item['rateSource']==='plan')$now=$rates[strtolower($item['rateMeal']).'Paise'];
             else{$price=$catalog[$item['menuItem']]['price']??null;$now=is_numeric($price)?Wallet::paise($price):null;}
@@ -137,9 +194,7 @@ final class Modifications {
             if(!is_string($id)||isset($body['_id'])&&!isset($items[$id]))throw new HttpError(409,'Product unavailable. Refresh the list.');
             $prev=$items[$id]??[];
             if(($prev['version']??0)!==($body['version']??0))throw new HttpError(409,'Product changed. Refresh the list.');
-            foreach($items as $other)if($other['_id']!==$id&&mb_strtolower(trim($other['name']))===mb_strtolower(trim($body['name']))
-                &&($other['mealType']===$body['mealType']||in_array('Both',[$other['mealType'],$body['mealType']],true)))
-                throw new HttpError(409,'This product is already listed for the meal.');
+            self::assertUnlisted($items,$id,$body['name'],$body['mealType']);
             $item=['_id'=>$id,'name'=>trim($body['name']),'unit'=>trim($body['unit']),'category'=>trim($body['category']),
                 'price'=>(float)$body['price'],'itemKind'=>$body['itemKind'],'mealType'=>$body['mealType'],'isAvailable'=>$body['isAvailable'],
                 'sortOrder'=>$body['sortOrder'],'linked'=>$prev['linked']??isset($body['_id']),'version'=>($prev['version']??0)+1];
@@ -147,6 +202,7 @@ final class Modifications {
             $doc['requestProducts'][$id]['updatedAt']=gmdate('c');
             $doc['requestProducts'][$id]['updatedBy']=$actor;
             $this->store->put('tiffinmodificationsettings',$doc,$settings===null);
+            $this->auditProduct($prev?'EDITED':'ADDED',$id,$prev?:null,$item,$actor);
             return success($item);
         });
     }

@@ -30,7 +30,7 @@ foreach([[$a,80,90],[$b,85,95],[$std,70,75]] as [$id,$l,$d]){
     check([$list($id,'Lunch')['plan']['lunchPaise'],$list($id,'Lunch')['plan']['dinnerPaise'],$list($id,'Lunch')['plan']['plan']]===[$l*100,$d*100,'Both']);
 }
 check(array_column($list($a,'Lunch')['data'],'rateSource')===['plan','item']||array_column($list($a,'Lunch')['data'],'rateSource')===['item','plan']);
-check($price($list($a,'Both','',['type'=>'MEAL_MODIFICATION']))==['Extra Lunch Tiffin'=>80,'Extra Dinner Tiffin'=>90]);
+check($price($list($a,'Both','',['type'=>'MEAL_MODIFICATION']))==['Extra Roti'=>8]);
 // The signed-in customer decides whose rate is returned.
 $user=$login($a);$path='/api/customer-portal/modification-products';
 check($r->dispatch('GET',$path,['meal'=>'Lunch','date'=>$day,'customer'=>$b],[],$user)[1]['plan']['lunchPaise']===8000);

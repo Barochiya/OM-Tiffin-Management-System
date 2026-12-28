@@ -11,7 +11,7 @@ import {
   FaSyncAlt,
   FaTimesCircle,
 } from "react-icons/fa";
-import {
+import customerApi, {
   createModificationRequest,
   getCustomerModificationRequests,
 } from "../../services/customerModificationService";
@@ -125,56 +125,6 @@ export default function CustomerModificationRequest() {
       }
     }
   };
-  const loadMenuItems = async () => {
-    if (!isProductRequest(requestType)) {
-      setMenuItems([]);
-      return;
-    }
-    try {
-      setLoadingMenu(true);
-      setError("");
-      let response;
-      if (meal === "LUNCH") {
-        response = await getPublicMenuItems("Lunch");
-      } else if (meal === "DINNER") {
-        response = await getPublicMenuItems("Dinner");
-      } else {
-        response = await getPublicMenuItems();
-      }
-      const items = Array.isArray(response?.data)
-        ? response.data
-        : [];
-      const filteredItems = items.filter((item) => {
-        if (!item?.isAvailable) return false;
-        // Extra Tiffin / Extra Item:
-        // BOTH products must never appear.
-        if (
-          requestType === "EXTRA_TIFFIN" &&
-          item.mealType === "Both"
-        ) {
-          return false;
-        }
-        // Lunch + Dinner is available only for Modify Meal.
-        if (
-          meal === "BOTH" &&
-          requestType === "EXTRA_TIFFIN"
-        ) {
-          return false;
-        }
-        return true;
-      });
-      setMenuItems(filteredItems);
-    } catch (err) {
-      console.error("Customer modification menu error:", err);
-      setMenuItems([]);
-      setError(
-        err?.response?.data?.message ||
-          "Unable to load available menu items."
-      );
-    } finally {
-      setLoadingMenu(false);
-    }
-  };
   useEffect(() => {
     loadRequests();
   }, []);
@@ -188,17 +138,46 @@ export default function CustomerModificationRequest() {
         currentMeal === "BOTH" ? "LUNCH" : currentMeal
       );
     }
-    setSelectedItems([]);
-    setMenuItems([]);
   }, [requestType]);
   useEffect(() => {
-    if (isProductRequest(requestType)) {
-      setSelectedItems([]);
-      loadMenuItems();
-    } else {
-      setMenuItems([]);
-      setSelectedItems([]);
-    }
+    setSelectedItems([]);
+    setMenuItems([]);
+    if (!isProductRequest(requestType)) return;
+    let cancelled=false;
+    async function loadMenuItems(){
+      try {
+        setLoadingMenu(true);
+        setError("");
+        let response;
+        if (requestType==="EXTRA_TIFFIN") {
+          if(!["LUNCH","DINNER"].includes(meal))return;
+          const res=await customerApi.get("/customer-portal/modification-products",{params:{meal:meal==="LUNCH"?"Lunch":"Dinner"}});
+          response=res.data;
+        } else if (meal === "LUNCH") {
+          response = await getPublicMenuItems("Lunch");
+        } else if (meal === "DINNER") {
+          response = await getPublicMenuItems("Dinner");
+        } else {
+          response = await getPublicMenuItems();
+        }
+        const items = Array.isArray(response?.data)
+          ? response.data
+          : [];
+        const filteredItems=items.filter(item=>item?.isAvailable);
+        if(!cancelled)setMenuItems(filteredItems);
+      } catch (err) {
+        if(cancelled)return;
+        setMenuItems([]);
+        setError(
+          err?.response?.data?.message ||
+            "Unable to load available menu items."
+        );
+      } finally {
+        if(!cancelled)setLoadingMenu(false);
+      }
+    };
+    loadMenuItems();
+    return ()=>{cancelled=true};
   }, [requestType, meal]);
   const requestTypeLabel = useMemo(() => {
     return (
@@ -237,6 +216,7 @@ export default function CustomerModificationRequest() {
         ...current,
         {
           menuItem: menuItem._id,
+          version: menuItem.version||0,
           name: menuItem.name,
           price: Number(menuItem.price || 0),
           quantity: 1,
@@ -285,6 +265,8 @@ export default function CustomerModificationRequest() {
         items: selectedItems.map((item) => ({
           menuItem: item.menuItem,
           quantity: item.quantity,
+          version: item.version,
+          expectedPaise: Math.round(item.price*100),
         })),
       });
       setMessage(
@@ -438,7 +420,7 @@ export default function CustomerModificationRequest() {
                     Select Products
                   </p>
                   <p className="text-xs text-slate-500">
-                    Choose the items and adjust quantity.
+                    Select items for {meal.toLowerCase()}. Review the amount before submitting.
                   </p>
                 </div>
                 {selectedItems.length > 0 && (
@@ -468,11 +450,12 @@ export default function CustomerModificationRequest() {
                         key={item._id}
                         className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
                       >
-                        <div className="flex items-start justify-between gap-3">
+                        <div className="flex flex-wrap items-start justify-between gap-3 [overflow-wrap:anywhere]">
                           <div className="min-w-0">
                             <h5 className="font-bold text-slate-800">
                               {item.name}
                             </h5>
+                            <p className="mt-1 text-xs text-slate-600">{item.mealType} {item.itemKind==="extra"?" / Extra item":item.itemKind==="tiffin"?" / Tiffin":""}</p>
                             {item.description && (
                               <p className="mt-1 text-xs text-slate-500">
                                 {item.description}
@@ -482,7 +465,8 @@ export default function CustomerModificationRequest() {
                               &#8377;
                               {Number(
                                 item.price || 0
-                              ).toFixed(2)}
+                              ).toFixed(2)} / {item.unit||"item"}
+                              {quantity>0&&<span className="block text-emerald-800">Line total &#8377;{(item.price*quantity).toFixed(2)}</span>}
                             </p>
                           </div>
                           {quantity === 0 ? (
@@ -500,7 +484,7 @@ export default function CustomerModificationRequest() {
                           ) : (
                             <div className="flex shrink-0 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 p-1">
                               <button
-                                type="button"
+                                aria-label={`Decrease ${item.name}`} type="button"
                                 onClick={() =>
                                   updateQuantity(
                                     item._id,
@@ -516,7 +500,7 @@ export default function CustomerModificationRequest() {
                                 {quantity}
                               </span>
                               <button
-                                type="button"
+                                aria-label={`Increase ${item.name}`} type="button"
                                 onClick={() =>
                                   updateQuantity(
                                     item._id,
@@ -570,35 +554,7 @@ export default function CustomerModificationRequest() {
                   </div>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  const firstAvailable = menuItems.find(
-                    (item) =>
-                      !selectedItems.some(
-                        (selected) =>
-                          selected.menuItem === item._id
-                      )
-                  );
-                  if (firstAvailable) {
-                    addProduct(firstAvailable);
-                  }
-                }}
-                disabled={
-                  submitting ||
-                  loadingMenu ||
-                  menuItems.every((item) =>
-                    selectedItems.some(
-                      (selected) =>
-                        selected.menuItem === item._id
-                    )
-                  )
-                }
-                className="mt-4 inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-sm font-bold text-blue-700 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <FaPlus />
-                Add More Product
-              </button>
+              <p className="mt-3 text-xs text-slate-600">Pending requests do not create a charge or confirm delivery.</p>
             </div>
           )}
           <div>

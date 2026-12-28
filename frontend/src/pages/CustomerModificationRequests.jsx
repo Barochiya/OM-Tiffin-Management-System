@@ -1,9 +1,10 @@
+import ModificationProducts from "./ModificationProducts";
+import useOverlayFocus from "../hooks/useOverlayFocus";
 import { useCallback, useEffect, useState } from "react";
 import useVisibleRefresh from "../hooks/useVisibleRefresh";
 import {
   FaCheck,
   FaClock,
-  FaEye,
   FaRedo,
   FaTimes,
   FaUtensils,
@@ -48,12 +49,18 @@ const formatDate = (value) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "-";
   return date.toLocaleDateString("en-IN", {
-    day: "2-digit",
+    timeZone: "Asia/Kolkata", day: "2-digit",
     month: "short",
     year: "numeric",
   });
 };
+const refCode = r => "TIF-" + r._id.slice(-8).toUpperCase();
+const serviceDay = r => new Date(r.requestDate).toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});
+const submitted = r => r.createdAt ? new Date(r.createdAt).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"})+" IST" : "Time unavailable";
+const total = r => (r.items||[]).reduce((sum,i)=>sum+Math.round(i.price*100)*i.quantity,0)/100;
+const plan = r => r.planAtRequest || (r.customer?.status==="Active" && ["Lunch","Dinner","Both","Breakfast"].includes(r.customer.mealType) ? r.customer.mealType : "Unavailable");
 export default function CustomerModificationRequests() {
+  const [pricing,setPricing]=useState(false);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -94,7 +101,7 @@ export default function CustomerModificationRequests() {
   useEffect(() => {
     loadRequests();
   }, [loadRequests]);
-  useVisibleRefresh(() => loadRequests(false, true), 30000, { immediate: false, enabled: !loading && !refreshing && !updating });
+  useVisibleRefresh(() => loadRequests(false, true), 30000, { immediate: false, enabled: !pricing && !loading && !refreshing && !updating });
   const handleStatusUpdate = async (status) => {
     if (!selectedRequest?._id) return;
     try {
@@ -118,10 +125,17 @@ export default function CustomerModificationRequests() {
       setUpdating(false);
     }
   };
-  const filteredRequests =
-    statusFilter === "ALL"
-      ? requests
-      : requests.filter((request) => request.status === statusFilter);
+  const [history,setHistory]=useState(false);
+  const [filters,setFilters]=useState({});
+  const [limit,setLimit]=useState(20);
+  const dialog=useOverlayFocus(!!selectedRequest,()=>{if(!updating)setSelectedRequest(null)});
+  const field=key=>({value:filters[key]||"",onChange:e=>{setFilters({...filters,[key]:e.target.value});setLimit(20)}});
+  const filteredRequests=requests.filter(r=>
+    (!history||r.status!=="PENDING")&&(statusFilter==="ALL"||r.status===statusFilter)&&
+    (!filters.day||serviceDay(r)===filters.day)&&(!filters.type||r.requestType===filters.type)&&
+    (!filters.meal||[filters.meal,"ALL"].includes(r.meal)||(r.meal==="BOTH"&&filters.meal!=="BREAKFAST"))&&
+    (!filters.search||[r.customer?.customerName,r.customer?.barcode,r._id,refCode(r)].join(" ").toLowerCase().includes(filters.search.trim().toLowerCase()))
+  );
   const counts = {
     ALL: requests.length,
     PENDING: requests.filter((request) => request.status === "PENDING").length,
@@ -133,7 +147,7 @@ export default function CustomerModificationRequests() {
       .length,
   };
   return (
-    <div className="space-y-5">
+    <div className="modification-workspace min-w-0 space-y-4 [overflow-wrap:anywhere]">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <div className="flex items-center gap-3">
@@ -153,8 +167,8 @@ export default function CustomerModificationRequests() {
         <button
           type="button"
           onClick={() => loadRequests(true)}
-          disabled={refreshing}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+          disabled={refreshing} hidden={pricing}
+          className="inline-flex [&[hidden]]:hidden items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <FaRedo className={refreshing ? "animate-spin" : ""} />
           {refreshing ? "Refreshing..." : "Refresh"}
@@ -165,195 +179,55 @@ export default function CustomerModificationRequests() {
           {error}
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {[
-          ["ALL", "All Requests"],
-          ["PENDING", "Pending"],
-          ["APPROVED", "Approved"],
-          ["REJECTED", "Rejected"],
-          ["COMPLETED", "Completed"],
-        ].map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setStatusFilter(key)}
-            className={`rounded-xl border p-4 text-left transition ${
-              statusFilter === key
-                ? "border-blue-500 bg-blue-50 shadow-sm"
-                : "border-slate-200 bg-white hover:border-blue-300"
-            }`}
-          >
-            <p className="text-sm text-slate-500">{label}</p>
-            <p className="mt-1 text-2xl font-bold text-slate-800">
-              {counts[key]}
-            </p>
-          </button>
-        ))}
+      <nav aria-label="Modification views" className="grid grid-cols-3 gap-1 sm:flex sm:gap-2">
+        {["Requests","Request History"].map((name,i)=><button key={name} aria-pressed={!pricing&&history===!!i}
+          className="min-h-11 rounded-lg border border-slate-200 bg-white px-1 text-xs sm:px-3 sm:text-sm font-semibold aria-pressed:bg-blue-700 aria-pressed:text-white"
+          onClick={()=>{setPricing(false);setHistory(!!i);setStatusFilter("ALL");setLimit(20)}}>{name}</button>)}
+        <button className="order-1 min-h-11 rounded-lg border border-slate-200 bg-white px-1 text-xs sm:px-3 sm:text-sm font-semibold aria-pressed:bg-blue-700 aria-pressed:text-white" aria-pressed={pricing} onClick={()=>setPricing(true)}>Items &amp; Pricing</button>
+      </nav>
+      {pricing?<ModificationProducts/>:<>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {Object.entries(counts).map(([key,value])=><button key={key} aria-pressed={statusFilter===key&&!history}
+          className="first:col-span-2 sm:first:col-span-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-sm text-slate-600 aria-pressed:border-blue-500 aria-pressed:bg-blue-50"
+          onClick={()=>{setHistory(false);setStatusFilter(key);setLimit(20)}}>
+          {STATUS_META[key]?.label||"All requests"}<strong className="block text-xl text-slate-900">{value}</strong></button>)}
       </div>
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        {loading ? (
-          <div className="flex min-h-64 items-center justify-center text-slate-500">
-            <FaClock className="mr-2 animate-pulse" />
-            Loading requests...
-          </div>
-        ) : filteredRequests.length === 0 ? (
-          <div className="flex min-h-64 flex-col items-center justify-center px-6 text-center">
-            <FaUtensils className="mb-3 text-3xl text-slate-300" />
-            <h2 className="font-semibold text-slate-700">
-              No modification requests
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              There are no requests matching the selected status.
-            </p>
-          </div>
-        ) : (
-          <>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="min-w-[950px] w-full text-left">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3">Request</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Meal</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredRequests.map((request) => {
-                  const status =
-                    STATUS_META[request.status] || STATUS_META.PENDING;
-                  return (
-                    <tr
-                      key={request._id}
-                      className="transition hover:bg-slate-50"
-                    >
-                      <td className="px-4 py-4">
-                        <p className="font-semibold text-slate-800">
-                          {request.customer?.customerName || "Unknown Customer"}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {request.customer?.barcode || "-"}
-                        </p>
-                      </td>
-                      <td className="px-4 py-4 text-sm text-slate-700">
-                        {REQUEST_TYPE_LABELS[request.requestType] ||
-                          request.requestType ||
-                          "-"}
-                      </td>
-                      <td className="px-4 py-4 text-sm text-slate-700">
-                        {formatDate(request.requestDate)}
-                      </td>
-                      <td className="px-4 py-4 text-sm text-slate-700">
-                        {MEAL_LABELS[request.meal] || request.meal || "-"}
-                      </td>
-                      <td className="px-4 py-4">
-                        <span
-                          className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${status.className}`}
-                        >
-                          {status.label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedRequest(request);
-                            setRemark(request.adminRemark || "");
-                          }}
-                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                        >
-                          <FaEye />
-                          View
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>      {/* Mobile: 1 request = 1 card */}
-      <div className="space-y-3 md:hidden">
-        {filteredRequests.map((request) => {
-          const status =
-            STATUS_META[request.status] || STATUS_META.PENDING;
-          return (
-            <div
-              key={request._id}
-              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <div className="mb-4 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate font-bold text-slate-800">
-                    {request.customer?.customerName || "Unknown Customer"}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {request.customer?.barcode || "-"}
-                  </p>
-                </div>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${status.className}`}
-                >
-                  {status.label}
-                </span>
-              </div>
-              <div className="space-y-2 rounded-xl bg-slate-50 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="text-xs font-medium text-slate-500">
-                    Request
-                  </span>
-                  <span className="text-right text-sm font-semibold text-slate-800">
-                    {REQUEST_TYPE_LABELS[request.requestType] ||
-                      request.requestType ||
-                      "-"}
-                  </span>
-                </div>
-                <div className="flex items-start justify-between gap-3">
-                  <span className="text-xs font-medium text-slate-500">
-                    Date
-                  </span>
-                  <span className="text-right text-sm font-semibold text-slate-800">
-                    {formatDate(request.requestDate)}
-                  </span>
-                </div>
-                <div className="flex items-start justify-between gap-3">
-                  <span className="text-xs font-medium text-slate-500">
-                    Meal
-                  </span>
-                  <span className="text-right text-sm font-semibold text-slate-800">
-                    {MEAL_LABELS[request.meal] || request.meal || "-"}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedRequest(request);
-                  setRemark(request.adminRemark || "");
-                }}
-                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-              >
-                <FaEye />
-                View Request
-              </button>
-            </div>
-          );
-        })}
+      <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm font-medium sm:grid-cols-2 xl:grid-cols-4 [&_input]:w-full [&_select]:w-full [&_input]:min-w-0 [&_select]:min-w-0 [&_input]:rounded-lg [&_select]:rounded-lg [&_input]:border [&_select]:border [&_input]:border-slate-300 [&_select]:border-slate-300 [&_input]:p-2 [&_select]:p-2">
+        <label>Customer or request<input type="search" placeholder="Name or ID" {...field("search")}/></label>
+        <label>Service date<input type="date" {...field("day")}/></label>
+        <label>Meal<select {...field("meal")}><option value="">All meals</option>{["BREAKFAST","LUNCH","DINNER"].map(k=><option key={k} value={k}>{MEAL_LABELS[k]}</option>)}</select></label>
+        <label>Request type<select {...field("type")}><option value="">All types</option>{Object.entries(REQUEST_TYPE_LABELS).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+      </section>
+      {loading?<p role="status"><FaClock/> Loading requests...</p>:!filteredRequests.length?<p role="status">No matching requests.</p>:null}
+      <div className="grid gap-3 xl:grid-cols-2">
+        {filteredRequests.slice(0,limit).map(r=><article className="flex min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600 shadow-sm" key={r._id}>
+          <header className="flex flex-wrap items-start justify-between gap-2">
+            <div><h2 className="text-base font-bold text-slate-900">{r.customer?.customerName||"Unknown customer"}</h2>
+            {r.customer?.barcode} &middot; {r.planAtRequest?"Plan at request":"Current plan"} {plan(r)}</div>
+            <strong className={"rounded-full px-3 py-1 text-xs "+STATUS_META[r.status]?.className}>{STATUS_META[r.status]?.label||r.status}</strong>
+          </header>
+          <p className="text-xs">{refCode(r)} &middot; {submitted(r)}</p>
+          <div className="rounded-lg bg-slate-50 p-3"><strong className="block text-slate-900">{formatDate(r.requestDate)} &middot; {MEAL_LABELS[r.meal]}</strong>{REQUEST_TYPE_LABELS[r.requestType]}</div>
+          {r.items?.map((item,i)=><div key={i} className="flex justify-between gap-2"><span>{item.name} &times; {item.quantity} {item.unit} @ &#8377;{Number(item.price).toFixed(2)}</span><strong>&#8377;{(item.price*item.quantity).toFixed(2)}</strong></div>)}
+          {r.description&&<p className="line-clamp-2">{r.description}</p>}
+          <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <strong className="text-slate-900">{r.items?.length?<>Requested &#8377;{total(r).toFixed(2)}</>:"No products"}</strong>
+            <button type="button" className="rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white" onClick={()=>{setSelectedRequest(r);setRemark(r.adminRemark||"")}}>View Request</button>
+          </footer>
+        </article>)}
       </div>
-      </>
-        )}
-      </div>
+      {limit<filteredRequests.length&&<button className="rounded-lg bg-white p-3" onClick={()=>setLimit(limit+20)}>Show more requests</button>}
+      </>}
       {selectedRequest && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-label="Modification Request" ref={dialog} className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-800">
                   Modification Request
                 </h2>
                 <p className="text-sm text-slate-500">
-                  {selectedRequest.customer?.customerName || "Customer"}
+                  {refCode(selectedRequest)} &middot; {submitted(selectedRequest)}
                 </p>
               </div>
               <button
@@ -364,7 +238,7 @@ export default function CustomerModificationRequests() {
                 }}
                 className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
               >
-                <FaTimes />
+                <FaTimes /><span className="sr-only">Close</span>
               </button>
             </div>
             <div className="space-y-4 p-5">
@@ -378,7 +252,7 @@ export default function CustomerModificationRequests() {
                 <div className="rounded-lg bg-slate-50 p-3">
                   <p className="text-xs text-slate-500">Barcode</p>
                   <p className="mt-1 font-semibold text-slate-800">
-                    {selectedRequest.customer?.barcode || "-"}
+                    {selectedRequest.customer?.barcode || "-"} &middot; {selectedRequest.planAtRequest?"Plan at request":"Current plan"} {plan(selectedRequest)}
                   </p>
                 </div>
                 <div className="rounded-lg bg-slate-50 p-3">
@@ -439,7 +313,7 @@ export default function CustomerModificationRequests() {
               {item.name || "Menu Item"}
             </div>
             <div className="text-xs text-slate-500">
-              Quantity: {item.quantity}
+              Quantity: {item.quantity} {item.unit}
             </div>
           </div>
           <div className="text-right">
@@ -449,8 +323,8 @@ export default function CustomerModificationRequests() {
                 Number(item.quantity || 0)
               ).toFixed(2)}
             </div>
-            <div className="text-[11px] text-slate-400">
-              ₹{Number(item.price || 0).toFixed(2)} / item
+            <div className="text-xs text-slate-600">
+              ₹{Number(item.price || 0).toFixed(2)} / {item.unit||"item"}
             </div>
           </div>
         </div>
@@ -524,7 +398,7 @@ export default function CustomerModificationRequests() {
                     type="button"
                     onClick={() => handleStatusUpdate("COMPLETED")}
                     disabled={updating}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                    className="inline-flex [&[hidden]]:hidden items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
                   >
                     <FaCheck />
                     Mark Completed

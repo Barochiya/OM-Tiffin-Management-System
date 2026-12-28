@@ -204,6 +204,7 @@ final class Router {
         $this->route('DELETE','/tiffins/:id','admin',fn($p)=>$customers->remove($p['id']));
         $extras=new ApprovedExtras($store,$settings);
         $this->route('GET','/approved-extras','admin',fn($p,$q)=>$extras->listing($q));
+        $this->route('POST','/approved-extras/:id/next-invoice','admin',fn($p,$q,$b,$user)=>$extras->approveNext($p['id'],$b,$user['_id']));
         $this->route('POST','/approved-extras/:id/invoice','admin',fn($p,$q,$b,$user)=>$extras->adjustInvoice($p['id'],$b,$user['_id']));
         $this->route('PUT','/approved-extras/:id','admin',fn($p,$q,$b,$user)=>$extras->correct($p['id'],$b,$user['_id']));
         $this->route('GET','/customer-modification-admin/products','admin',fn()=>$modifications->productList());

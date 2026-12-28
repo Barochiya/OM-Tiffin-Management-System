@@ -843,8 +843,10 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
         if (!extras) return drawTotalRow("Grand Total", formatMoney(bill.totalAmount));
         const previous = Number(bill.previousPendingAmount || 0);
         drawTotalRow("Regular Tiffin Subtotal", paise(Math.round((Number(bill.totalAmount) - previous) * 100) - extras.totalPaise));
-        drawExtras("Approved Extra Tiffins", extras.lines.filter((line) => line.kind === "tiffin"));
-        drawExtras("Approved Extra Items", extras.lines.filter((line) => line.kind !== "tiffin"));
+        drawExtras("Approved Extra Tiffins", extras.lines.filter((line) => !line.lateFrom && line.kind === "tiffin"));
+        drawExtras("Approved Extra Items", extras.lines.filter((line) => !line.lateFrom && line.kind !== "tiffin"));
+        drawExtras("Previous Cycle Extra Adjustment", extras.lines.filter((line) => line.lateFrom)
+          .map((line) => ({ ...line, name: line.name + " (from invoice " + line.lateFrom + ")" })));
         pageBreak(previous ? 124 : 88);
         drawTotalRow("Extra Amount Subtotal", paise(extras.totalPaise), 36);
         if (previous) drawTotalRow("Previous Outstanding", formatMoney(previous), 36);

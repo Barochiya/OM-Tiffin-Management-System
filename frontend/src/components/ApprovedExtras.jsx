@@ -8,13 +8,14 @@ function InvoiceState({ row, onSaved }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const next = row.billing === "closed";
   async function approve(event) {
     event.preventDefault();
     if (busy || reason.trim().length < 5) return;
     setBusy(true);
     setError("");
     try {
-      await api.post(`/approved-extras/${row._id}/invoice`, { version: row.version, expectedPaise: row.adjustment.toPaise, reason: reason.trim() });
+      await api.post(`/approved-extras/${row._id}/${next ? "next-invoice" : "invoice"}`, { version: row.version, expectedPaise: next ? row.totalPaise : row.adjustment.toPaise, reason: reason.trim() });
       onSaved();
     } catch (err) {
       setError(err.response?.data?.message || "Unable to confirm the adjustment. Refresh before trying again.");
@@ -22,14 +23,15 @@ function InvoiceState({ row, onSaved }) {
       setBusy(false);
     }
   }
-  if (row.billing === "closed") return <p className="rounded-lg bg-amber-50 p-3 text-amber-900"><strong>Pending adjustment, not billed.</strong> Invoice {row.invoice} is closed or carried forward. The owner must decide how to resolve this. Do not create another invoice.</p>;
-  if (row.billing !== "adjustment") return <p className="text-xs">{row.billing === "waiting" ? "Will be added when this cycle's bill is first generated." : row.invoice ? `Matches invoice ${row.invoice}` : "Nothing to bill"}</p>;
+  if (row.billing === "review") return <p className="rounded-lg bg-amber-50 p-3 text-amber-900"><strong>Needs review.</strong> Invoice {row.invoice} is closed and already charges an earlier quantity. Nothing is billed automatically, to avoid charging twice.</p>;
+  if (row.billing === "scheduled") return <p className="rounded-lg bg-slate-50 p-3"><strong>Approved for the next invoice.</strong> It will show as Previous Cycle Extra Adjustment on the next regular bill generated for a later cycle. Invoice {row.invoice} stays unchanged. Reason: {row.lateApproval.reason}</p>;
+  if (!next && row.billing !== "adjustment") return <p className="text-xs">{row.billing === "waiting" ? "Will be added when this cycle's bill is first generated." : row.invoice ? `Matches invoice ${row.invoice}` : "Nothing to bill"}</p>;
   return <form onSubmit={approve} className="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-900">
-    <p><strong>Pending adjustment.</strong> Invoice {row.invoice} ({row.adjustment.status}) was finalized without this change. Approving changes its total from {rupees(row.adjustment.fromPaise)} to {rupees(row.adjustment.toPaise)}.</p>
+    {next ? <p><strong>Pending adjustment, not billed.</strong> Invoice {row.invoice} is paid, cancelled or carried forward and stays unchanged. Approving adds {rupees(row.totalPaise)} to the customer&apos;s next regular bill for a later cycle.</p> : <p><strong>Pending adjustment.</strong> Invoice {row.invoice} ({row.adjustment.status}) was finalized without this change. Approving changes its total from {rupees(row.adjustment.fromPaise)} to {rupees(row.adjustment.toPaise)}.</p>}
     {error && <p role="alert" className="text-red-800">{error}</p>}
     <div className="flex flex-wrap gap-2">
       <input className={input + " min-w-0 flex-1 basis-48"} aria-label="Adjustment reason" placeholder="Reason (at least 5 characters)" maxLength={300} required disabled={busy} value={reason} onChange={event => setReason(event.target.value)} />
-      <button disabled={busy || reason.trim().length < 5} className="min-h-11 rounded-lg bg-amber-800 px-4 font-semibold text-white disabled:opacity-60">{busy ? "Saving..." : "Approve invoice adjustment"}</button>
+      <button disabled={busy || reason.trim().length < 5} className="min-h-11 rounded-lg bg-amber-800 px-4 font-semibold text-white disabled:opacity-60">{busy ? "Saving..." : next ? "Approve for next invoice" : "Approve invoice adjustment"}</button>
     </div>
   </form>;
 }

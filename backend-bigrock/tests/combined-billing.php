@@ -33,7 +33,7 @@ $paise=fn($v)=>OMT\Wallet::paise($v);
 $strip=function($v)use(&$strip){if(!is_array($v))return $v;foreach(['_id','createdAt','updatedAt','generatedAt','approvedAt','reversedAt','source','payment','bill','receiptNo','paymentDate','previousPendingBill','carriedForwardTo','event','sequence'] as $k)unset($v[$k]);return array_map($strip,$v);};
 // Payments for extras leave a zero-value wallet entry, so compare the entries that move money.
 $money=fn($s)=>$strip(array_map(fn($c)=>array_values(array_filter($s->data[$c]??[],fn($d)=>$c!=='wallettransactions'||$d['amountPaise']!==0)),['dailyentries','walletaccounts','wallettransactions','tiffins']));
-$regular=fn($s)=>$strip(array_map(function($b){$b=OMT\BillExtras::regular($b);unset($b['approvedExtras']);$b['directPaymentsAppliedPaise']??=0;ksort($b);return $b;},$bills($s)));
+$regular=fn($s)=>$strip(array_map(function($b){$b=OMT\BillExtras::regular($b);unset($b['approvedExtras'],$b['carriedForward']);$b['directPaymentsAppliedPaise']??=0;ksort($b);return $b;},$bills($s)));
 $same=function($a,$b,string $step)use($money,$regular,$strip){
     if(json_encode($money($a))!==json_encode($money($b)))throw new RuntimeException("$step: wallet, advance or entries differ");
     // Whole rupees may be int or float, so compare values.
@@ -106,7 +106,7 @@ foreach([false,true] as $wallet){
     $same($a,$z,'carry');[$one,$two]=$bills($a);
     check(!empty($one['carriedForward'])&&$paise($two['previousPendingAmount'])===19000+22565&&$paise($two['totalAmount'])===38000+22565&&$two['approvedExtras']['carriedPaise']===22565);$valid($a);
     foreach([$ab,$zb] as $b)$b->generate(['customer'=>$id]+$c2);$same($a,$z,'carry regenerate');check($bills($a)[1]['totalAmount']===$two['totalAmount']);
-    // The closed invoice keeps its extras, and its ledger row cannot be corrected or billed late.
+    // The closed invoice keeps its extras, and a request it already charges cannot be corrected.
     $before=$one['approvedExtras'];$late=$extra($a,$id,$ym.'-06',1,0);$ab->generate(['customer'=>$id]+$c1);check($bills($a)[0]['approvedExtras']===$before);
     $ledger=new OMT\ApprovedExtras($a,[]);$row=array_values(array_filter($a->data['approvedextras'],fn($r)=>$r['day']===$ym.'-05'))[0];
     denied(fn()=>$ledger->correct($row['_id'],['version'=>1,'reason'=>'Too late now','quantities'=>['a'=>1]],'admin'),409);
@@ -125,7 +125,7 @@ $pa=(new OMT\Wallet($a))->preview($id);$pz=(new OMT\Wallet($z))->preview($id);un
 // Generating again never changes a finalized invoice's extras. Late or corrected extras need their own approval.
 $row=fn($s,$i=0)=>array_values($s->data['approvedextras'])[$i];$view=fn($s,$i=0)=>(new OMT\ApprovedExtras($s,[]))->listing($c1)[1]['data']['rows'][$i];
 $ok=fn($s,$i=0)=>['version'=>$row($s,$i)['version'],'expectedPaise'=>$view($s,$i)['adjustment']['toPaise'],'reason'=>'Approved by owner'];
-foreach([[false,0],[false,500],[true,0],[true,500]] as [$wallet,$advance])foreach([false,true] as $paid){
+foreach([[false,0],[false,100],[true,0],[true,100]] as [$wallet,$advance]){$paid=false;
     [$a,$ab,$id]=$setup(false,$wallet,$advance);[$z,$zb]=$setup(false,$wallet,$advance);
     foreach([[$a,$ab],[$z,$zb]] as [$s,$b]){$b->generate(['customer'=>$id]+$c1);$due=$bills($s)[0]['pendingAmount'];if($paid&&$due>0)$b->addPayment(['customer'=>$id,'bill'=>$bills($s)[0]['_id'],'amount'=>$due,'paymentMethod'=>'Cash']);}
     $late=$extra($a,$id,$ym.'-06',2,3);$other=$extra($a,$id,$ym.'-07',1,0);$before=$bills($a)[0];
@@ -158,6 +158,48 @@ $try=['version'=>1,'expectedPaise'=>29000,'reason'=>'Approved by owner'];denied(
 $s->data['approvedextras']=[];$b->generate(['customer'=>$id]+$c1);$b->cancel($bills($s)[0]['_id'],['reason'=>'Synthetic cancel'],'admin');$late=$extra($s,$id,$ym.'-06',1,0);
 $frozen=$s->data;check($view($s)['billing']==='closed');denied(fn()=>$ledger->adjustInvoice($late,$try,'admin'),409);check($s->data===$frozen);
 
+// Extras of a paid, cancelled or carried-forward invoice go to the next regular invoice once, after approval.
+$fix=fn($s,$i=0)=>['version'=>$row($s,$i)['version'],'expectedPaise'=>$row($s,$i)['totalPaise'],'reason'=>'Late approval'];
+$c3=(function()use($first){$n=$first->modify('+1 month');return ['month'=>(int)$n->format('n'),'year'=>(int)$n->format('Y'),'cycle'=>'1'];})();
+foreach([[false,0],[false,500],[true,0],[true,500]] as [$wallet,$advance])foreach(['paid','cancelled','carried'] as $how){
+    if($how==='cancelled'&&!$wallet)continue;
+    [$a,$ab,$id]=$setup(false,$wallet,$advance);[$z,$zb]=$setup(false,$wallet,$advance);
+    foreach([[$a,$ab],[$z,$zb]] as [$s,$b]){
+        $b->saveDaily(['customer'=>$id,'date'=>sprintf('%04d-%02d-01',$c3['year'],$c3['month']),'lunchQty'=>1]);
+        $b->generate(['customer'=>$id]+$c1);$one=$bills($s)[0];
+        if($how==='paid'&&$one['pendingAmount']>0)$b->addPayment(['customer'=>$id,'bill'=>$one['_id'],'amount'=>$one['pendingAmount'],'paymentMethod'=>'Cash']);
+        if($how==='cancelled')$b->cancel($one['_id'],['reason'=>'Synthetic cancel'],'admin');
+        if($how==='carried'&&$advance===0)$b->generate(['customer'=>$id]+$c2);
+    }
+    if($how==='carried'&&$advance)continue;
+    $target=$how==='carried'?$c3:$c2;$late=$extra($a,$id,$ym.'-06',2,3);$ledger=new OMT\ApprovedExtras($a,[]);$frozen=$a->data;
+    check($view($a)['billing']==='closed');denied(fn()=>$ledger->adjustInvoice($late,$fix($a),'admin'),409);
+    foreach([['reason'=>'no'],['version'=>9],['expectedPaise'=>1]] as $bad)denied(fn()=>$ledger->approveNext($late,$bad+$fix($a),'admin'),isset($bad['reason'])?400:409);
+    check($a->data===$frozen);
+    // Quantity can still be corrected, which cancels an earlier approval.
+    $ledger->approveNext($late,$fix($a),'admin');$ledger->correct($late,['version'=>1,'reason'=>'Three delivered','quantities'=>['b'=>4]],'admin');check($view($a)['billing']==='closed');
+    $ledger->correct($late,['version'=>2,'reason'=>'Checked again','quantities'=>['b'=>3]],'admin');$ledger->approveNext($late,$fix($a),'admin');
+    denied(fn()=>$ledger->approveNext($late,$fix($a),'admin'),409);check($view($a)['billing']==='scheduled'&&$a->data['bills']===$frozen['bills']);$before=$bills($a);
+    foreach([$ab,$zb] as $b)foreach([1,2] as $twice)$b->generate(['customer'=>$id]+$target);
+    $same($a,$z,"late $how");$valid($a);$new=$bills($a)[count($before)];$line=$new['approvedExtras']['lines'];
+    check(count($bills($a))===count($bills($z))&&array_unique(array_column($line,'lateFrom'))===[$before[0]['invoiceNo']]&&array_unique(array_column($line,'day'))===[$ym.'-06']&&array_unique(array_column($line,'source'))===[$late]);
+    check([$new['approvedExtras']['latePaise'],$new['approvedExtras']['totalPaise'],$new['approvedExtras']['tiffinPaise'],$line[0]['ratePaise']]===[22565,22565,0,10000]);
+    check($paise($new['totalAmount'])===$paise($bills($z)[count($before)]['totalAmount'])+22565&&$view($a)['billing']==='current'&&$view($a)['invoice']===$new['invoiceNo']);
+    $x=$bills($a)[0];foreach(['carriedForward','carriedForwardTo','updatedAt'] as $k)unset($x[$k],$before[0][$k]);check($x===$before[0]);
+    // It never appears again on a later invoice, only inside the carried balance if it stays unpaid.
+    if($how!=='carried'){foreach([$ab,$zb] as $b)$b->generate(['customer'=>$id]+$c3);$last=$bills($a)[count($bills($a))-1];
+        check(!isset($last['approvedExtras']['latePaise'])&&$last['approvedExtras']['totalPaise']===0&&$last['approvedExtras']['carriedPaise']===22565);$same($a,$z,'late carry');$valid($a);}
+    $last=$bills($a)[count($bills($a))-1];$ab->addPayment(['customer'=>$id,'bill'=>$last['_id'],'amount'=>$last['pendingAmount'],'paymentMethod'=>'Cash']);check($bills($a)[count($bills($a))-1]['status']==='Paid');$valid($a);
+}
+// A late charge alone never opens an invoice, and an earlier cycle never takes it.
+[$s,$b,$id]=$setup(false,false,500);$b->generate(['customer'=>$id]+$c1);$late=$extra($s,$id,$ym.'-06',1,0);$ledger=new OMT\ApprovedExtras($s,[]);$ledger->approveNext($late,$fix($s),'admin');
+$s->data['dailyentries']=[];denied(fn()=>$b->generate(['customer'=>$id]+$c2),400);check(count($bills($s))===1);
+$start=$first->modify('-1 month');check(OMT\BillExtras::snapshot($s,$id,(new OMT\ReadModels($s))->period(['month'=>$start->format('n'),'year'=>$start->format('Y'),'cycle'=>'2']),0)===null);
+// A quantity changed after its invoice closed is flagged, never charged again.
+[$s,$b,$id]=$setup(true,false,0);$b->generate(['customer'=>$id]+$c1);$ledger=new OMT\ApprovedExtras($s,[]);$ledger->correct($row($s)['_id'],['version'=>1,'reason'=>'Extra one','quantities'=>['a'=>3]],'admin');
+$b->addPayment(['customer'=>$id,'bill'=>$bills($s)[0]['_id'],'amount'=>$bills($s)[0]['pendingAmount'],'paymentMethod'=>'Cash']);
+check($view($s)['billing']==='review');denied(fn()=>$ledger->approveNext($row($s)['_id'],$fix($s),'admin'),409);$b->generate(['customer'=>$id]+$c2);check(!isset($bills($s)[1]['approvedExtras']));
+
 // With posting off, admin and customer can still open, pay and list an existing combined invoice.
 [$s,$b,$id]=$setup(true,false,0);$b->generate(['customer'=>$id]+$c1);$bill=$bills($s)[0];
 $settings=['JWT_SECRET'=>'synthetic-test-key','CUSTOMER_JWT_SECRET'=>'synthetic-test-customer','migration'=>['writesEnabled'=>true]];$r=new OMT\Router($s,$settings);
@@ -165,7 +207,7 @@ $admin=OMT\signToken(['id'=>$s->put('admins',['name'=>'Fixture'],true)['_id']],$
 $user=OMT\signToken(['id'=>$s->put('customeraccounts',['customer'=>$id,'loginEnabled'=>true,'isFirstLogin'=>false],true)['_id'],'type'=>'customer'],$settings['CUSTOMER_JWT_SECRET'],3600);
 check($r->dispatch('GET','/api/bills/'.$bill['_id'],[],[],$admin)[1]['data']['approvedExtras']['totalPaise']===22565);
 check($r->dispatch('GET','/api/approved-extras',$c1,[],$admin)[1]['data']['enabled']===false);
-denied(fn()=>$r->dispatch('POST','/api/approved-extras/'.$row($s)['_id'].'/invoice',[],$try,$user),401);
+foreach(['invoice','next-invoice'] as $end)denied(fn()=>$r->dispatch('POST','/api/approved-extras/'.$row($s)['_id'].'/'.$end,[],$try,$user),401);
 $b->addPayment(['customer'=>$id,'bill'=>$bill['_id'],'amount'=>415.65,'paymentMethod'=>'Cash']);check($bills($s)[0]['status']==='Paid');
 
 // Mark paid, cancellation, and a cancelled invoice.
@@ -188,4 +230,4 @@ $run=function(bool $with)use($setup,$c1){[$s,$b,$id]=$setup($with,false,0);$b->g
 $w=$run(true);$n=$run(false);
 check($w['approvedExtrasPaise']===22565&&$w['businessRevenuePaise']-$n['businessRevenuePaise']===22565&&$w['liveRevenuePaise']===$n['liveRevenuePaise']);
 check($w['unbilledRevenuePaise']===$n['unbilledRevenuePaise']&&$w['outstandingPaise']-$n['outstandingPaise']===22565);
-echo "PASS combined billing: one invoice, regular amounts and wallets match an identical customer without extras, exact cycles, payments, reversals, carry-forward, approved adjustments, corrections, posting off, cancellation, saved invoices and finance.\n";
+echo "PASS combined billing: one invoice, regular amounts and wallets match an identical customer without extras, exact cycles, payments, reversals, carry-forward, approved adjustments, late extras on the next invoice, corrections, posting off, cancellation, saved invoices and finance.\n";

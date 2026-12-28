@@ -64,10 +64,10 @@ final class ApprovedExtras {
             $doc['corrections'][]=['changes'=>$changes,'beforePaise'=>$before,'afterPaise'=>$doc['totalPaise'],'reason'=>$reason,'by'=>$actor,'at'=>gmdate(DATE_ATOM)];
             $doc['version']++;
             $doc=$this->store->put(self::COLLECTION,$doc);
-            if($bill=$this->bill($doc)){
-                // Only checks that the invoice could take it. Changing the invoice needs its own approval.
-                BillExtras::adjust($bill,$doc);
-            }
+            // Only checks that the invoice could take it. Changing the invoice needs its own approval.
+            // Extras that no invoice charges yet can still be corrected before they are approved for the next one.
+            $bills=$this->bills($doc['customer']);
+            if(in_array(BillExtras::state($doc,$bills),['adjustment','review'],true))BillExtras::adjust(BillExtras::invoice($doc,$bills),$doc);
             return success($doc,'Extras corrected.');
         });
     }
@@ -77,8 +77,8 @@ final class ApprovedExtras {
         if(mb_strlen($reason)<5||mb_strlen($reason)>300)throw new HttpError(400,'Enter an approval reason of 5 to 300 characters.');
         return $this->store->transaction(function()use($id,$body,$reason,$actor){
             $doc=$this->store->get(self::COLLECTION,$id)??throw new HttpError(404,'Approved extras not found.');
-            $bill=$this->bill($doc);
-            if($this->billing($doc,$bill)!=='adjustment')throw new HttpError(409,'No invoice adjustment is waiting for these extras. Refresh first.');
+            $bills=$this->bills($doc['customer']);$bill=BillExtras::invoice($doc,$bills);
+            if(BillExtras::state($doc,$bills)!=='adjustment')throw new HttpError(409,'No invoice adjustment is waiting for these extras. Refresh first.');
             $before=Wallet::paise($bill['totalAmount']);$bill=BillExtras::adjust($bill,$doc);$after=Wallet::paise($bill['totalAmount']);
             if($doc['version']!==($body['version']??null)||$after!==($body['expectedPaise']??null))throw new HttpError(409,'The invoice or extras changed. Refresh before approving.');
             $bill['extraAdjustments'][]=['request'=>$id,'version'=>$doc['version'],'beforePaise'=>$before,'afterPaise'=>$after,'reason'=>$reason,'by'=>$actor,'at'=>gmdate(DATE_ATOM)];
@@ -86,17 +86,19 @@ final class ApprovedExtras {
             return success(['invoice'=>$bill['invoiceNo'],'totalPaise'=>$after,'status'=>$bill['status']],'Invoice adjusted.');
         });
     }
-    /** current: nothing to do. waiting: no invoice yet. adjustment: needs approval. closed: cannot be added to its invoice. */
-    private function billing(array $doc,?array $bill):string {
-        $billed=array_column($bill['approvedExtras']['lines']??[],'version','source')[$doc['_id']]??null;
-        if($billed===$doc['version']||($billed===null&&!$doc['totalPaise']))return 'current';
-        if(!$bill||$doc['day']>(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d'))return 'waiting';
-        return ($bill['status']??'')==='Cancelled'||!empty($bill['carriedForward'])?'closed':'adjustment';
+    /** An admin approves charging extras of a closed invoice on the next regular invoice. No invoice changes here. */
+    public function approveNext(string $id,array $body,string $actor):array {
+        $reason=is_string($body['reason']??null)?trim($body['reason']):'';
+        if(mb_strlen($reason)<5||mb_strlen($reason)>300)throw new HttpError(400,'Enter an approval reason of 5 to 300 characters.');
+        return $this->store->transaction(function()use($id,$body,$reason,$actor){
+            $doc=$this->store->get(self::COLLECTION,$id)??throw new HttpError(404,'Approved extras not found.');$bills=$this->bills($doc['customer']);
+            if(BillExtras::state($doc,$bills)!=='closed')throw new HttpError(409,'These extras are not waiting for the next invoice. Refresh first.');
+            if($doc['version']!==($body['version']??null)||$doc['totalPaise']!==($body['expectedPaise']??null))throw new HttpError(409,'The extras changed. Refresh before approving.');
+            $doc['lateApproval']=['version'=>$doc['version'],'invoice'=>BillExtras::invoice($doc,$bills)['invoiceNo'],'amountPaise'=>$doc['totalPaise'],'reason'=>$reason,'by'=>$actor,'at'=>gmdate(DATE_ATOM)];
+            return success($this->store->put(self::COLLECTION,$doc),'Approved for the next invoice.');
+        });
     }
-    private function bill(array $doc):?array {
-        [$year,$month,$day]=array_map('intval',explode('-',$doc['day']));
-        return $this->store->first('bills',fn($b)=>$b['customer']===$doc['customer']&&(int)($b['year']??0)===$year&&(int)($b['month']??0)===$month&&(string)($b['cycle']??'')===($day<=15?'1':'2'));
-    }
+    private function bills(string $customer):array {return $this->store->find('bills',fn($b)=>$b['customer']===$customer);}
     /** Service-day revenue, billed or not, as regular meals are reported. Payments are counted by the regular bill. */
     public static function addToDays(Store $store,array &$days):void {
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
@@ -109,9 +111,10 @@ final class ApprovedExtras {
         $rows=$this->store->find(self::COLLECTION,fn($d)=>$d['day']>=$start&&$d['day']<$end);
         $people=$rows?array_column($this->store->all('tiffins'),null,'_id'):[];
         $rows=array_map(fn($d)=>[...$d,'customer'=>only($people[$d['customer']]??['_id'=>$d['customer']],['customerName','barcode'])],sorted($rows,['day'=>1,'createdAt'=>1]));
-        $rows=array_map(function($row){
-            $bill=$this->bill(['customer'=>$row['customer']['_id']]+$row);
-            $state=$this->billing($row,$bill);$row+=['invoice'=>$bill['invoiceNo']??null,'billing'=>$state];
+        $bills=[];if($rows)foreach($this->store->all('bills') as $b)$bills[$b['customer']][]=$b;
+        $rows=array_map(function($row)use($bills){
+            $mine=$bills[$row['customer']['_id']]??[];$bill=BillExtras::invoice($row,$mine);
+            $state=BillExtras::state($row,$mine);$row+=['invoice'=>$bill['invoiceNo']??null,'billing'=>$state];
             if($state==='adjustment')$row['adjustment']=['status'=>$bill['status'],'fromPaise'=>Wallet::paise($bill['totalAmount']),'toPaise'=>Wallet::paise(BillExtras::adjust($bill,$row)['totalAmount'])];
             return $row;
         },$rows);

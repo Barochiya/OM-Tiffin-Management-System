@@ -150,6 +150,18 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       {title:'Template',width:215,get:r=>r.template==='Unavailable'?'Not available':r.template},{title:'Meta category',width:120,get:r=>r.category==='Unavailable'?'Not reported':r.category},
       ...[['Messages','count'],['Delivered','delivered'],['Failed','failed']].map(([title,key])=>({title,width:60,align:'right',get:r=>r[key]})),
     ],Object.values(usage).sort((a,b)=>b.count-a.count),report.messaging.lines?.length?'Verified Meta charges are listed under Business expenses.':'Actual charge unavailable / Pending verification.');
+    const meta=report.messaging?.meta,costs=meta?.templates;
+    const cost=v=>v==null||costs.currency!=='INR'?'N/A':(v/1e6).toFixed(2);
+    if(costs?.rows?.length)table('Meta template costs','Approximate figures reported by Meta for '+costs.days+' of '+meta.of+' days, in INR.',[
+      {title:'Template',width:195,get:r=>r.name},{title:'Category',width:85,get:r=>r.category},{title:'Language',width:55,get:r=>r.language||'N/A'},
+      {title:'Delivered',width:60,align:'right',get:r=>r.delivered??'N/A'},{title:'Cost',width:60,align:'right',get:r=>cost(r.costMicro)},
+      {title:'Per delivered',width:60,align:'right',get:r=>cost(r.costMicro!=null&&r.delivered>0?r.costMicro/r.delivered:null)}
+    ],costs.rows,'Not included in expenses.');
+    if(report.messaging?.bills?.length)table('Meta invoices and payments','Cash counted on the payment date. Service periods are not stated on these documents.',[
+      {title:'Date',width:65,get:r=>r.sourceDate},{title:'Invoice / transaction',width:180,get:r=>(r.reference||'No invoice ID')+' / '+r.transaction},
+      ...[['Subtotal','subtotalPaise'],['IGST','taxPaise'],['Paid','totalPaise']].map(([title,key])=>({title,width:60,align:'right',get:r=>r[key]==null?'N/A':(r[key]/100).toFixed(2)})),
+      {title:'Expense status',width:90,get:r=>({allocated:'In expenses','period-pending':'Period pending','purpose-pending':'Purpose pending'})[r.status]}
+    ],report.messaging.bills,'Pending amounts are not in operating expenses.');
     const allocated=report.expenses?.flatMap(r=>Object.entries(r.allocations||{}).map(([day,amount])=>({day,amount,source:r._id,basis:r.provisional?'Estimate':'Actual'})))||[];
     if(allocated.length)table('Fixed costs','Selected days only. Source payments retain their actual dates.',[
       {title:'Source',width:200,get:r=>r.source},{title:'Day',width:100,get:r=>r.day},{title:'Basis',width:100,get:r=>r.basis},metric('Expense','amount',115)

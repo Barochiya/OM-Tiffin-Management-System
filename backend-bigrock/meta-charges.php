@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/meta-insights.php';
 
 /** Append-only, operator-reconciled statements. Never use delivery status for pricing. */
 final class MetaCharges {
@@ -10,6 +11,10 @@ final class MetaCharges {
     const MESSAGES='metamessages';
     const VOLUMES='metavolumes';
     const SYNC='metasyncstate';
+    const BILLS='metabills';
+    const ACCOUNT='1377779504456450';
+    /** Earliest day the owner approved for Meta history. */
+    const HISTORY='2026-08-01';
     private const SYNC_ID='6d6574612d766f6c756d6531';
     public function __construct(private Store $store) {}
 
@@ -43,8 +48,8 @@ final class MetaCharges {
     }
 
     /**
-     * Copies Meta's message volumes, read-only, at most every six hours. Meta calls its API costs approximate and its
-     * invoice the source of truth, so costs are not requested and nothing here ever reaches an expense.
+     * Copies Meta's message volumes and approximate costs, read-only, at most every six hours. Meta's invoice is the
+     * source of truth, so nothing here ever reaches an expense. Older days are filled 30 at a time.
      */
     public function sync(callable $fetch,\DateTimeImmutable $now):string {
         $zone=new \DateTimeZone('Asia/Kolkata');$now=$now->setTimezone($zone);
@@ -59,25 +64,40 @@ final class MetaCharges {
         // Recent days are read again because Meta can still update them. The first run covers 30 days.
         $last=isset($claimed['through'])?(new \DateTimeImmutable($claimed['through'],$zone))->modify('-2 days'):$now->modify('-29 days');
         $start=max($last->setTime(0,0),$now->modify('-29 days')->setTime(0,0));
-        try{$data=$fetch($start->getTimestamp(),$now->getTimestamp());$days=self::volumes($data,$start,$now);}
-        catch(\Throwable){$days=null;}
-        return $this->store->transaction(function()use($claimed,$days,$now){
+        try{
+            $data=$fetch($start->getTimestamp(),$now->getTimestamp(),true);$cost=$data!==null;
+            // Counts keep working if Meta refuses the cost figure.
+            $data??=$fetch($start->getTimestamp(),$now->getTimestamp(),false);
+            $days=self::volumes($data,$start,$now,$cost);
+        }catch(\Throwable){$days=null;}
+        $older=[];$more=false;
+        if ($days!==null&&$cost) {
+            $known=[];
+            foreach ($this->store->all(self::VOLUMES) as $row) if (!array_filter($row['rows'],fn($r)=>!array_key_exists('costMicro',$r))) $known[$row['day']]=true;
+            $gaps=[];
+            for ($d=$start->modify('-1 day');$d->format('Y-m-d')>=self::HISTORY&&$d>$now->modify('-360 days');$d=$d->modify('-1 day')) if (!isset($known[$d->format('Y-m-d')])) $gaps[]=$d;
+            if ($gaps) {
+                $from=max($gaps[0]->modify('-29 days'),end($gaps));$to=$gaps[0]->modify('+1 day')->modify('-1 second');
+                try{$older=self::volumes($fetch($from->getTimestamp(),$to->getTimestamp()+1,true),$from,$to,true);$more=end($gaps)<$from;}catch(\Throwable){$older=null;}
+            }
+        }
+        return $this->store->transaction(function()use($claimed,$days,$older,$more,$now){
             $state=$this->store->get(self::SYNC,self::SYNC_ID);
             if (($state['attemptAt']??null)!==$claimed['attemptAt']) return 'superseded';
             if ($days===null) {
                 $this->store->put(self::SYNC,[...$state,'error'=>'Meta message volumes could not be read. The next attempt is automatic.']);
                 return 'failed';
             }
-            foreach ($days as $day=>$rows) {
+            foreach ($days+($older??[]) as $day=>$rows) {
                 $id=substr(hash('sha256','meta-volume:'.$day),0,24);$old=$this->store->get(self::VOLUMES,$id);
                 $this->store->put(self::VOLUMES,['_id'=>$id,'day'=>$day,'rows'=>$rows,'syncedAt'=>$now->format(DATE_ATOM)],$old===null);
             }
-            $this->store->put(self::SYNC,[...$state,'error'=>null,'successAt'=>$now->format(DATE_ATOM),'through'=>$now->format('Y-m-d'),'nextAt'=>$now->getTimestamp()+21600]);
+            $this->store->put(self::SYNC,[...$state,'error'=>$older===null?'Older Meta figures could not be read. The next attempt is automatic.':null,'successAt'=>$now->format(DATE_ATOM),'through'=>$now->format('Y-m-d'),'nextAt'=>$now->getTimestamp()+($more?900:21600)]);
             return 'synced';
         });
     }
     /** Half-hour buckets fit exactly into IST days. One unexpected value rejects the whole answer. */
-    private static function volumes(mixed $data,\DateTimeImmutable $start,\DateTimeImmutable $now):array {
+    private static function volumes(mixed $data,\DateTimeImmutable $start,\DateTimeImmutable $now,bool $cost):array {
         $sets=$data['pricing_analytics']['data']??null;
         if (!is_array($sets)||isset($data['pricing_analytics']['paging']['next'])) throw new \RuntimeException('Unexpected answer');
         $days=[];
@@ -89,13 +109,98 @@ final class MetaCharges {
             if (!isset($days[$day])) continue;
             $billing=self::pricing(['type'=>$type])['billing']??'unknown';$category=self::category($category);
             $days[$day][$category.'|'.$billing]??=['category'=>$category,'billing'=>$billing,'count'=>0];
-            $days[$day][$category.'|'.$billing]['count']+=$p['volume'];
+            $part=&$days[$day][$category.'|'.$billing];
+            $part['count']+=$p['volume'];
+            if ($cost) {
+                // Meta may leave the cost out of a free row. A billable row without one stays unknown.
+                $value=MetaInsights::micro($p['cost']??null)??($billing==='free'||$p['volume']===0?0:null);
+                $part['costMicro']=$value===null||array_key_exists('costMicro',$part)&&$part['costMicro']===null?null:($part['costMicro']??0)+$value;
+            }
+            unset($part);
         }
         return array_map('array_values',$days);
     }
 
+    /** One paid Meta document. Cash is counted on the payment date. The expense waits until its service period is known. */
+    private static function bill(array $input,string $account,string $today):array {
+        $row=['transaction'=>$input['transaction']??null,'reference'=>$input['reference']??null,'sourceDate'=>$input['sourceDate']??null,'currency'=>$input['currency']??null,
+            'subtotalPaise'=>$input['subtotalPaise']??null,'taxPaise'=>$input['taxPaise']??null,'totalPaise'=>$input['totalPaise']??null,'evidenceHash'=>$input['sha256']??null,'accountHash'=>hash('sha256',$account)];
+        $amount=fn($v)=>is_int($v)&&$v>=0&&$v<=1000000000;
+        self::requireValid(($input['account']??null)===$account&&($input['verifiedFinal']??false)===true&&($input['checkedForDuplicates']??false)===true
+            &&is_string($row['transaction'])&&preg_match('/^\d{10,25}-\d{10,25}$/D',$row['transaction'])===1
+            &&($row['reference']===null||is_string($row['reference'])&&preg_match('/^[A-Z0-9][A-Z0-9_-]{3,90}$/D',$row['reference'])===1)
+            &&is_string($row['sourceDate'])&&self::date($row['sourceDate'])&&$row['sourceDate']>=self::HISTORY&&$row['sourceDate']<=$today
+            &&$row['currency']==='INR'&&$amount($row['taxPaise'])&&$amount($row['totalPaise'])&&$row['totalPaise']>0
+            &&is_string($row['evidenceHash'])&&preg_match('/^[a-f0-9]{64}$/D',$row['evidenceHash'])===1
+            &&($row['reference']===null?$row['subtotalPaise']===null:$amount($row['subtotalPaise'])&&$row['subtotalPaise']+$row['taxPaise']===$row['totalPaise']));
+        return ['_id'=>substr(hash('sha256','meta-bill:'.$row['transaction']),0,24),'kind'=>'bill',...$row,'status'=>$row['reference']===null?'purpose-pending':'period-pending'];
+    }
+    /** Null when new, false when already recorded, otherwise the reason to hold it. */
+    private function billState(array $row):string|false|null {
+        foreach ($this->store->all(self::BILLS) as $old) if ($old['kind']==='bill') {
+            if ($old['_id']===$row['_id']) return array_diff_key($old,array_flip(['__v','createdAt','updatedAt','recordedAt']))==$row?false:'This transaction is already recorded with different details.';
+            if ($row['reference']!==null&&$old['reference']===$row['reference']||$old['evidenceHash']===$row['evidenceHash']) return 'The same invoice or PDF is recorded under another transaction.';
+        }
+        foreach ($this->store->all(self::TABLE) as $old) {
+            if ($row['reference']!==null&&($old['against']??null)===$row['reference']) return 'A payment for this invoice is already recorded.';
+            if ($row['reference']!==null&&$old['reference']===$row['reference']&&$old['totalPaise']!==$row['totalPaise']||$old['reference']===$row['transaction']) return 'A statement with this reference is already recorded.';
+        }
+        foreach ($this->store->all('businessexpenses') as $old) {
+            if (($old['status']??'')==='cancelled') continue;
+            $text=implode(' ',array_filter(only($old,['title','category','subcategory','supplier','reference','notes','description']),'is_string'));
+            $gap=abs(strtotime($old['date']??'1970-01-01')-strtotime($row['sourceDate']))/86400;
+            $named=preg_match('/whats.?app|facebook|\bmeta\b/i',$text)===1;$ids=array_filter([$row['reference'],$row['transaction']]);
+            foreach ($ids as $id) if (stripos($text,$id)!==false) return 'Daily Expenses already has an entry with this reference, dated '.($old['date']??'unknown').'.';
+            if ($named&&$gap<=20) return 'Daily Expenses already has a Meta or WhatsApp entry dated '.$old['date'].'. Check it first.';
+            if ($gap<=7&&in_array($old['amountPaise']??null,array_filter([$row['totalPaise'],$row['subtotalPaise']]),true)) return 'Daily Expenses already has the same amount dated '.$old['date'].'. Check it first.';
+        }
+        return null;
+    }
+    /** Approved historical documents. A dry run reads only. Held rows are never written. */
+    public function importBills(array $input,string $account,bool $apply):array {
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        $rows=array_map(fn($b)=>self::bill($b+['account'=>$input['account']??null],$account,$today),$input['bills']??[]);
+        self::requireValid($rows!==[]&&count(array_unique(array_column($rows,'_id')))===count($rows)&&count(array_unique(array_column($rows,'evidenceHash')))===count($rows));
+        $balance=$input['balance']??null;
+        if ($balance!==null) self::requireValid(is_int($balance['paise']??null)&&$balance['paise']>=0&&self::date($balance['asOf']??'')&&$balance['asOf']<=$today);
+        $run=function()use($rows,$balance,$apply){
+            $out=['rows'=>[],'new'=>0,'same'=>0,'held'=>0,'cashPaise'=>0,'applied'=>$apply];
+            foreach ($rows as $row) {
+                $state=$this->billState($row);
+                $key=$state===null?'new':($state===false?'same':'held');$out[$key]++;
+                $out['rows'][]=$row+['result'=>['new'=>'NEW','same'=>'DUPLICATE, SKIPPED','held'=>'HELD'][$key],'reason'=>$state?:null];
+                if ($key!=='new') continue;
+                $out['cashPaise']+=$row['totalPaise'];
+                if ($apply) $this->store->put(self::BILLS,$row+['recordedAt'=>gmdate(DATE_ATOM)],true);
+            }
+            if ($apply&&$balance!==null) {
+                $id=substr(hash('sha256','meta-balance:'.$balance['asOf']),0,24);
+                if (!$this->store->get(self::BILLS,$id)) $this->store->put(self::BILLS,['_id'=>$id,'kind'=>'balance','asOf'=>$balance['asOf'],'paise'=>$balance['paise'],'recordedAt'=>gmdate(DATE_ATOM)],true);
+            }
+            return $out;
+        };
+        if (!$apply) return $run();
+        return $this->store->transaction(function()use($run){$this->store->prepareCollections([self::BILLS]);return $run();});
+    }
+    private function recordBill(array $body,string $account,string $actor):array {
+        if (!is_string($body['content']??null)||($file=ExpenseReceipts::verify($body['content']))['mime']!=='application/pdf') throw new HttpError(400,'Attach the original Meta PDF.');
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        $row=self::bill(['account'=>$account,'sha256'=>$file['sha256']]+$body,$account,$today);
+        return $this->store->transaction(function()use($row,$body,$actor){
+            $state=$this->billState($row);
+            if ($state) throw new HttpError(409,$state);
+            if ($state===null) {
+                $this->store->prepareCollections([self::BILLS,'metaevidence']);
+                $this->store->put(self::BILLS,$row+['recordedAt'=>gmdate(DATE_ATOM)],true);
+                $this->store->put('metaevidence',['reference'=>$row['reference']??$row['transaction'],'sha256'=>$row['evidenceHash'],'content'=>$body['content'],'actor'=>$actor,'at'=>gmdate(DATE_ATOM)],true);
+            }
+            return success(['posted'=>$state===null],$state===null?'Meta payment recorded. Its expense period is pending.':'This payment was already recorded.');
+        });
+    }
+
     /** Admin entry of one final invoice or settlement. The same checks as the operator command apply. */
     public function record(array $body,array $settings,string $actor):array {
+        if (($body['kind']??null)==='bill') return $this->recordBill($body,$settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??self::ACCOUNT,$actor);
         $scope=$settings['metaBilling']??[];
         if (($scope['enabled']??false)!==true||!is_string($scope['account']??null)||!is_string($scope['activation']??null))
             throw new HttpError(503,'Statement entry is not activated. The owner must first confirm the Meta billing account and the first date to cover.');
@@ -212,6 +317,11 @@ final class MetaCharges {
                         throw new HttpError(409,'Check existing messaging expense first.');
                 }
             }
+            // A paid Meta document already counted its cash. A later statement may only add its period, for the same total.
+            foreach ($this->store->all(self::BILLS) as $bill) if ($bill['kind']==='bill'&&$bill['reference']!==null) {
+                if ($kind==='payment'&&$bill['reference']===($row['against']??null)) throw new HttpError(409,'This payment is already recorded.');
+                if ($kind==='invoice'&&$bill['reference']===$row['reference']&&$bill['totalPaise']!==$amount) throw new HttpError(409,'The total differs from the recorded Meta payment.');
+            }
             if ($kind!=='invoice') {
                 self::requireValid($invoice!==null && $row['sourceDate']>=$invoice['sourceDate']);
                 self::requireValid(match($kind){
@@ -272,17 +382,39 @@ final class MetaCharges {
                 else $data['monthlyAdjustments'][]=$row;
             }
         }
+        $allocated=array_column(array_filter($entries,fn($e)=>$e['kind']==='invoice'),'reference','reference');
+        foreach ($this->store->all(self::BILLS) as $bill) {
+            if ($bill['kind']==='balance') {
+                if ($bill['asOf']<=array_key_last($days)&&$bill['asOf']>($info['balance']['asOf']??'')) $info['balance']=['asOf'=>$bill['asOf'],'paise'=>$bill['paise']];
+                continue;
+            }
+            if (!isset($days[$bill['sourceDate']])||!$matches($base)) continue;
+            $days[$bill['sourceDate']]['cashOutflowPaise']+=$bill['totalPaise'];
+            $info['bills'][]=array_intersect_key($bill,array_flip(['sourceDate','reference','transaction','currency','subtotalPaise','taxPaise','totalPaise']))
+                +['status'=>isset($allocated[$bill['reference']??''])?'allocated':$bill['status']];
+        }
+        if (isset($info['bills'])) usort($info['bills'],fn($a,$b)=>$a['sourceDate']<=>$b['sourceDate']);
         if ($info['partial']) $data['basisWarnings'][]='Meta statement spans a wider period. Select the full period to include it. No daily allocation.';
-        $volumes=[];$covered=0;
+        $volumes=[];$covered=$costDays=0;$insights=(new MetaInsights($this->store))->summary($days);$both=['days'=>0,'categoryMicro'=>0,'templateMicro'=>0];
         foreach ($this->store->all(self::VOLUMES) as $row) if (isset($days[$row['day']])) {
             $covered++;
+            $priced=!array_filter($row['rows'],fn($r)=>!isset($r['costMicro']));
+            if ($priced) {
+                $costDays++;
+                // Only days known on both sides are compared.
+                if (isset($insights['daily'][$row['day']])) {
+                    $both['days']++;$both['categoryMicro']+=array_sum(array_column($row['rows'],'costMicro'));$both['templateMicro']+=$insights['daily'][$row['day']];
+                }
+            }
             foreach ($row['rows'] as $part) {
                 $volumes[$part['category'].$part['billing']]??=['category'=>$part['category'],'billing'=>$part['billing'],'count'=>0];
                 $volumes[$part['category'].$part['billing']]['count']+=$part['count'];
+                if (isset($part['costMicro'])) $volumes[$part['category'].$part['billing']]['costMicro']=($volumes[$part['category'].$part['billing']]['costMicro']??0)+$part['costMicro'];
             }
         }
         $state=$this->store->get(self::SYNC,self::SYNC_ID)??[];
-        $info['meta']=['volumes'=>array_values($volumes),'days'=>$covered,'of'=>count($days),'successAt'=>$state['successAt']??null,'error'=>$state['error']??null];
+        $info['meta']=['volumes'=>array_values($volumes),'days'=>$covered,'of'=>count($days),'successAt'=>$state['successAt']??null,'error'=>$state['error']??null,
+            'costDays'=>$costDays,'compare'=>$both,'templates'=>array_diff_key($insights,['daily'=>1])];
         $info['usage']=array_values(array_filter($info['usage'],fn($group)=>isset($days[$group['date']])));
         $data['messaging']=$info;
     }

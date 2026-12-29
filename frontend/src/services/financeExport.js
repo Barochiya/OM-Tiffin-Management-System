@@ -1,5 +1,5 @@
 import {strToU8, zipSync} from 'fflate';
-import {usageSheet} from './messagingUsage.js';
+import {metaCostSheets, usageSheet} from './messagingUsage.js';
 
 const rupees=paise=>Number(paise ?? 0)/100;
 export function financeSheets(report){
@@ -19,6 +19,7 @@ export function financeSheets(report){
   ...(report.messaging?.lines?.length?{'Meta statements':[['Period start','Through','Source date','Type','Category','Currency','Confirmed incl. applicable tax','Tax treatment','Tax included','Fees included','Billable','Free','Verified UTC'],
    ...report.messaging.lines.map(r=>[r.from,r.to,r.sourceDate,r.kind,r.category,r.currency,rupees(r.paise),r.taxTreatment,r.taxPaise==null?'Unavailable':rupees(r.taxPaise),r.feePaise==null?'Unavailable':rupees(r.feePaise),r.billable??'Unavailable',r.free??'Unavailable',r.verifiedAt])]}:{}),
   ...(report.messaging?.usage?.length?{'WhatsApp usage':usageSheet(report.messaging.usage)}:{}),
+  ...metaCostSheets(report.messaging),
   Summary:[['Metric','Value'],['From',report.dateRange.from],['Through',report.dateRange.to],['Billing cycle',report.cycle ?? 'Both'],['Snapshot',report.snapshot],
    ['Daily operating expenses',rupees(summary.dailyExpensePaise??summary.expensePaise)],['Monthly adjustments',rupees(summary.monthlyAdjustmentPaise)],
    ['Daily business earnings',rupees(summary.dailyBusinessRevenuePaise??summary.businessRevenuePaise)],['Monthly PG earnings',rupees(summary.monthlyRevenueAdjustmentPaise)],

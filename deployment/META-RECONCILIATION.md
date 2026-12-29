@@ -2,7 +2,9 @@
 
 Production starts disabled. No historical imports. The owner must approve the first covered IST date and any adjustment before use. After the private configuration in step 3 exists, a signed-in admin can enter the final invoice or payment with its original PDF in Admin > Daily Expenses > WhatsApp / Meta Messaging Charges. A server operator can use the command below instead. Both use the same checks.
 
-The scheduled worker also reads message volumes from Meta every six hours. Volumes are counts only. They never create an expense, and Meta's approximate costs are not stored. Set metaBilling.volumeSync to false to stop this request.
+The scheduled worker also reads message volumes from Meta every six hours. It also stores Meta's approximate costs by category, and by template when template insights are switched on in WhatsApp Manager. These figures are shown separately and never create an expense. History goes back to 1 August 2026 for categories and 88 days for templates. Set metaBilling.volumeSync to false to stop this request.
+
+Meta's normal tax invoices do not state a service period. Record them as a paid tax invoice in the same form, or privately with php meta-bills-cli.php FILE (lists only) and then --apply. Cash is counted once on the document date and the expense stays pending until an itemized statement gives the period. No activation setting is needed for this document type.
 
 1. In Meta Billing & payments select the business's Paid Messaging account. Match the account privately to the active WhatsApp integration. Obtain the final itemized invoice and any separate settlement receipts. Insights, running balance, template category, pricing tables and delivery statuses are insufficient. Preserve original PDFs privately.
 2. Check the market, dates, INR total, category, tier, free eligibility, discounts, credits, tax and fees against the official statement. Compare existing expenses and bank evidence to prevent duplicate tax or cash. If missing evidence affects the total, leave pending. Only a confirmed final INR statement is supported. Do not convert currencies or allocate totals.

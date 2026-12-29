@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {strFromU8, unzipSync} from 'fflate';
-import {toPaise, usageGroups, usageSheet, usageTotals} from './messagingUsage.js';
+import {metaCostSheets, toPaise, usageGroups, usageSheet, usageTotals} from './messagingUsage.js';
 import {financeCsv, financeSheets, financeXlsx} from './financeExport.js';
 
 test('finance screen keeps a full month on one page and exports every date',async()=>{
@@ -56,4 +56,18 @@ test('Meta statements keep charges exact and unknown breakdowns blank of numeric
  assert.equal(sheets['Meta statements'][1][8],'Unavailable');
  assert.match(financeCsv(sheets),/12\.34/);
  assert.match(strFromU8(unzipSync(financeXlsx(sheets))['xl/workbook.xml']),/Meta statements/);
+});
+
+test('Meta costs and payments export as separate, honest figures', () => {
+ const messaging={lines:[],usage:[],bills:[{sourceDate:'2026-08-10',reference:null,transaction:'1-2',subtotalPaise:null,taxPaise:0,totalPaise:300,status:'purpose-pending'}],
+  meta:{days:2,of:15,costDays:1,volumes:[{category:'Utility',billing:'billable',count:3,costMicro:1000}],
+   templates:{currency:'INR',days:2,rows:[{id:'1',name:'om_tiffin_a',language:'en',category:'Utility',sent:6,delivered:6,read:0,costMicro:690000},{id:'2',name:'b',language:null,category:'Utility',sent:1,delivered:1,read:0,costMicro:null}]}}};
+ const sheets=metaCostSheets(messaging);
+ assert.deepEqual(sheets['Meta template costs'][1].slice(-2),[0.69,0.115]);
+ assert.deepEqual(sheets['Meta template costs'][2].slice(-2),['Unavailable','Unavailable']);
+ assert.equal(sheets['Meta category costs'][1][3],'Unavailable');
+ assert.deepEqual(sheets['Meta payments'][1].slice(3),['Not shown',0,3,'Purpose pending']);
+ messaging.meta.templates.currency='USD';
+ assert.equal(metaCostSheets(messaging)['Meta template costs'][1][7],'Unavailable');
+ assert.deepEqual(metaCostSheets(undefined),{});
 });

@@ -71,3 +71,6 @@
 .wa-panel .wa-compact td:before{content:none}
 .wa-panel .wa-compact tbody th{background:transparent;color:#142e53;font-weight:600}
 .wa-panel .wa-compact .wa-number{text-align:right}
+.wa-panel .wa-costs{min-width:44rem}
+.wa-panel .wa-costs tfoot{display:table-footer-group}
+.wa-panel .wa-costs tfoot :is(th,td){background:#edf3fc;color:#142e53;font-weight:700}

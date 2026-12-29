@@ -53,7 +53,8 @@ try{
     // Uses the existing message schedule, after any waiting messages. A failure never affects sending.
     $volumes=function()use($mode,$store,$transport,$settings):void{
         if($mode!=='--scheduled'||($settings['metaBilling']['volumeSync']??true)===false||empty($settings['WHATSAPP_ACCESS_TOKEN']))return;
-        try{require_once __DIR__.'/router.php';(new MetaCharges($store))->sync(fn($a,$b)=>$transport->pricingVolumes($a,$b),new \DateTimeImmutable());}catch(\Throwable){}
+        try{require_once __DIR__.'/router.php';(new MetaCharges($store))->sync(fn($a,$b,$c)=>$transport->pricingVolumes($a,$b,$c),new \DateTimeImmutable());}catch(\Throwable){}
+        try{(new MetaInsights($store))->sync(fn($path,$query)=>$transport->metaRead($path,$query),new \DateTimeImmutable());}catch(\Throwable){}
     };
     if(!$keys){$volumes();exit;}
     $worker=new OutboxWorker($store,$settings,fn($payload)=>$transport->template($payload));

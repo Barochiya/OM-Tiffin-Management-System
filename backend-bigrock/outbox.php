@@ -292,9 +292,15 @@ final class WhatsAppTransport {
         return $this->templateDefinition($account,'id,name,language,status,category,parameter_format,components',
             '/message_templates','&name='.rawurlencode($name));
     }
-    /** Read-only message counts. Costs are left out because Meta reports them as approximate here. */
-    public function pricingVolumes(int $start,int $end): ?array {
-        return $this->templateDefinition($this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450',rawurlencode("pricing_analytics.start($start).end($end).granularity(HALF_HOUR).metric_types(VOLUME).dimensions(PRICING_CATEGORY,PRICING_TYPE)"),timeout:20);
+    /** Read-only message counts, with Meta's approximate cost when asked. */
+    public function pricingVolumes(int $start,int $end,bool $cost=false): ?array {
+        return $this->templateDefinition($this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450',rawurlencode("pricing_analytics.start($start).end($end).granularity(HALF_HOUR).metric_types(".($cost?'VOLUME,COST':'VOLUME').").dimensions(PRICING_CATEGORY,PRICING_TYPE)"),timeout:20);
+    }
+    /** Read-only account, template list and template analytics. Nothing else can be reached from here. */
+    public function metaRead(string $path,array $query): ?array {
+        if (!in_array($path,['','/message_templates','/template_analytics'],true)) return null;
+        $fields=rawurlencode((string)($query['fields']??''));unset($query['fields']);
+        return $this->templateDefinition($this->settings['WHATSAPP_BUSINESS_ACCOUNT_ID']??'1377779504456450',$fields,$path,$query?'&'.http_build_query($query):'',20);
     }
     private function templateDefinition(mixed $id, string $fields,string $path='',string $filter='',int $timeout=5): ?array {
         $token=$this->settings['WHATSAPP_ACCESS_TOKEN']??'';

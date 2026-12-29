@@ -14,16 +14,19 @@ $read=function(string $path,array $q)use(&$calls,&$points,&$account,&$list){
     $calls[]=[$path,$q];
     if($path==='')return $account;
     if($path==='/message_templates')return isset($q['after'])?['data'=>array_slice($list,10),'paging'=>['cursors'=>['after'=>'y']]]:['data'=>array_slice($list,0,10),'paging'=>['cursors'=>['after'=>'x'],'next'=>'https://example.invalid']];
-    $ids=json_decode($q['template_ids']);check(count($ids)<=10&&$q['use_waba_timezone']==='true');$ids=array_map('strval',$ids);
-    return ['data'=>[['granularity'=>'DAILY','data_points'=>array_values(array_filter($points,fn($p)=>in_array($p['template_id'],$ids,true)&&gmdate('Y-m-d',$p['start']+19800)>=$q['start']&&gmdate('Y-m-d',$p['start']+19800)<=$q['end']))]],'paging'=>['cursors'=>['after'=>'z']]];
+    $ids=json_decode($q['template_ids']);check(count($ids)<=5&&$q['use_waba_timezone']==='true');$ids=array_map('strval',$ids);
+    $found=array_values(array_filter($points,fn($p)=>in_array($p['template_id'],$ids,true)&&gmdate('Y-m-d',$p['start']+19800)>=$q['start']&&gmdate('Y-m-d',$p['start']+19800)<=$q['end']));
+    // Meta pages its points. One a page here, so the follow-up request is exercised too.
+    $n=(int)($q['after']??0);return ['data'=>[['granularity'=>'DAILY','data_points'=>array_slice($found,$n,1)]],'paging'=>['cursors'=>['after'=>(string)($n+1)]]+(count($found)>$n+1?['next'=>'https://example.invalid']:[])];
 };
 $s=new ExpenseMemoryStore();$i=new I($s);
 $report=fn($q)=>(new OMT\Expenses($s))->report($q)[1]['data'];$dec=['year'=>2026,'month'=>12];
 $first=$report($dec);check($first['messaging']['meta']['templates']['rows']===[]&&$first['messaging']['meta']['templates']['enabled']===null);
 check($i->sync($read,$now)==='synced'&&$i->sync($read,$now)==='waiting');
 $days=array_column($s->all(I::DAYS),'rows','day');
-check(!isset($days['2026-12-29'])&&isset($days['2026-12-27'])&&$days['2026-12-27']===[]&&count($days)===37);
-for($t=$now;$t<$now->modify('+3 hours');$t=$t->modify('+16 minutes'))$i->sync($read,$t);
+check(!isset($days['2026-12-29'])&&isset($days['2026-12-27'])&&$days['2026-12-27']===[]&&count($days)===15);
+check(max(array_map(fn($c)=>$c[0]==='/template_analytics'?(strtotime($c[1]['end'])-strtotime($c[1]['start']))/86400+1:0,$calls))<=5&&count($calls)<40);
+for($t=$now;$t<$now->modify('+4 hours');$t=$t->modify('+16 minutes'))$i->sync($read,$t);
 check(count($s->all(I::DAYS))===88&&count($s->all(I::TEMPLATES))===12);
 $r=$report($dec);$t=$r['messaging']['meta']['templates'];$rows=array_column($t['rows'],null,'id');
 check($rows['101']['costMicro']===690000&&$rows['101']['delivered']===6&&$rows['102']['name']===$rows['101']['name']&&$rows['102']['language']==='hi');
@@ -31,8 +34,11 @@ check($rows['103']['costMicro']===null&&$rows['103']['delivered']===3&&$rows['11
 check($r['summary']==$first['summary']&&$r['snapshot']===$first['snapshot']);
 $cycle=$report($dec+['cycle'=>1])['messaging']['meta']['templates'];check($cycle['rows']===[]&&$cycle['days']===15);
 check($report($dec+['cycle'=>2])['messaging']['meta']['templates']['days']===13);
+// If older days fail, recent days are still stored and the gap stays open.
+$x=new ExpenseMemoryStore();$part=fn($p,$q)=>$p==='/template_analytics'&&$q['start']<'2026-12-22'?null:$read($p,$q);
+check((new I($x))->sync($part,$now)==='synced'&&count($x->all(I::DAYS))===7&&str_starts_with($x->all(M::SYNC)[0]['error'],'Older'));
 // A repeat adds nothing. A later correction from Meta replaces the same day.
-$n=count($s->all(I::DAYS));$points[0]=$point('101','2026-12-28',7,0.81);$later=$now->modify('+7 hours');
+$n=count($s->all(I::DAYS));$points[0]=$point('101','2026-12-28',7,0.81);$later=$now->modify('+11 hours');
 check($i->sync($read,$later)==='synced'&&count($s->all(I::DAYS))===$n&&array_column($report($dec)['messaging']['meta']['templates']['rows'],null,'id')['101']['costMicro']===810000);
 // A category change or removal keeps the history.
 $list[0]['category']='MARKETING';unset($list[2]);$list=array_values($list);$later=$later->modify('+7 hours');check($i->sync($read,$later)==='synced');

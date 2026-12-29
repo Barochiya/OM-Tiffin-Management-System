@@ -39,7 +39,7 @@ export function TemplateCosts({meta}){
    </table></div>:<p role="status">No templates match these filters.</p>}
   </>:<p>{data.days?'Meta reported no template messages in this period.':'Meta template figures are not available for this period yet.'}</p>}
   <p>Template figures cover {data.days} of {meta.of} days. Meta keeps them for 90 days and calls them approximate, so they are not added to expenses.</p>
-  {compare.days>0&&inr&&<p>On the {compare.days} days with both reports: by category {microMoney(compare.categoryMicro)}, by template {microMoney(compare.templateMicro)}, difference {microMoney(Math.abs(compare.categoryMicro-compare.templateMicro))}.</p>}
+  {compare.days>0&&inr&&<p>On the {compare.days} days with both reports: by category {microMoney(compare.categoryMicro)}, by template {microMoney(compare.templateMicro)}, difference {microMoney(Math.abs(compare.categoryMicro-compare.templateMicro))}. Meta rounds template costs by day, so a small difference is normal.</p>}
  </section>
 }
 

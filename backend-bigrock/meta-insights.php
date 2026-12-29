@@ -34,7 +34,7 @@ final class MetaInsights {
             if (microtime(true)-$started>90) throw new \RuntimeException('Time limit');
             return $read($path,$query)??throw new \RuntimeException('No answer');
         };
-        $account=null;$templates=null;$days=[];$error=null;$more=false;
+        $account=null;$templates=null;$days=[];$error=null;$more=$recent=false;
         try {
             $error='Meta account settings could not be read.';
             $a=$get('',['fields'=>'currency,timezone_id,is_enabled_for_insights']);
@@ -45,25 +45,26 @@ final class MetaInsights {
             elseif (!in_array($account['timezone'],self::KOLKATA,true)) $error='The Meta account does not use India time, so its daily template figures were not stored.';
             else {
                 $error='Meta template figures could not be read. The next attempt is automatic.';
-                $today=$now->format('Y-m-d');$known=array_column($this->store->all(self::DAYS),'day','day');
+                $today=$now->format('Y-m-d');$known=array_column($this->store->all(self::DAYS),'day','day');$ids=array_keys($templates);
                 // Meta keeps updating recent days. Today is stored only when Meta returns something for it.
-                $days=$this->days($get,array_keys($templates),$now->modify('-7 days')->format('Y-m-d'),$today,$today);
+                $days=$this->days($get,$ids,$now->modify('-7 days')->format('Y-m-d'),$today,$today);$recent=true;
                 $gaps=[];
                 for ($i=8;$i<=88;$i++) if (!isset($known[$d=$now->modify("-$i days")->format('Y-m-d')])) $gaps[]=$d;
                 if ($gaps) {
-                    $to=$gaps[0];$from=max((new \DateTimeImmutable($to))->modify('-29 days')->format('Y-m-d'),end($gaps));
-                    $days+=$this->days($get,array_keys($templates),$from,$to,(new \DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d'));
+                    $to=$gaps[0];$from=max((new \DateTimeImmutable($to))->modify('-7 days')->format('Y-m-d'),end($gaps));
+                    $error='Older Meta template figures could not be read. The next attempt is automatic.';
+                    $days+=$this->days($get,$ids,$from,$to,null);
                     $more=end($gaps)<$from;
                 }
                 $error=null;
             }
         } catch (\Throwable) {}
-        return $this->store->transaction(function()use($claim,$account,$templates,$days,$error,$more,$now){
+        return $this->store->transaction(function()use($claim,$account,$templates,$days,$error,$more,$recent,$now){
             $state=$this->store->get(MetaCharges::SYNC,self::SYNC_ID);
             if (($state['attemptAt']??null)!==$claim['attemptAt']) return 'superseded';
             $stamp=$now->format(DATE_ATOM);
             if ($templates!==null) $this->saveTemplates($templates,$stamp);
-            foreach ($error===null?$days:[] as $day=>$rows) {
+            foreach ($recent?$days:[] as $day=>$rows) {
                 $id=substr(hash('sha256','meta-template:'.$day),0,24);$old=$this->store->get(self::DAYS,$id);
                 // The category seen first for a day is kept, so a later category change does not rewrite history.
                 $was=array_column($old['rows']??[],'category','id');
@@ -73,10 +74,11 @@ final class MetaInsights {
             }
             $state['error']=$error;
             if ($account) $state['account']=$account;
-            if ($error===null) $state=[...$state,'successAt'=>$stamp,'nextAt'=>$now->getTimestamp()+($more?900:21600)];
+            if ($recent) $state['successAt']=$stamp;
+            if ($error===null) $state['nextAt']=$now->getTimestamp()+($more?900:21600);
             elseif ($templates!==null) $state['nextAt']=$now->getTimestamp()+21600;
             $this->store->put(MetaCharges::SYNC,$state);
-            return $error===null?'synced':'failed';
+            return $recent?'synced':'failed';
         });
     }
 
@@ -95,22 +97,27 @@ final class MetaInsights {
         }
         throw new \RuntimeException('Too many pages');
     }
-    /** All or nothing for the whole range. Days outside the range are ignored. */
-    private function days(callable $get,array $ids,string $from,string $to,string $until):array {
+    /**
+     * All or nothing for the whole range. Days outside the range are ignored. Meta returns about 25 daily points a page,
+     * so each request asks for five templates and at most five dates. Further pages are still followed.
+     */
+    private function days(callable $get,array $ids,string $from,string $to,?string $today):array {
         $days=[];$zone=new \DateTimeZone('Asia/Kolkata');
         for ($d=$from;$d<=$to;$d=(new \DateTimeImmutable($d))->modify('+1 day')->format('Y-m-d')) $days[$d]=[];
-        foreach (array_chunk(array_map('strval',$ids),10) as $batch) {
+        foreach (array_chunk(array_keys($days),4) as $dates) foreach (array_chunk(array_map('strval',$ids),5) as $batch) {
+            // Meta does not say whether the end date is included, so past ranges ask for one day more.
+            $until=end($dates)===$today?$today:(new \DateTimeImmutable(end($dates)))->modify('+1 day')->format('Y-m-d');
             $after=null;
             for ($page=0;;$page++) {
                 if ($page>20) throw new \RuntimeException('Too many pages');
-                $answer=$get('/template_analytics',['start'=>$from,'end'=>$until,'granularity'=>'DAILY','metric_types'=>'cost,delivered,read,sent',
+                $answer=$get('/template_analytics',['start'=>$dates[0],'end'=>$until,'granularity'=>'DAILY','metric_types'=>'cost,delivered,read,sent',
                     'template_ids'=>'['.implode(',',$batch).']','use_waba_timezone'=>'true']+($after?['after'=>$after]:[]));
                 foreach (is_array($answer['data']??null)?$answer['data']:throw new \RuntimeException('Unexpected answer') as $set)
                     foreach (is_array($set['data_points']??null)?$set['data_points']:throw new \RuntimeException('Unexpected answer') as $p) {
                         $id=(string)($p['template_id']??'');$at=$p['start']??null;
                         $day=is_int($at)?(new \DateTimeImmutable('@'.$at))->setTimezone($zone)->format('Y-m-d'):(is_string($at)&&preg_match('/^\d{4}-\d\d-\d\d$/D',$at)?$at:null);
                         if (!in_array($id,$batch,true)||$day===null) throw new \RuntimeException('Unexpected answer');
-                        if (!isset($days[$day])) continue;
+                        if (!in_array($day,$dates,true)) continue;
                         if (isset($days[$day][$id])) throw new \RuntimeException('Repeated answer');
                         $row=['id'=>$id];
                         foreach (['sent','delivered','read'] as $key) {
@@ -125,8 +132,7 @@ final class MetaInsights {
                 $after=$answer['paging']['cursors']['after']??throw new \RuntimeException('Unexpected answer');
             }
         }
-        $today=$until===$to?$to:null;
-        if ($today!==null&&!$days[$today]) unset($days[$today]);
+        if ($today!==null&&empty($days[$today])) unset($days[$today]);
         return array_map('array_values',$days);
     }
     /** Names and categories keep their history. A template Meta no longer lists stays, marked removed. */

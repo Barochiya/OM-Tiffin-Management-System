@@ -158,9 +158,9 @@ module.exports = (report, brand = {}) => new Promise((resolve,reject) => {
       {title:'Per delivered',width:60,align:'right',get:r=>cost(r.costMicro!=null&&r.delivered>0?r.costMicro/r.delivered:null)}
     ],costs.rows,'Not included in expenses.');
     if(report.messaging?.bills?.length)table('Meta invoices and payments','Cash counted on the payment date. Service periods are not stated on these documents.',[
-      {title:'Date',width:65,get:r=>r.sourceDate},{title:'Invoice / transaction',width:180,get:r=>(r.reference||'No invoice ID')+' / '+r.transaction},
+      {title:'Date',width:65,get:r=>r.sourceDate},{title:'Invoice / transaction',width:180,get:r=>(r.against?'Refund of '+r.against:r.reference||'No invoice ID')+' / '+r.transaction},
       ...[['Subtotal','subtotalPaise'],['IGST','taxPaise'],['Paid','totalPaise']].map(([title,key])=>({title,width:60,align:'right',get:r=>r[key]==null?'N/A':(r[key]/100).toFixed(2)})),
-      {title:'Expense status',width:90,get:r=>({allocated:'In expenses','period-pending':'Period pending','purpose-pending':'Purpose pending'})[r.status]}
+      {title:'Expense status',width:90,get:r=>({allocated:'In expenses','period-pending':'Period pending','purpose-pending':'Purpose pending',refunded:'Refunded, no cost',refund:'Refund received'})[r.status]}
     ],report.messaging.bills,'Pending amounts are not in operating expenses.');
     const allocated=report.expenses?.flatMap(r=>Object.entries(r.allocations||{}).map(([day,amount])=>({day,amount,source:r._id,basis:r.provisional?'Estimate':'Actual'})))||[];
     if(allocated.length)table('Fixed costs','Selected days only. Source payments retain their actual dates.',[

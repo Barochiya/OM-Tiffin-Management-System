@@ -12,6 +12,8 @@ final class MetaCharges {
     const VOLUMES='metavolumes';
     const SYNC='metasyncstate';
     const BILLS='metabills';
+    /** Kept apart from the payments, so an older release cannot count a refund as money paid. */
+    const REFUNDS='metarefunds';
     const ACCOUNT='1377779504456450';
     /** Earliest day the owner approved for Meta history. */
     const HISTORY='2026-08-01';
@@ -156,22 +158,56 @@ final class MetaCharges {
         }
         return null;
     }
+    /** One completed refund of a recorded Meta payment. The payment itself is never changed. */
+    private static function refund(array $input,string $account,string $today):array {
+        $row=['transaction'=>$input['transaction']??null,'against'=>$input['against']??null,'sourceDate'=>$input['sourceDate']??null,'currency'=>$input['currency']??null,
+            'totalPaise'=>$input['totalPaise']??null,'reason'=>is_string($input['reason']??null)?trim($input['reason']):null,'evidenceHash'=>$input['sha256']??null,'accountHash'=>hash('sha256',$account)];
+        $id=fn($v)=>is_string($v)&&preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{5,90}$/D',$v)===1;
+        self::requireValid(($input['account']??null)===$account&&($input['ownerApprovedAdjustment']??false)===true&&($input['completed']??false)===true
+            &&$id($row['transaction'])&&$id($row['against'])&&is_string($row['sourceDate'])&&self::date($row['sourceDate'])&&$row['sourceDate']<=$today
+            &&$row['currency']==='INR'&&is_int($row['totalPaise'])&&$row['totalPaise']>0&&strlen((string)$row['reason'])>=5&&strlen($row['reason'])<=300
+            &&is_string($row['evidenceHash'])&&preg_match('/^[a-f0-9]{64}$/D',$row['evidenceHash'])===1);
+        return ['_id'=>substr(hash('sha256','meta-refund:'.$row['against'].':'.$row['transaction']),0,24),...$row,'ownerApprovedAdjustment'=>true];
+    }
+    /** $bills and $refunds are the recorded rows plus the new ones already accepted in this run. */
+    private static function refundState(array $row,array $bills,array $refunds):string|false|null {
+        $bill=null;$back=0;
+        foreach ($bills as $b) if ($b['transaction']===$row['against']) $bill=$b;
+        foreach ($refunds as $old) {
+            if ($old['_id']===$row['_id']) return array_diff_key($old,array_flip(['__v','createdAt','updatedAt','recordedAt']))==$row?false:'This refund is already recorded with different details.';
+            if ($old['transaction']===$row['transaction']) return 'This refund is recorded against another payment.';
+            if ($old['against']===$row['against']) $back+=$old['totalPaise'];
+        }
+        if (!$bill) return 'The original payment is not recorded.';
+        if ($row['sourceDate']<$bill['sourceDate']) return 'The refund is dated before the payment.';
+        return $back+$row['totalPaise']>$bill['totalPaise']?'Refunds would exceed the payment.':null;
+    }
     /** Approved historical documents. A dry run reads only. Held rows are never written. */
     public function importBills(array $input,string $account,bool $apply):array {
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
         $rows=array_map(fn($b)=>self::bill($b+['account'=>$input['account']??null],$account,$today),$input['bills']??[]);
-        self::requireValid($rows!==[]&&count(array_unique(array_column($rows,'_id')))===count($rows)&&count(array_unique(array_column($rows,'evidenceHash')))===count($rows));
+        $refunds=array_map(fn($r)=>self::refund($r+['account'=>$input['account']??null],$account,$today),$input['refunds']??[]);
+        self::requireValid($rows+$refunds!==[]&&count(array_unique(array_column($refunds,'_id')))===count($refunds)&&count(array_unique(array_column($rows,'_id')))===count($rows)&&count(array_unique(array_column($rows,'evidenceHash')))===count($rows));
         $balance=$input['balance']??null;
         if ($balance!==null) self::requireValid(is_int($balance['paise']??null)&&$balance['paise']>=0&&self::date($balance['asOf']??'')&&$balance['asOf']<=$today);
-        $run=function()use($rows,$balance,$apply){
+        $run=function()use($rows,$refunds,$balance,$apply){
+            $bills=array_values(array_filter($this->store->all(self::BILLS),fn($b)=>$b['kind']==='bill'));$known=$this->store->all(self::REFUNDS);
             $out=['rows'=>[],'new'=>0,'same'=>0,'held'=>0,'cashPaise'=>0,'applied'=>$apply];
             foreach ($rows as $row) {
                 $state=$this->billState($row);
                 $key=$state===null?'new':($state===false?'same':'held');$out[$key]++;
                 $out['rows'][]=$row+['result'=>['new'=>'NEW','same'=>'DUPLICATE, SKIPPED','held'=>'HELD'][$key],'reason'=>$state?:null];
                 if ($key!=='new') continue;
-                $out['cashPaise']+=$row['totalPaise'];
+                $out['cashPaise']+=$row['totalPaise'];$bills[]=$row;
                 if ($apply) $this->store->put(self::BILLS,$row+['recordedAt'=>gmdate(DATE_ATOM)],true);
+            }
+            foreach ($refunds as $row) {
+                $state=self::refundState($row,$bills,$known);
+                $key=$state===null?'new':($state===false?'same':'held');$out[$key]++;
+                $out['rows'][]=['totalPaise'=>-$row['totalPaise'],'reference'=>'refund of '.$row['against'],'status'=>'refund','result'=>['new'=>'NEW','same'=>'DUPLICATE, SKIPPED','held'=>'HELD'][$key],'reason'=>$state?:null]+$row;
+                if ($key!=='new') continue;
+                $out['cashPaise']-=$row['totalPaise'];$known[]=$row;
+                if ($apply) $this->store->put(self::REFUNDS,$row+['recordedAt'=>gmdate(DATE_ATOM)],true);
             }
             if ($apply&&$balance!==null) {
                 $id=substr(hash('sha256','meta-balance:'.$balance['asOf']),0,24);
@@ -180,7 +216,7 @@ final class MetaCharges {
             return $out;
         };
         if (!$apply) return $run();
-        return $this->store->transaction(function()use($run){$this->store->prepareCollections([self::BILLS]);return $run();});
+        return $this->store->transaction(function()use($run){$this->store->prepareCollections([self::BILLS,self::REFUNDS]);return $run();});
     }
     private function recordBill(array $body,string $account,string $actor):array {
         if (!is_string($body['content']??null)||($file=ExpenseReceipts::verify($body['content']))['mime']!=='application/pdf') throw new HttpError(400,'Attach the original Meta PDF.');
@@ -382,6 +418,8 @@ final class MetaCharges {
                 else $data['monthlyAdjustments'][]=$row;
             }
         }
+        $refunds=$this->store->all(self::REFUNDS);$back=[];
+        foreach ($refunds as $r) $back[$r['against']]=($back[$r['against']]??0)+$r['totalPaise'];
         $allocated=array_column(array_filter($entries,fn($e)=>$e['kind']==='invoice'),'reference','reference');
         foreach ($this->store->all(self::BILLS) as $bill) {
             if ($bill['kind']==='balance') {
@@ -391,9 +429,14 @@ final class MetaCharges {
             if (!isset($days[$bill['sourceDate']])||!$matches($base)) continue;
             $days[$bill['sourceDate']]['cashOutflowPaise']+=$bill['totalPaise'];
             $info['bills'][]=array_intersect_key($bill,array_flip(['sourceDate','reference','transaction','currency','subtotalPaise','taxPaise','totalPaise']))
-                +['status'=>isset($allocated[$bill['reference']??''])?'allocated':$bill['status']];
+                +['status'=>isset($allocated[$bill['reference']??''])?'allocated':(($back[$bill['transaction']]??0)===$bill['totalPaise']?'refunded':$bill['status'])];
         }
-        if (isset($info['bills'])) usort($info['bills'],fn($a,$b)=>$a['sourceDate']<=>$b['sourceDate']);
+        foreach ($refunds as $r) if (isset($days[$r['sourceDate']])&&$matches($base)) {
+            $days[$r['sourceDate']]['cashOutflowPaise']-=$r['totalPaise'];
+            $info['bills'][]=['sourceDate'=>$r['sourceDate'],'reference'=>null,'transaction'=>$r['transaction'],'against'=>$r['against'],'currency'=>$r['currency'],
+                'subtotalPaise'=>null,'taxPaise'=>null,'totalPaise'=>-$r['totalPaise'],'status'=>'refund'];
+        }
+        if (isset($info['bills'])) usort($info['bills'],fn($a,$b)=>[$a['sourceDate'],$b['totalPaise']]<=>[$b['sourceDate'],$a['totalPaise']]);
         if ($info['partial']) $data['basisWarnings'][]='Meta statement spans a wider period. Select the full period to include it. No daily allocation.';
         $volumes=[];$covered=$costDays=0;$insights=(new MetaInsights($this->store))->summary($days);$both=['days'=>0,'categoryMicro'=>0,'templateMicro'=>0];
         foreach ($this->store->all(self::VOLUMES) as $row) if (isset($days[$row['day']])) {

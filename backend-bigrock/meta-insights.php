@@ -153,10 +153,11 @@ final class MetaInsights {
         $state=$this->store->get(MetaCharges::SYNC,self::SYNC_ID)??[];$names=array_column($this->store->all(self::TEMPLATES),null,'id');
         $groups=[];$covered=0;$daily=[];
         foreach ($this->store->all(self::DAYS) as $doc) if (isset($days[$doc['day']])) {
-            $covered++;$costs=array_column($doc['rows'],'costMicro');
+            // Meta lists unused templates too, without a cost. They say nothing about the day's total.
+            $active=array_filter($doc['rows'],fn($r)=>$r['sent']||$r['delivered']||$r['read']||$r['costMicro']);
+            $covered++;$costs=array_column($active,'costMicro');
             $daily[$doc['day']]=in_array(null,$costs,true)?null:array_sum($costs);
-            foreach ($doc['rows'] as $row) {
-                if (!$row['sent']&&!$row['delivered']&&!$row['read']&&!$row['costMicro']) continue;
+            foreach ($active as $row) {
                 $key=$row['id'].'|'.$row['category'];$t=$names[$row['id']]??[];
                 $groups[$key]??=['id'=>(string)$row['id'],'name'=>$t['name']??'Unavailable','language'=>$t['language']??null,'category'=>$row['category'],
                     'currentCategory'=>$t['category']??null,'removed'=>$t['removed']??false,'sent'=>0,'delivered'=>0,'read'=>0,'costMicro'=>0];

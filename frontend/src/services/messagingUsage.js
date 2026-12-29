@@ -28,7 +28,7 @@ export function downloadUsageCsv(rows,range){
 export const microMoney=v=>v==null?null:'₹'+(v/1e6).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 export const perDelivered=r=>r.costMicro!=null&&r.delivered>0?r.costMicro/r.delivered:null;
 export const templateLabel=name=>!name||name==='Unavailable'?'Not available':name.replace(/^om_tiffin_/i,'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase()).replace(/\bOtp\b/g,'OTP');
-export const billStatus={'period-pending':'Service period pending','purpose-pending':'Purpose pending',allocated:'Included in expenses'};
+export const billStatus={'period-pending':'Service period pending','purpose-pending':'Purpose pending',allocated:'Included in expenses',refunded:'Refunded, no cost',refund:'Refund received'};
 /** Meta's approximate figures and paid documents, each on its own sheet, away from expenses. */
 export function metaCostSheets(messaging){
  const meta=messaging?.meta,templates=meta?.templates,bills=messaging?.bills,sheets={};
@@ -40,7 +40,7 @@ export function metaCostSheets(messaging){
  if(meta?.volumes.length)sheets['Meta category costs']=[['Category','Billing','Messages','Approximate cost INR'],...meta.volumes.map(r=>[r.category,r.billing,r.count,meta.costDays===meta.days?cost(r.costMicro):'Unavailable']),
   ['Days covered',meta.days+' of '+meta.of],['Approximate Meta figures. Not included in expenses.']];
  if(bills?.length)sheets['Meta payments']=[['Date','Invoice','Transaction','Subtotal INR','IGST INR','Paid INR','Expense status'],
-  ...bills.map(r=>[r.sourceDate,r.reference||'No invoice ID',r.transaction,amount(r.subtotalPaise),amount(r.taxPaise),amount(r.totalPaise),billStatus[r.status]])];
+  ...bills.map(r=>[r.sourceDate,r.against?'Refund of '+r.against:r.reference||'No invoice ID',r.transaction,amount(r.subtotalPaise),amount(r.taxPaise),amount(r.totalPaise),billStatus[r.status]])];
  return sheets;
 }
 /** Exact paise from typed rupees, or null. */

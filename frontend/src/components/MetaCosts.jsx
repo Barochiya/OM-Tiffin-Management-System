@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {billStatus,microMoney,perDelivered,templateLabel} from '../services/messagingUsage';
 
 const missing='Not available';
-const money=p=>p==null?'Not shown':'₹'+(p/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=p=>p==null?'Not shown':(p<0?'−₹':'₹')+(Math.abs(p)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const day=s=>new Date(s+'T00:00:00+05:30').toLocaleDateString('en-GB',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric'});
 const all=(rows,key)=>rows.every(r=>r[key]!=null)?rows.reduce((n,r)=>n+r[key],0):null;
 
@@ -50,13 +50,13 @@ export function MetaPayments({data}){
  return <section className="wa-breakdown">
   <h3>Meta invoices and payments</h3>
   {bills.length>0&&<><div className="wa-scroll" role="region" aria-label="Meta invoices and payments" tabIndex={0}><table className="wa-compact wa-costs"><thead><tr>{['Date','Invoice','Subtotal','IGST','Paid','Expense status'].map((name,i)=><th key={name} scope="col" className={i>1&&i<5?'wa-number':''}>{name}</th>)}</tr></thead>
-   <tbody>{bills.map(r=><tr key={r.transaction}><td>{day(r.sourceDate)}</td>
-    <th scope="row"><details><summary>{r.reference||'No invoice ID'}</summary><code>Transaction {r.transaction}</code></details></th>
+   <tbody>{bills.map(r=><tr key={r.transaction+(r.against||'')}><td>{day(r.sourceDate)}</td>
+    <th scope="row"><details><summary>{r.against?'Refund':r.reference||'No invoice ID'}</summary><code>Transaction {r.transaction}{r.against&&<><br/>For payment {r.against}</>}</code></details></th>
     <td className="wa-number">{money(r.subtotalPaise)}</td><td className="wa-number">{money(r.taxPaise)}</td><td className="wa-number">{money(r.totalPaise)}</td>
-    <td><span className={'wa-badge '+(r.status==='allocated'?'verified':'pending')}>{billStatus[r.status]}</span></td></tr>)}</tbody>
-   <tfoot><tr><th scope="row" colSpan={3}>Total paid</th><td className="wa-number">{money(all(bills,'taxPaise'))}</td><td className="wa-number">{money(all(bills,'totalPaise'))}</td><td/></tr></tfoot>
+    <td><span className={'wa-badge '+(['period-pending','purpose-pending'].includes(r.status)?'pending':'verified')}>{billStatus[r.status]}</span></td></tr>)}</tbody>
+   <tfoot><tr><th scope="row" colSpan={3}>{bills.some(r=>r.against)?'Net paid':'Total paid'}</th><td className="wa-number">{money(all(bills.filter(r=>!r.against),'taxPaise'))}</td><td className="wa-number">{money(all(bills,'totalPaise'))}</td><td/></tr></tfoot>
   </table></div>
-  <p>Payments are included in actual cash outflow. Pending amounts are not in operating expenses because Meta's invoice does not state the service period.</p></>}
+  <p>Payments are included in actual cash outflow and completed refunds are taken off it. Failed payments are never counted. Pending amounts are not in operating expenses because Meta's invoice does not state the service period.</p></>}
   {data.balance&&<p>Outstanding Meta balance seen on {day(data.balance.asOf)}: {money(data.balance.paise)}. A balance is not an expense.</p>}
  </section>
 }

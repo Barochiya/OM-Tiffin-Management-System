@@ -32,6 +32,10 @@ $r=$report($dec);$t=$r['messaging']['meta']['templates'];$rows=array_column($t['
 check($rows['101']['costMicro']===690000&&$rows['101']['delivered']===6&&$rows['102']['name']===$rows['101']['name']&&$rows['102']['language']==='hi');
 check($rows['103']['costMicro']===null&&$rows['103']['delivered']===3&&$rows['112']['category']==='Authentication'&&$t['currency']==='INR');
 check($r['summary']==$first['summary']&&$r['snapshot']===$first['snapshot']);
+// An unused template listed without a cost must not hide the day from the comparison.
+$s->put(M::VOLUMES,['_id'=>'v28','day'=>'2026-12-28','rows'=>[['category'=>'Utility','billing'=>'billable','count'=>8,'costMicro'=>920000]]],true);
+$d28=array_values(array_filter($s->all(I::DAYS),fn($d)=>$d['day']==='2026-12-28'))[0];$s->put(I::DAYS,['rows'=>[...$d28['rows'],['id'=>'109','sent'=>0,'delivered'=>0,'read'=>0,'costMicro'=>null,'category'=>'Utility']]]+$d28);
+check($report($dec)['messaging']['meta']['compare']===['days'=>1,'categoryMicro'=>920000,'templateMicro'=>920000]);$s->put(I::DAYS,$d28);unset($s->records[M::VOLUMES]);
 $cycle=$report($dec+['cycle'=>1])['messaging']['meta']['templates'];check($cycle['rows']===[]&&$cycle['days']===15);
 check($report($dec+['cycle'=>2])['messaging']['meta']['templates']['days']===13);
 // If older days fail, recent days are still stored and the gap stays open.
@@ -78,8 +82,19 @@ $post=fn($v)=>$m->reconcile($v,'55','2026-08-01',$sha(3),'2026-12-29');
 denied(fn()=>$post(['totalPaise'=>5800,'lines'=>[['category'=>'Unavailable','paise'=>5800]]]+$stmt),409);check($post($stmt));
 denied(fn()=>$m->reconcile(['account'=>'55','currency'=>'INR','verifiedFinal'=>true,'checkedForDuplicates'=>true,'kind'=>'payment','reference'=>'PAY-9','against'=>'TEST-0002','sourceDate'=>'2026-12-16','totalPaise'=>5900],'55','2026-08-01',$sha('p'),'2026-12-29'),409);
 $r=$report($dec);check($r['summary']['expensePaise']===$spent+5900&&$r['summary']['cashOutflowPaise']===5900&&$r['messaging']['bills'][0]['status']==='allocated');
+// A refund is a separate record. The payment stays as imported, failed or unapproved ones are refused.
+$kept=$s->all(M::BILLS);$refunds=fn()=>array_filter($s->all(M::BILLS),fn($b)=>$b['kind']==='refund');$back=fn($more=[])=>['account'=>'55','refunds'=>[$more+['transaction'=>'REFUND-0001','against'=>$in['bills'][0]['transaction'],'sourceDate'=>'2026-09-02','currency'=>'INR','totalPaise'=>300,'reason'=>'Synthetic refund','sha256'=>$sha('r'),'completed'=>true,'ownerApprovedAdjustment'=>true]]];
+foreach([['completed'=>false],['ownerApprovedAdjustment'=>false],['totalPaise'=>-300],['totalPaise'=>0],['reason'=>''],['currency'=>'USD'],['sourceDate'=>'2099-01-01']] as $bad)denied(fn()=>$m->importBills($back($bad),'55',true),422);
+foreach([['totalPaise'=>301],['against'=>'10000000009-20000000009'],['sourceDate'=>'2026-08-09']] as $bad)check($m->importBills($back($bad),'55',true)['held']===1);
+check(!$refunds()&&$m->importBills($back(),'55',false)['cashPaise']===-300&&!$refunds());
+check($m->importBills($back(),'55',true)['new']===1&&$m->importBills($back(),'55',true)['same']===1&&$m->importBills($back(['transaction'=>'REFUND-0002']),'55',true)['held']===1&&array_values(array_filter($s->all(M::BILLS),fn($b)=>$b['kind']!=='refund'))===$kept&&count($refunds())===1);
+$aug=$report(['year'=>2026,'month'=>8]);$sep=$report(['year'=>2026,'month'=>9]);
+check($aug['summary']['cashOutflowPaise']===300&&$aug['messaging']['bills'][0]['status']==='refunded'&&$sep['summary']['cashOutflowPaise']===-300&&$sep['summary']['expensePaise']===0&&$sep['messaging']['bills'][0]['totalPaise']===-300);
+// A payment and its refund can arrive together.
+$pair=['account'=>'55','bills'=>[$b(7,null,'2026-10-13',null,0,300)]]+$back(['transaction'=>'REFUND-0003','against'=>$b(7,null,'2026-10-13',null,0,300)['transaction'],'sourceDate'=>'2026-10-13']);
+check($m->importBills($pair,'55',true)['new']===2&&$report(['year'=>2026,'month'=>10])['summary']['cashOutflowPaise']===0&&count($report(['year'=>2026,'month'=>10])['messaging']['bills'])===2);
 // The admin form uses the same rules and keeps the PDF.
 $form=['kind'=>'bill','account'=>'attacker','content'=>base64_encode("%PDF-1.4\nform\nstartxref\n0\n%%EOF")]+$b(4,'TEST-0004','2026-12-18',1000,180,1180);
 check($m->record($form,['WHATSAPP_BUSINESS_ACCOUNT_ID'=>'55'],'admin')[1]['data']['posted']&&!$m->record($form,['WHATSAPP_BUSINESS_ACCOUNT_ID'=>'55'],'admin')[1]['data']['posted']);
 check(count($s->all('metaevidence'))===1&&end($s->records[M::BILLS])['evidenceHash']===hash('sha256',"%PDF-1.4\nform\nstartxref\n0\n%%EOF")&&!$s->events);
-echo "PASS Meta template costs: account checks, batches, pages, history gaps, corrections, category history, unknown is not zero. Paid documents: dry run, cash once, expense pending, overlaps held. Synthetic only.\n";
+echo "PASS Meta template costs: account checks, batches, pages, history gaps, corrections, category history, unknown is not zero. Paid documents: dry run, cash once, expense pending, overlaps held, refunds separate and never above the payment. Synthetic only.\n";

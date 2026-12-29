@@ -10,9 +10,9 @@ try {
     $account=config()['WHATSAPP_BUSINESS_ACCOUNT_ID']??MetaCharges::ACCOUNT;
     $result=(new MetaCharges(new Store(db())))->importBills($input,$account,($argv[2]??'')==='--apply');
     $rupees=fn($p)=>number_format($p/100,2,'.','');
-    foreach ($result['rows'] as $r) echo implode(' | ',[$r['result'],$r['sourceDate'],$r['reference']??'no invoice ID','paid '.$rupees($r['totalPaise']),$r['reason']??$r['status']]).PHP_EOL;
+    foreach ($result['rows'] as $r) echo implode(' | ',[$r['result'],$r['sourceDate'],$r['reference']??'no invoice ID',($r['totalPaise']<0?'refunded ':'paid ').$rupees(abs($r['totalPaise'])),$r['reason']??$r['status']]).PHP_EOL;
     echo ($result['applied']?'Recorded ':'Would record ').$result['new'].', duplicates '.$result['same'].', held '.$result['held'].PHP_EOL;
-    echo 'Cash paid to Meta INR '.$rupees($result['cashPaise']).', expense added INR 0.00'.PHP_EOL;
+    echo 'Net cash paid to Meta INR '.$rupees($result['cashPaise']).', expense added INR 0.00'.PHP_EOL;
 } catch (\Throwable $e) {
     fwrite(STDERR,'STOPPED, nothing recorded. '.($e instanceof HttpError?$e->getMessage():'Check the file and private configuration.').PHP_EOL);
     exit(1);

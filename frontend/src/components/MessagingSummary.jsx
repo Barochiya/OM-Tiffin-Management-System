@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import MetaStatementForm from './MetaStatementForm';
-import {downloadUsageCsv,usageGroups,usageTotals} from '../services/messagingUsage';
+import {MetaPayments,TemplateCosts} from './MetaCosts';
+import {microMoney,downloadUsageCsv,usageGroups,usageTotals} from '../services/messagingUsage';
 import './messaging-summary.css';
 
 const categories=['Utility','Marketing','Authentication','Other','Unavailable'];
@@ -84,6 +85,8 @@ export default function MessagingSummary({data,range,reload}){
  const meta=data.meta||{volumes:[],days:0,of:0};
  const metaCount=(type,category)=>meta.volumes.filter(r=>r.billing===type&&(!category||r.category===category)).reduce((n,r)=>n+r.count,0);
  const metaReady=meta.days>0;
+ const inr=meta.templates?.currency==='INR';
+ const metaCost=type=>inr&&meta.costDays===meta.days?microMoney(meta.volumes.filter(r=>!type||r.category===type).reduce((n,r)=>n+(r.costMicro||0),0)):missing;
  const stats=[
   ['Total messages',totals.count,'tracked'],
   ['Sent',totals.sent,'tracked'],
@@ -105,19 +108,21 @@ export default function MessagingSummary({data,range,reload}){
    <ul className="wa-bars">{bars.map(([name,value])=><li key={name} title={name+': '+value+' of '+totals.count}><span>{name}</span><i aria-hidden="true"><b style={{width:value/totals.count*100+'%'}}/></i><strong>{value}</strong></li>)}</ul>
   </section>}
   <section className="wa-breakdown"><h3>Billing by category</h3>
-   <div className="wa-scroll" role="region" aria-label="Billing by category" tabIndex={0}><table className="wa-compact"><thead><tr>{['Category','Billable (Meta count)','Free (Meta count)','Billable on statement','Verified charge'].map((name,i)=><th key={name} scope="col" className={i?'wa-number':''}>{name}</th>)}</tr></thead>
+   <div className="wa-scroll" role="region" aria-label="Billing by category" tabIndex={0}><table className="wa-compact"><thead><tr>{['Category','Billable (Meta count)','Free (Meta count)','Approx. cost (Meta)','Billable on statement','Verified charge'].map((name,i)=><th key={name} scope="col" className={i?'wa-number':''}>{name}</th>)}</tr></thead>
     <tbody>{categories.map(type=>{
      const rows=data.lines.filter(r=>r.category===type);
      if(type==='Unavailable'&&!rows.length)return null;
      const counted=metaReady&&type!=='Unavailable';
      return <tr key={type}><th scope="row">{type==='Unavailable'?'Undivided total':type==='Other'?'Service / Other':type}</th>
-      <td className="wa-number">{counted?metaCount('billable',type):missing}</td><td className="wa-number">{counted?metaCount('free',type):missing}</td>
+      <td className="wa-number">{counted?metaCount('billable',type):missing}</td><td className="wa-number">{counted?metaCount('free',type):missing}</td><td className="wa-number">{counted?metaCost(type):missing}</td>
       <td className="wa-number">{sum(invoices.filter(r=>r.category===type),'billable')??missing}</td><td className="wa-number">{rows.length?money(sum(rows,'paise')):'Pending'}</td></tr>
     })}</tbody></table></div>
-   <p>{metaReady?'Meta counts cover '+meta.days+' of '+meta.of+' days in this report, for every number on the account.':'Meta counts are not available for this period yet.'} Only a final Meta invoice can add a charge to expenses.</p>
+   <p>{metaReady?'Meta counts cover '+meta.days+' of '+meta.of+' days in this report, for every number on the account.':'Meta counts are not available for this period yet.'} {metaReady&&inr?'Approximate usage cost '+metaCost()+'. ':''}Only a final Meta invoice can add a charge to expenses.</p>
   </section>
-  <Breakdown title="By template" first="Template" rows={usageGroups(data.usage,'template')}/>
-  <Breakdown title="By category reported by Meta" first="Category" rows={usageGroups(data.usage,'category')}/>
+  <TemplateCosts meta={meta}/>
+  <MetaPayments data={data}/>
+  <Breakdown title="Tracked messages by template" first="Template" rows={usageGroups(data.usage,'template')}/>
+  <Breakdown title="Tracked messages by Meta category" first="Category" rows={usageGroups(data.usage,'category')}/>
   <div className="wa-reconcile">
    <span className={'wa-badge '+(data.lines.length?'verified':'pending')}>{data.lines.length?'Verified statement':'Pending verification'}</span>
    <span>{periods.length?periods.join(', '):'No official statement in range. Unverified charges excluded.'}</span>

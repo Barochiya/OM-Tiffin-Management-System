@@ -31,14 +31,21 @@ check(array_keys($usage['messaging']['usage'][0])==['category','verified','billi
 $now=new DateTimeImmutable('2026-11-10T12:00:00+05:30');$calls=[];
 $point=fn(string $time,string $type,string $category,int $volume,array $more=[])=>['start'=>strtotime($time),'end'=>strtotime($time)+1800,'pricing_type'=>$type,'pricing_category'=>$category,'volume'=>$volume,...$more];
 $answer=fn(array $points)=>['pricing_analytics'=>['data'=>[['data_points'=>$points]]]];
-$fetch=function(int $a,int $b)use(&$calls,&$points,$answer){$calls[]=[$a,$b];return $answer($points);};
+$old=[];$fetch=function(int $a,int $b,bool $cost)use(&$calls,&$points,&$old,$answer){$calls[]=[$a,$b,$cost];return $answer($b>strtotime('2026-11-01')?$points:$old);};
 $points=[$point('2026-11-09T18:00:00Z','REGULAR','UTILITY',3),$point('2026-11-09T18:30:00Z','REGULAR','UTILITY',4,['cost'=>99.5]),$point('2026-11-10T01:00:00Z','FREE_CUSTOMER_SERVICE','SERVICE',2),$point('2026-11-10T02:00:00Z','REGULAR','AUTHENTICATION_INTERNATIONAL',1)];
-$m=new M($s);check($m->sync($fetch,$now)==='synced'&&$m->sync($fetch,$now)==='waiting'&&count($calls)===1&&$calls[0][0]===strtotime('2026-10-12T00:00:00+05:30'));
-$rows=array_column($s->all(M::VOLUMES),'rows','day');check(count($rows)===30&&$rows['2026-11-09'][0]['count']===3&&count($rows['2026-11-10'])===3);
-check(!str_contains(json_encode($s->all(M::VOLUMES)),'99.5'));
-$meta=$report()['messaging']['meta'];check($meta['days']===10&&$meta['of']===30&&$meta['successAt']!==null&&$meta['volumes'][0]===['category'=>'Utility','billing'=>'billable','count'=>7]&&$report()['summary']['expensePaise']===0);
-$later=$now->modify('+7 hours');$points[0]['volume']=5;check($m->sync($fetch,$later)==='synced'&&count($s->all(M::VOLUMES))===30);
-check(array_column($s->all(M::VOLUMES),'rows','day')['2026-11-09'][0]['count']===5&&$calls[1][0]===strtotime('2026-11-08T00:00:00+05:30'));
+$m=new M($s);check($m->sync($fetch,$now)==='synced'&&$m->sync($fetch,$now)==='waiting'&&count($calls)===2&&$calls[0][0]===strtotime('2026-10-12T00:00:00+05:30'));
+$rows=array_column($s->all(M::VOLUMES),'rows','day');check(count($rows)===60&&$rows['2026-11-09'][0]['count']===3&&count($rows['2026-11-10'])===3);
+check($rows['2026-11-09'][0]['costMicro']===null&&$rows['2026-11-10'][0]['costMicro']===99500000&&array_column($rows['2026-11-10'],'costMicro','billing')['free']===0);
+// Older days are filled 30 at a time, back to the approved first day and no further.
+check($calls[1][0]===strtotime('2026-09-12T00:00:00+05:30')&&$calls[1][1]===strtotime('2026-10-12T00:00:00+05:30'));
+$meta=$report()['messaging']['meta'];check($meta['days']===10&&$meta['of']===30&&$meta['successAt']!==null&&array_diff_key($meta['volumes'][0],['costMicro'=>1])===['category'=>'Utility','billing'=>'billable','count'=>7]&&$meta['costDays']===8&&$report()['summary']['expensePaise']===0);
+$later=$now->modify('+7 hours');$points[0]['volume']=5;check($m->sync($fetch,$later)==='synced'&&count($s->all(M::VOLUMES))===90);
+check(array_column($s->all(M::VOLUMES),'rows','day')['2026-11-09'][0]['count']===5&&$calls[2][0]===strtotime('2026-11-08T00:00:00+05:30'));
+$later=$later->modify('+16 minutes');check($m->sync($fetch,$later)==='synced'&&min(array_column($s->all(M::VOLUMES),'day'))==='2026-08-01');
+$later=$later->modify('+7 hours');$n=count($calls);check($m->sync($fetch,$later)==='synced'&&count($calls)===$n+1);
+// If Meta refuses costs, counts still arrive and the days are asked again later.
+$later=$later->modify('+7 hours');check($m->sync(fn($a,$b,$cost)=>$cost?null:$answer($points),$later)==='synced'&&!array_key_exists('costMicro',array_column($s->all(M::VOLUMES),'rows','day')['2026-11-09'][0]));
+$later=$later->modify('+7 hours');check($m->sync($fetch,$later)==='synced');
 $kept=$s->all(M::VOLUMES);$t=$later;
 foreach([null,[],$answer([$point('2026-11-10T01:00:00Z','REGULAR','UTILITY',-1)]),['pricing_analytics'=>['data'=>[],'paging'=>['next'=>'x']]]] as $bad){$t=$t->modify('+7 hours');check($m->sync(fn()=>$bad,$t)==='failed'&&$m->sync(fn()=>$bad,$t)==='waiting');}
 check($m->sync(function(){throw new RuntimeException('token value');},$t->modify('+2 hours'))==='failed');
@@ -59,4 +66,4 @@ $pay=['kind'=>'payment','reference'=>'META-PAY-1','against'=>'META-2026-11','sou
 $m->record($pay,$on,'admin');$r=$report();check($r['summary']['expensePaise']===700&&$r['summary']['cashOutflowPaise']===700&&$r['summary']['operatingResultPaise']===-700);
 $token=OMT\signToken(['id'=>'x'],'synthetic-test-key',3600);$router=new OMT\Router($s,['JWT_SECRET'=>'synthetic-test-key','CUSTOMER_JWT_SECRET'=>'y','migration'=>['writesEnabled'=>true]]);
 denied(fn()=>$router->dispatch('POST','/api/expenses/meta-statements',[],$body),401);
-echo "PASS WhatsApp usage: Meta callback category and billing, no inference, no message IDs, IST volume sync, single run, all-or-nothing, costs ignored, verified invoice entry once, payment is cash only.\n";
+echo "PASS WhatsApp usage: Meta callback category and billing, no inference, no message IDs, IST volume sync, single run, all-or-nothing, approximate costs kept apart from expenses, verified invoice entry once, payment is cash only.\n";

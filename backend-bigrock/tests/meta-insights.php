@@ -83,11 +83,11 @@ denied(fn()=>$post(['totalPaise'=>5800,'lines'=>[['category'=>'Unavailable','pai
 denied(fn()=>$m->reconcile(['account'=>'55','currency'=>'INR','verifiedFinal'=>true,'checkedForDuplicates'=>true,'kind'=>'payment','reference'=>'PAY-9','against'=>'TEST-0002','sourceDate'=>'2026-12-16','totalPaise'=>5900],'55','2026-08-01',$sha('p'),'2026-12-29'),409);
 $r=$report($dec);check($r['summary']['expensePaise']===$spent+5900&&$r['summary']['cashOutflowPaise']===5900&&$r['messaging']['bills'][0]['status']==='allocated');
 // A refund is a separate record. The payment stays as imported, failed or unapproved ones are refused.
-$kept=$s->all(M::BILLS);$back=fn($more=[])=>['account'=>'55','refunds'=>[$more+['transaction'=>'REFUND-0001','against'=>$in['bills'][0]['transaction'],'sourceDate'=>'2026-09-02','currency'=>'INR','totalPaise'=>300,'reason'=>'Synthetic refund','sha256'=>$sha('r'),'completed'=>true,'ownerApprovedAdjustment'=>true]]];
+$kept=$s->all(M::BILLS);$refunds=fn()=>array_filter($s->all(M::BILLS),fn($b)=>$b['kind']==='refund');$back=fn($more=[])=>['account'=>'55','refunds'=>[$more+['transaction'=>'REFUND-0001','against'=>$in['bills'][0]['transaction'],'sourceDate'=>'2026-09-02','currency'=>'INR','totalPaise'=>300,'reason'=>'Synthetic refund','sha256'=>$sha('r'),'completed'=>true,'ownerApprovedAdjustment'=>true]]];
 foreach([['completed'=>false],['ownerApprovedAdjustment'=>false],['totalPaise'=>-300],['totalPaise'=>0],['reason'=>''],['currency'=>'USD'],['sourceDate'=>'2099-01-01']] as $bad)denied(fn()=>$m->importBills($back($bad),'55',true),422);
 foreach([['totalPaise'=>301],['against'=>'10000000009-20000000009'],['sourceDate'=>'2026-08-09']] as $bad)check($m->importBills($back($bad),'55',true)['held']===1);
-check(!$s->all(M::REFUNDS)&&$m->importBills($back(),'55',false)['cashPaise']===-300&&!$s->all(M::REFUNDS));
-check($m->importBills($back(),'55',true)['new']===1&&$m->importBills($back(),'55',true)['same']===1&&$m->importBills($back(['transaction'=>'REFUND-0002']),'55',true)['held']===1&&$s->all(M::BILLS)===$kept);
+check(!$refunds()&&$m->importBills($back(),'55',false)['cashPaise']===-300&&!$refunds());
+check($m->importBills($back(),'55',true)['new']===1&&$m->importBills($back(),'55',true)['same']===1&&$m->importBills($back(['transaction'=>'REFUND-0002']),'55',true)['held']===1&&array_values(array_filter($s->all(M::BILLS),fn($b)=>$b['kind']!=='refund'))===$kept&&count($refunds())===1);
 $aug=$report(['year'=>2026,'month'=>8]);$sep=$report(['year'=>2026,'month'=>9]);
 check($aug['summary']['cashOutflowPaise']===300&&$aug['messaging']['bills'][0]['status']==='refunded'&&$sep['summary']['cashOutflowPaise']===-300&&$sep['summary']['expensePaise']===0&&$sep['messaging']['bills'][0]['totalPaise']===-300);
 // A payment and its refund can arrive together.

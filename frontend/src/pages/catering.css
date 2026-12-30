@@ -1,0 +1,57 @@
+.ct-type{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.manual-desk .ct-type button,.so .ct-type button{flex:1 1 220px;display:grid;gap:2px;text-align:left;justify-items:start;padding:12px 16px;margin:0;border:1px solid #cfdbea;background:#fff;color:#142e53}
+.so .ct-type button[aria-pressed=true]{border-color:#1554bb;background:#eaf2ff;box-shadow:inset 0 0 0 1px #1554bb}
+.so .ct-type small{color:#50627c;text-transform:none;letter-spacing:0;font-weight:500}
+.manual-desk .ct-wide{grid-column:1/-1}
+.manual-desk textarea{font-size:14px;border:1px solid #c7d3e1;border-radius:9px;min-height:64px;color:#102b50}
+.manual-desk input[readonly]{background:#f1f5fa}
+.manual-desk fieldset.ct-meals{display:flex;flex-wrap:wrap;gap:4px 20px;padding:0;margin-top:6px;border:0;border-radius:0}
+.ct-meals legend{font-size:12px;color:#465a74;font-weight:650;padding:0}
+.manual-desk .ct-pick{flex:1 1 min(260px,100%);min-width:0;max-width:100%}
+.manual-desk .ct-pick select{width:100%;min-width:0;max-width:100%}
+.ct-line{border:1px solid #dae3ee;border-left:4px solid #1554bb;border-radius:12px;padding:12px 14px;margin:12px 0}
+.ct-included{background:#eff8f5;border-radius:10px;padding:12px;margin:8px 0;color:#114f41}
+.ct-included small{display:inline;font-weight:500!important;text-transform:none!important;letter-spacing:0!important;color:#3f6a5f!important}
+.ct-part{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(64px,.8fr) minmax(76px,1fr) 42px;gap:8px;align-items:end;margin:8px 0}
+.manual-desk button.ct-remove{color:#a23837;background:#fff6f5;border-color:#fed9d6;margin:0;padding:8px}
+.manual-desk .ct-totals .md-pair:nth-child(6):not(.ct-grand){font-size:14px;color:#455976;background:none;padding:8px 0;margin:0}
+.manual-desk .ct-totals .md-pair:nth-child(6):not(.ct-grand) strong{color:#112b50}
+.manual-desk .ct-totals .ct-grand{font-size:18px;color:#fff;background:#132f56;border-radius:12px;padding:14px;margin:8px 0}
+.manual-desk .ct-totals .ct-grand strong{color:#fff}
+.ct-totals .md-pair small{display:block;color:#566c85;letter-spacing:0;text-transform:none;font-weight:500}
+.ct-totals .md-pair span{min-width:0;flex:1}
+.ct-package{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 16px;align-items:center;border:1px solid #dae3ee;border-radius:12px;padding:12px 14px;margin:8px 0}
+.ct-package small{display:block;color:#566c85!important;text-transform:none!important;letter-spacing:0!important;font-weight:500!important}
+.ct-package p{font-size:13px;color:#465a74;overflow-wrap:anywhere}
+.ct-package b{color:#11614e;text-align:right}
+.manual-desk .md-preview.ct-preview{max-width:900px}
+.ct-preview .so-preview{border:1px solid #dae3ee;padding:clamp(8px,2vw,22px);margin-bottom:12px}
+.ct-table{margin:8px 0 18px}
+.ct-table>div{display:grid;grid-template-columns:minmax(0,2.6fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,1.1fr) minmax(0,1.3fr);gap:10px;padding:10px 12px;border-bottom:1px solid #dbe4ed;overflow-wrap:anywhere}
+.ct-table>.ct-head{background:#112d50;color:#fff;font-weight:650;border-radius:6px}
+.ct-table>div>:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
+.ct-table ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px;list-style:disc;padding-left:18px;margin:4px 0;color:#13634c}
+.ct-table small{color:#11664f!important}
+.ct-key{display:inline-block;min-width:52px;color:#5a6d81}
+.so .ct-receipt{font-weight:400;text-transform:none;letter-spacing:0;color:#5a6d81;overflow-wrap:anywhere}
+@container order (max-width:560px){
+  .ct-table>.ct-head{display:none}
+  .ct-table>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ct-table>div>:first-child{grid-column:1/-1}
+  .ct-table>div>:nth-child(n+2){text-align:left}
+  .ct-table [data-label]:before{content:attr(data-label);display:block;font-size:11px;font-weight:500;color:#43628a}
+}
+@container panel (max-width:460px){
+  .ct-part{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 42px}
+  .ct-part>label:first-child{grid-column:1/-1}
+  .ct-package{grid-template-columns:minmax(0,1fr)}
+  .ct-package b{text-align:left}
+}
+.manual-desk :is(.md-desk,.md-panel,.ct-preview) label{text-transform:none}
+.ct-table small{display:block;margin-top:4px}
+main.so.manual-desk .ct-type button{display:grid;justify-items:start;justify-content:start;text-align:left}
+@container panel (max-width:460px){
+  .ct-line{padding:10px}
+  .ct-included{padding:10px 8px}
+  .ct-part{grid-template-columns:minmax(0,.8fr) minmax(0,1.3fr) 40px}
+}

@@ -1,25 +1,26 @@
 <?php
 declare(strict_types=1);
 namespace OMT;
+require_once __DIR__.'/catering.php';
 
 /** One aggregate per order. Conversion leaves the quotation and advances in place. */
 final class SpecialOrders {
     const TABLE='specialorders';
     public function __construct(private Store $store) {}
 
-    private static function text(mixed $v,int $max=200,bool $required=false):string {
+    public static function text(mixed $v,int $max=200,bool $required=false):string {
         if (!is_string($v) || strlen($v)>$max || ($required && trim($v)===''))
             throw new HttpError(400,'Check required fields and text lengths.');
         return trim($v);
     }
-    private static function money(mixed $v):int {
+    public static function money(mixed $v):int {
         if ((!is_string($v)&&!is_int($v)&&!is_float($v)) || !preg_match('/^\d{1,7}(?:\.\d{1,2})?$/D',(string)$v)) throw new HttpError(400,'Enter a non-negative amount with up to two decimals.');
         return Wallet::paise($v);
     }
-    private static function local(string $stamp):string {
+    public static function local(string $stamp):string {
         return (new \DateTimeImmutable($stamp))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('Y-m-d');
     }
-    private static function date(string $value,bool $time=false):string {
+    public static function date(string $value,bool $time=false):string {
         $format=$time?'Y-m-d\TH:i':'Y-m-d';
         $parsed=\DateTimeImmutable::createFromFormat('!'.$format,$value,new \DateTimeZone('Asia/Kolkata'));
         if (!$parsed || $parsed->format($format)!==$value) throw new HttpError(400,'Check date and time.');
@@ -76,10 +77,7 @@ final class SpecialOrders {
         };
     }
 
-    private function details(array $input,bool $quote):array {
-        $data=[];
-        foreach (['customerId','name','mobile','address','email','company','businessDetails','terms','notes','event'] as $key)
-            $data[$key]=self::text($input[$key]??'',in_array($key,['terms','notes','address'])?1500:200,in_array($key,['name','mobile','address']));
+    private function verifyCustomer(array $data):void {
         if ($data['customerId']!=='') {
             $person=$this->store->get('tiffins',$data['customerId']);
             if (!$person || $person['customerName']!==$data['name'] || WalletTopUps::phone($person['phone']??'')!==WalletTopUps::phone($data['mobile']))
@@ -87,6 +85,19 @@ final class SpecialOrders {
         }
         if (!preg_match('/^91[6-9]\d{9}$/D',WalletTopUps::phone($data['mobile'])) || ($data['email'] && !filter_var($data['email'],FILTER_VALIDATE_EMAIL)))
             throw new HttpError(400,'Check mobile and email.');
+    }
+    private function details(array $input,bool $quote):array {
+        $type=$input['orderType']??'general';
+        if ($type==='catering') {
+            $data=(new Catering($this->store))->details($input,$quote);
+            $this->verifyCustomer($data);
+            return $data;
+        }
+        if ($type!=='general') throw new HttpError(400,'Choose an order type.');
+        $data=[];
+        foreach (['customerId','name','mobile','address','email','company','businessDetails','terms','notes','event'] as $key)
+            $data[$key]=self::text($input[$key]??'',in_array($key,['terms','notes','address'])?1500:200,in_array($key,['name','mobile','address']));
+        $this->verifyCustomer($data);
         $manual=!$quote && ($input['pricingVersion']??null)===2;
         if (!$manual && array_key_exists('pricingVersion',$input)) throw new HttpError(400,'Invalid pricing version.');
         $data['eventAt']=$manual && ($input['eventAt']??'')===''?'':self::date($input['eventAt']??'',true);
@@ -245,7 +256,11 @@ final class SpecialOrders {
                 } elseif ($action==='sent' && $state==='Draft') $order['quoteStatus']='Sent';
                 elseif ($action==='accept' && in_array($state,['Sent','Draft'],true)) $order['quoteStatus']='Accepted';
                 elseif ($action==='reject' && in_array($state,['Sent','Draft'],true)) $order['quoteStatus']='Rejected';
-                elseif ($action==='convert' && $state==='Accepted' && !isset($order['invoice'])) $order['quoteStatus']='Converted to Bill';
+                elseif ($action==='cancel-quote' && ($order['details']['orderType']??'')==='catering' && in_array($state,['Draft','Sent','Accepted'],true)
+                    && !isset($order['invoice']) && !$order['payments']) {
+                    $order['quoteCancelReason']=self::text($body['reason']??'',500,true);
+                    $order['quoteStatus']='Cancelled';
+                } elseif ($action==='convert' && $state==='Accepted' && !isset($order['invoice'])) $order['quoteStatus']='Converted to Bill';
                 elseif ($action==='payment' && empty($order['cancelled']) && (isset($order['invoice']) || $state==='Accepted'))
                     $order['payments'][]=$this->payment($order,$body['payment']??[],$actor,$now);
                 elseif ($action==='cancel' && isset($order['invoice']) && empty($order['cancelled']) && !$order['payments'])

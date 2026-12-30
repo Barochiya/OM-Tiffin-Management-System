@@ -221,6 +221,9 @@ final class Router {
         $special=new SpecialOrders($store);
         $this->route('POST','/special-orders/notify','admin',fn($p,$q,$b,$user)=>$special->notify($b,$user['_id'],new WhatsAppTransport($settings)));
         $this->route('GET','/special-orders/:id/pdf','admin',fn($p,$q)=>$special->pdf($p['id'],$q['kind']??'',$q['receipt']??''));
+        $catering=new Catering($store);
+        $this->route('GET','/catering-packages','admin',fn()=>$catering->packages());
+        $this->route('POST','/catering-packages','admin',fn($p,$q,$b,$user)=>$catering->savePackage($b,$user['_id']));
         $this->route('GET','/special-orders','admin',fn()=>$special->list());
         $this->route('POST','/special-orders','admin',fn($p,$q,$b,$user,$context)=>$special->save($b,$user['_id'],$context['paymentEvent']));
         $inbox=new Inbox($store);

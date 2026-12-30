@@ -1,6 +1,7 @@
 const PDFDocument=require('pdfkit');
 const path=require('path');
-module.exports=({order,kind,receipt,contact,images})=>new Promise((resolve,reject)=>{
+module.exports=data=>data.order.details.orderType==='catering'&&data.kind!=='receipt'?require('./cateringPdf')(data):general(data);
+const general=({order,kind,receipt,contact,images})=>new Promise((resolve,reject)=>{
   const d=order.details, quote=kind==='quotation', r=order.payments.find(p=>p.receipt===receipt);
   const doc=new PDFDocument({size:'A4',margin:40,bufferPages:true});
   const chunks=[];

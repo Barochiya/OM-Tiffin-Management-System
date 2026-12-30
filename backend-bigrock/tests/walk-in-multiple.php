@@ -96,5 +96,12 @@ check($due($c)===5000&&OMT\WalkIns::ledger($post($c,['type'=>'Full','amount'=>'5
 $row=$s->get('walkincustomers',$c);
 $row['unpaidOrders'][]=['id'=>'later','generatedAt'=>gmdate(DATE_ATOM,time()+60),'serviceDate'=>$date('-9 days'),'totalPaise'=>7000];$row['totalPaise']+=7000;
 check(array_column(OMT\WalkIns::ledger($row)['orders'],'duePaise','id')['later']===7000);  // never absorbed by an older payment
+// An old record without the order total on its payment: the total balance stays, can be paid, and nothing is added to it.
+$o=$person('Old record');$old=$s->get('walkincustomers',$o);
+$old+=['totalPaise'=>40000,'payments'=>[['requestId'=>'old','amount'=>200,'approvedBy'=>'admin','receiptNo'=>'WI-O-1','paymentDate'=>$date('-3 days')]]];$s->put('walkincustomers',$old);
+$oldDue=fn()=>$s->get('walkincustomers',$o)['totalPaise']-array_sum(array_map(fn($p)=>OMT\Wallet::paise($p['amount']),$s->get('walkincustomers',$o)['payments']));
+check(!OMT\WalkIns::ledger($s->get('walkincustomers',$o))['reconciled']&&$oldDue()===20000);
+try{$order($o,$date('now'),[['Lunch',1,100]],0);check(false);}catch(OMT\HttpError $e){check($e->status===409);}
+$post($o,['type'=>'Full','amount'=>'200','total'=>'400','expectedDuePaise'=>20000]);check($oldDue()===0);
 check(!$s->all('walletaccounts')&&!$s->all('bills'));
 echo "PASS several open walk-in orders: separate records, totals, oldest-first and chosen settlement, duplicate and stale protection, one receipt per settlement, revenue once. Synthetic only.\n";

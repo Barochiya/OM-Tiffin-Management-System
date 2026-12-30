@@ -55,10 +55,19 @@ module.exports = function walkInReceiptPdf(payment, customer = {}, design = {}) 
 
     const rows = [
       ['This payment', Math.round(Number(payment.amount) * 100)],
-      ['Order total', payment.orderTotalPaise],
+      [payment.allocations ? 'Total of these orders' : 'Order total', payment.orderTotalPaise],
       ['Paid to date', payment.paidAfterPaise],
       ['Balance due', payment.remainingPaise],
     ];
+    // Only a payment settling several orders carries allocations.
+    for (const [index, part] of (payment.allocations || []).entries()) {
+      if (!index) doc.font(bold).fontSize(size).fillColor(accent).text('Applied to', 36, doc.y + 4, { width });
+      if (doc.y + 22 > doc.page.height - 50) doc.addPage();
+      const y = doc.y + 3;
+      doc.font(font).fontSize(size - 1).fillColor(ink).text('Order dated ' + String(part.serviceDate).split('-').reverse().join('/') + ' (' + format(part.orderTotalPaise) + ')', 36, y, { width: width - 175 });
+      doc.text(format(part.amountPaise) + (part.remainingPaise ? ', ' + format(part.remainingPaise) + ' due' : ', settled'), 36 + width - 175, y, { width: 175, align: 'right' });
+    }
+    if (payment.allocations && doc.y + 230 > doc.page.height - 36) { doc.addPage(); doc.y = 36; }
     let top = doc.y + 12;
     for (const [index, [label, paise]] of rows.entries()) {
       doc.roundedRect(36, top, width, 32, 5).fill(index === 3 ? accent : '#eef3f8');

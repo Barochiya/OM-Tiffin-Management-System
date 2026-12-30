@@ -166,10 +166,7 @@ final class OutboxWorker {
                     }
                     if(isset($payload['receiptNo'])){
                         require_once __DIR__.'/walk-ins.php';
-                        $payment=null;
-                        foreach(WalkIns::payments($walkIn??[]) as $item){
-                            if(($item['receiptNo']??null)===$payload['receiptNo']){$payment=$item;break;}
-                        }
+                        $payment=WalkIns::receipt($walkIn??[],(string)$payload['receiptNo']);
                     }
                     $eligible=$payment&&$walkIn['phone']===$payload['to'];
                     if($eligible&&!empty($payload['textOnly'])){

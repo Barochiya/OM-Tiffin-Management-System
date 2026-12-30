@@ -28,6 +28,7 @@ foreach ([['total'=>1700000,409],['items'=>[],400],['items'=>[['quantity'=>'2.5'
 }
 $q=$make();
 check($q['details']['total']===1800000&&$q['details']['items'][0]['pricing']==='package'&&$q['quoteStatus']==='Draft'&&$q['paymentStatus']===null,'100 plates at 180');
+check($s->get('specialorders',$q['_id'])['quoteStatus']==='Catering draft','Earlier releases refuse to edit a catering draft');
 denied(fn()=>$make(),409);
 check($days()['revenue']===0&&$days()['cash']===0,'A quotation is not revenue or a payment');
 denied(fn()=>$save('convert',$q),409);
@@ -80,6 +81,7 @@ $b=$save('cancel',$b,['reason'=>'Event cancelled']);check($days()['revenue']===$
 $c=$save('cancel-quote',$make(['notes'=>'Cancel']),['reason'=>'Customer request']);
 check($c['quoteStatus']==='Cancelled','Quotation cancelled');denied(fn()=>$save('accept',$c),409);
 $general=$save('quote',[],['details'=>['name'=>'General','mobile'=>'9000000001','address'=>'A','validUntil'=>'2099-01-01','eventAt'=>'2099-01-01T10:00','items'=>[['quantity'=>1,'unit'=>'box','rate'=>100,'description'=>'Box']]]]);
+check($s->get('specialorders',$general['_id'])['quoteStatus']==='Draft','General drafts are stored as before');
 check(!isset($general['details']['orderType'])&&!array_key_exists('eventName',$general['details']),'General orders are stored as before');denied(fn()=>$save('cancel-quote',$general,['reason'=>'x']),409);
 
 // The same approved templates and values are used; only the attached PDF differs.

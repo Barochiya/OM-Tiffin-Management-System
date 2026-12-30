@@ -153,7 +153,10 @@ final class SpecialOrders {
         if ($manual && ($input['total']??null)!==$data['total']) throw new HttpError(409,'Review the agreed invoice total.');
         return $data;
     }
+    // Earlier releases edit any stored 'Draft' and would drop the catering fields. They refuse this state.
+    const CATERING_DRAFT='Catering draft';
     public static function view(array $order):array {
+        if (($order['quoteStatus']??'')===self::CATERING_DRAFT) $order['quoteStatus']='Draft';
         $paid=array_sum(array_column($order['payments'],'paise'));
         $due=$order['details']['total']-$paid;
         $status=!isset($order['invoice'])?null:(!empty($order['cancelled'])?'Cancelled':($due===0?'Fully Paid':($paid?'Partially Paid':'Unpaid')));
@@ -243,7 +246,7 @@ final class SpecialOrders {
                         throw new HttpError(409,'Matching order already exists. Review it first.');
                 if ($action==='quote') {
                     $order['quotation']='SQ-'.strtoupper(substr($id,0,16));
-                    $order['quoteStatus']='Draft';
+                    $order['quoteStatus']=($order['details']['orderType']??'')==='catering'?self::CATERING_DRAFT:'Draft';
                 }
             } else {
                 $order=$this->store->get(self::TABLE,self::text($body['id']??''))??throw new HttpError(404,'Order not found.');

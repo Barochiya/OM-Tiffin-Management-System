@@ -10,6 +10,11 @@ const day=v=>new Date(v).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',day
 const clock=v=>new Date(v).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit',hour12:true}).toUpperCase();
 module.exports=({order,kind,contact,images})=>new Promise((resolve,reject)=>{
   const d=order.details,quote=kind==='quotation';
+  // Never print a document whose figures disagree.
+  const paid=order.payments.reduce((n,p)=>n+p.paise,0),cents=v=>Math.round(Number(v||0)*100);
+  if(d.items.reduce((n,i)=>n+cents(i.rate)*i.quantity,0)!==d.subtotal
+    ||d.subtotal+cents(d.delivery)+cents(d.serviceCharge)+cents(d.otherCharges)-d.deduction!==d.total
+    ||order.received!==paid||order.due!==(order.cancelled?0:d.total-paid))throw new Error('Catering document totals do not reconcile');
   const doc=new PDFDocument({size:'A4',margins:{top:30,left:L,right:L,bottom:20},bufferPages:true});
   const chunks=[];
   doc.on('data',c=>chunks.push(c)).on('error',reject).on('end',()=>resolve(Buffer.concat(chunks)));

@@ -91,12 +91,12 @@ export const getBillDeliveryStatus = async () => {
   return response.data;
 };
 
-export const retryBill = async (billId) => {
+export const retryBill = async (billId, sendKey) => {
   const token = sessionStorage.getItem("token");
 
   const response = await api.post(
     `/bills/retry/${billId}`,
-    {},
+    { sendKey },
     {
       headers: {
         Authorization: `Bearer ${token}`,

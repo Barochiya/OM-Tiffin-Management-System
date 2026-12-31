@@ -72,6 +72,8 @@ const [totalCustomers, setTotalCustomers] = useState(0);
 
   const billRef = useRef(null);
 
+  const sending = useRef(false);
+
   // =====================================
   // PRINT
   // =====================================
@@ -113,7 +115,17 @@ const [totalCustomers, setTotalCustomers] = useState(0);
 // GENERATE BILL
 // =====================================
 
+// Remember the latest send, so the next confirmed send is a new one.
+const markSent = (id, result) => setBill(current => current?._id === id
+  ? {...current, whatsappDelivery: {...current.whatsappDelivery, eventKey: result?.data?.eventKey}} : current);
+
 const handleGenerate = async () => {
+  if (sending.current) return;
+  sending.current = true;
+  try { await generateAndSend(); } finally { sending.current = false; }
+};
+
+const generateAndSend = async () => {
   if (!customer) {
     notify("Please Select Customer");
     return;
@@ -122,12 +134,11 @@ const handleGenerate = async () => {
   try {
     setGeneratingBill(true);
 
-    const res = await generateBill({
-      customer,
-      month,
-      year,
-      cycle,
-    });
+    const request = {customer,month,year,cycle};
+    let res = await generateBill({...request,reuse:true});
+    if (res.changedDays && await confirmAction("Invoice "+res.data.invoiceNo+" was made before "+res.changedDays+" day(s) of meals were added or changed. Continue to update the invoice, or Cancel to keep it as it is.")) {
+      res = await generateBill(request);
+    }
 
     const generatedBill = res.data;
     setBill(generatedBill);
@@ -143,14 +154,16 @@ setActionsCompleted(false);
 
     const formData = new FormData();
     formData.append("billId", generatedBill._id);
+    formData.append("sendKey", generatedBill.whatsappDelivery?.eventKey || "");
     const result = await sendBillWhatsApp(formData);
+    markSent(generatedBill._id, result);
     notify(result.message);
   } catch (error) {
     if (error.response?.data?.message === "No meals found for selected billing cycle.") {
       try {
         const review = await sendAllBillsWhatsApp({customer,month,year,cycle,prepareOnly:true});
         if (review.completed && await confirmAction("Queue " + review.completed + " previous outstanding invoice(s)?")) {
-          for (const row of review.completedCustomers) await api.post("/bills/retry/" + row.billId, {});
+          for (const row of review.completedCustomers) await api.post("/bills/retry/" + row.billId, {sendKey:row.sendKey});
           notify("Prior invoices queued.");
         } else if (!review.completed) notify(review.failedCustomers[0]?.reason || "No payable bills.");
       } catch (failure) { notify(failure.response?.data?.message || "Check bill delivery status."); }
@@ -171,6 +184,12 @@ setActionsCompleted(false);
 // =====================================
 
 const handleGenerateAllBills = async () => {
+  if (sending.current) return;
+  sending.current = true;
+  try { await generateAllAndSend(); } finally { sending.current = false; }
+};
+
+const generateAllAndSend = async () => {
   if (bulkGenerating || !await confirmAction("Generate missing bills for this cycle, including inactive customers with meals? Existing bills will be preserved.")) return;
   setBulkGenerating(true);
   setProgress(0);
@@ -186,7 +205,7 @@ const handleGenerateAllBills = async () => {
     setTotalCustomers(review.completed);
     for (const row of review.completedCustomers) {
       try {
-        const {data} = await api.post("/bills/retry/" + row.billId, {once:row.once});
+        const {data} = await api.post("/bills/retry/" + row.billId, {sendKey:row.sendKey});
         if (data.data?.queued) queued++;
         else reasons.push(row.customer + ": " + data.message);
       } catch (error) {
@@ -269,15 +288,19 @@ const handleSendBillWhatsApp = async () => {
     return;
   }
 
+  if (sending.current) return;
+  sending.current = true;
   try {
     if (!await confirmAction("Queue invoice "+bill.invoiceNo+" for this customer on WhatsApp? Utility charges may apply.")) return;
     setSendingBill(true);
 
     const formData = new FormData();
     formData.append("billId", bill._id);
+    formData.append("sendKey", bill.whatsappDelivery?.eventKey || "");
 
     const result =
   await sendBillWhatsApp(formData);
+    markSent(bill._id, result);
 
 setActionsCompleted(true);
 
@@ -298,6 +321,7 @@ notify(
     );
   } finally {
     setSendingBill(false);
+    sending.current = false;
   }
 };
 

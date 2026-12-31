@@ -55,12 +55,12 @@ final class DocumentNotifications {
         return $this->store->transaction(function()use($type,$id,$record,$customer,$bytes,$filename,$variables){
             if ($type==='bill') $this->guard($record,$customer['phone']);
             $file=$this->storePdf($bytes);$key=$type.'-pdf:'.$id.':'.bin2hex(random_bytes(12));$this->store->queue($key,['kind'=>'document-template','documentType'=>$type,...($type==='bill'?['expectedDue'=>Wallet::paise($record['pendingAmount'])]:[]),'documentId'=>$id,'to'=>$customer['phone'],'attachment'=>$file,'filename'=>$filename,'templateName'=>$type==='bill'?'om_tiffin_bill':'om_tiffin_payment_receipt','languageCode'=>'en_GB','components'=>[['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>$v],$variables)]]]);
-            {$record=$this->store->get($type==='bill'?'bills':'payments',$id);$record['whatsappDelivery']=['messageId'=>null,'status'=>'pending','delivered'=>false,'sentAt'=>null,'deliveredAt'=>null,'readAt'=>null,'failedAt'=>null,'reason'=>'Notification queued','eventKey'=>$key,...($type==='bill'?['duePaise'=>Wallet::paise($record['pendingAmount'])]:[])];$this->store->put($type==='bill'?'bills':'payments',$record);}
+            {$record=$this->store->get($type==='bill'?'bills':'payments',$id);$record['whatsappDelivery']=['messageId'=>null,'status'=>'pending','delivered'=>false,'sentAt'=>null,'deliveredAt'=>null,'readAt'=>null,'failedAt'=>null,'reason'=>'Notification queued','eventKey'=>$key];$this->store->put($type==='bill'?'bills':'payments',$record);}
             return [200,['success'=>true,'message'=>ucfirst($type).' PDF notification queued.','data'=>['queued'=>true,'eventKey'=>$key]]];
         });
     }
     private function sendPayableBill(string $id, array $bill, array $customer, string $number, string $filename, string $bytes, array $link): array {
-        $key = 'bill-pay-online:'.$link['linkId'];
+        $key = 'bill-pay-online:'.$link['linkId'].':'.bin2hex(random_bytes(12));
         $period = sprintf('%02d/%04d, cycle %s', $bill['month'], $bill['year'], $bill['cycle']);
         $values = [$customer['customerName'] ?? 'Customer', $number, $period,
             number_format((float)$bill['totalAmount'], 2, '.', ''), number_format(($bill['walletAppliedPaise'] ?? 0) / 100, 2, '.', ''),
@@ -68,8 +68,6 @@ final class DocumentNotifications {
         ];
         return $this->store->transaction(function () use ($id, $bill, $customer, $filename, $bytes, $link, $key, $values) {
             $current = $this->store->get('bills', $id);
-            if (($current['whatsappDelivery']['eventKey'] ?? null) === $key)
-                throw new HttpError(409,'This payment link already has a notification. Check its delivery status.');
             $this->guard($bill,$customer['phone']);
             if (!$this->razorpayBills->enabled() || in_array($current['status'] ?? '', ['Cancelled', 'Paid'], true)
                 || !empty($current['carriedForward']) || Wallet::paise($current['pendingAmount'] ?? 0) !== $link['amountPaise']) {
@@ -87,7 +85,7 @@ final class DocumentNotifications {
                     ]],
                 ],
             ]);
-            $current['whatsappDelivery'] = ['messageId' => null, 'status' => 'pending', 'delivered' => false, 'reason' => 'Payment Link notification queued', 'eventKey' => $key, 'duePaise' => $link['amountPaise']];
+            $current['whatsappDelivery'] = ['messageId' => null, 'status' => 'pending', 'delivered' => false, 'reason' => 'Payment Link notification queued', 'eventKey' => $key];
             $this->store->put('bills', $current);
             return success(['queued' => true, 'eventKey' => $key], 'Bill and Payment Link notification queued.');
         });
@@ -115,25 +113,34 @@ final class DocumentNotifications {
         if (!$current || $current!==$bill) throw new HttpError(409,'Invoice changed. Refresh before sending.');
         try { (new BillDues($this->store))->check($current,$phone); }
         catch (HttpError $e) { BillDues::recordSkip($this->store,$current,$e->getMessage(),'before queueing'); throw $e; }
-        if (($current['whatsappDelivery']['status']??'')==='pending' && !empty($current['whatsappDelivery']['eventKey']))
+        // An attempt that ended without confirmation carries failedAt. An admin may send that bill again.
+        $last=$current['whatsappDelivery']??[];
+        if (($last['status']??'')==='pending' && !empty($last['eventKey']) && empty($last['failedAt']))
             throw new HttpError(409,'Skipped: notification already queued or awaiting confirmation.');
     }
-    /** The attachment is always the server's own PDF. $once refuses a bill that was already sent. */
-    public function retry(string $id,bool $once=false):array {
+    /** Identifies the bill's latest send. Each send changes it, so one confirmation can send a bill only once. */
+    public static function sendKey(array $bill):string {
+        return (string)($bill['whatsappDelivery']['eventKey']??'');
+    }
+    /** An admin request. A recorded reason is returned, not thrown, so the request transaction keeps the record. */
+    public function resend(string $id,array $body):array {
+        try { return $this->retry($id,isset($body['sendKey'])?(string)$body['sendKey']:null); }
+        catch (HttpError $e) {
+            if (!in_array($e->getMessage(),[BillDues::SETTLED,BillDues::REVIEW],true)) throw $e;
+            return [409,['success'=>false,'message'=>$e->getMessage()]];
+        }
+    }
+    /** The attachment is always the server's own PDF. $seen is the send key the admin saw when confirming. */
+    public function retry(string $id,?string $seen=null):array {
         $bill=$this->store->get('bills',$id)??throw new HttpError(404,'Bill not found.');
-        if ($once && $this->sent($bill)) throw new HttpError(409,self::SENT);
+        if ($seen!==null && $seen!==self::sendKey($bill))
+            throw new HttpError(409,'Skipped: this bill was just sent by another request. Refresh to send it again.');
         $this->guard($bill,$this->store->get('tiffins',$bill['customer'])['phone']??'');
         $bytes=$this->documents->bill($id)[1]->bytes;
         $this->guard($bill,$this->store->get('tiffins',$bill['customer'])['phone']??'');
         return $this->send('bill',$id,$bytes);
     }
 
-    private const SENT='Skipped: this bill was already sent. Use WhatsApp on the bill to send it again.';
-    private function sent(array $bill):bool {
-        $delivery=$bill['whatsappDelivery']??[];$due=Wallet::paise($bill['pendingAmount']??0);
-        return in_array($delivery['status']??'',['sent','delivered','read'],true)
-            && ($delivery['duePaise']??$due)===$due;
-    }
     public function all(array $body):array {
         $period=(new ReadModels($this->store))->period($body);
         $completed=[];$failed=[];$skipped=[];
@@ -170,12 +177,9 @@ final class DocumentNotifications {
                 $row=['customer'=>$name,'billId'=>$bill['_id'],'invoiceNo'=>$bill['invoiceNo']??$bill['_id']];
                 try {
                     $this->guard($bill,$person['phone']??'');
-                    // An older open bill may be sent again with the new cycle; this cycle's bill goes out once.
-                    $once=$index($bill)===$target;
-                    if ($once && $this->sent($bill)) throw new HttpError(409,self::SENT);
-                    if ($prepare) $completed[]=$row+['once'=>$once];
+                    if ($prepare) $completed[]=$row+['sendKey'=>self::sendKey($bill)];
                     else {
-                        $result=$this->retry($bill['_id'],$once);
+                        $result=$this->retry($bill['_id'],self::sendKey($bill));
                         $completed[]=$row+['status'=>'queued','eventKey'=>$result[1]['data']['eventKey']];
                     }
                 } catch(HttpError $e) {

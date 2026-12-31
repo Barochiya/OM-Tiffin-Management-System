@@ -44,9 +44,9 @@ export default function BillDeliveryStatus({ documentType = "bill" }) {
     }
   };
 
-  const handleRetry = async (billId) => {
+  const handleRetry = async (billId, sendKey) => {
     try {
-      const result = await (receipt ? sendPaymentReceiptWhatsApp(billId) : retryBill(billId));
+      const result = await (receipt ? sendPaymentReceiptWhatsApp(billId) : retryBill(billId, sendKey));
 
       notify(result?.message || `${label} queued for delivery.`);
 
@@ -522,7 +522,7 @@ export default function BillDeliveryStatus({ documentType = "bill" }) {
                                 type="button"
                                 onClick={() =>
                                   handleRetry(
-                                    item.billId
+                                    item.billId, item.sendKey
                                   )
                                 }
                                 className="mt-1 rounded-lg bg-red-500 px-3 py-2 text-xs font-bold text-white transition hover:bg-red-600"
@@ -679,7 +679,7 @@ export default function BillDeliveryStatus({ documentType = "bill" }) {
                       <button
                         type="button"
                         onClick={() =>
-                          handleRetry(item.billId)
+                          handleRetry(item.billId, item.sendKey)
                         }
                         className="mt-4 w-full rounded-xl bg-red-500 px-4 py-3 text-sm font-bold text-white transition hover:bg-red-600 active:scale-[0.98]"
                       >

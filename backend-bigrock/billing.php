@@ -149,11 +149,26 @@ final class Billing {
             return success($doc,'Daily Entry Saved Successfully');
         });
     }
+    /** Days whose meals differ from the stored invoice. Read only. */
+    private function changedDays(array $bill,array $period):int {
+        if (!empty($bill['carriedForward']) || ($bill['status']??'')==='Cancelled') return 0;
+        $meals=fn($d)=>[numeric($d['breakfastQty']??0),numeric($d['lunchQty']??0),numeric($d['dinnerQty']??0)];
+        $now=$was=[];
+        foreach ($this->store->find('dailyentries',fn($d)=>$d['customer']===$bill['customer']&&$d['date']>=$period['startDate']&&$d['date']<$period['endDate']) as $d)
+            if (array_sum($meals($d))>0) $now[substr($d['date'],0,10)]=$meals($d);
+        foreach ($bill['dailyDetails']??[] as $d)
+            if (array_sum($meals($d))>0) $was[substr($d['date'],0,10)]=$meals($d);
+        return count(array_filter(array_keys($now+$was),fn($day)=>($now[$day]??null)!=($was[$day]??null)));
+    }
     public function generate(array $body):array {
         if(empty($body['customer']))throw new HttpError(400,'Customer, month, year and billing cycle are required.');
         $period=$this->read->period($body);$customer=(string)$body['customer'];
         return $this->store->transaction(function()use($body,$period,$customer){
             if (!empty($body["onlyNew"]) && $this->store->first("bills",fn($b)=>$b["customer"]===$customer && (int)$b["month"]===$period["month"] && (int)$b["year"]===$period["year"] && (string)$b["cycle"]===$period["cycle"])) throw new HttpError(409,"Bill already generated. Refresh.");
+            if (!empty($body['reuse']) && ($stored=$this->store->first('bills',fn($b)=>$b['customer']===$customer&&(int)$b['month']===$period['month']&&(int)$b['year']===$period['year']&&(string)$b['cycle']===$period['cycle']))) {
+                [$code,$reply]=success($this->read->populate($this->read->hydrate('bills',$stored),'customer','tiffins'));
+                return [$code,$reply+['reused'=>true,'changedDays'=>$this->changedDays($stored,$period)]];
+            }
             $person=$this->store->get('tiffins',$customer);if(!$person)throw new HttpError(404,'Customer not found.');
             $price=sorted($this->store->all('prices'),['createdAt'=>-1])[0]??null;if(!$price)throw new HttpError(404,'Price settings not found');
             $custom=($person['pricing']['pricingType']??'default')==='custom';$rates=[];

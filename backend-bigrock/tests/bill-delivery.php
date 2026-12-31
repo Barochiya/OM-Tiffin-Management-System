@@ -73,9 +73,27 @@ foreach ([[$partial,'300'],[$unpaid,'500']] as [$bill,$amount]) {
     // 7. A second click while queued, and a second delivery run, send nothing more.
     check($error(fn()=>$notifications->retry($bill['_id']))==='Skipped: notification already queued or awaiting confirmation.','Already queued');
     check($worker->runApproved([$key])[$key]==='accepted'&&$worker->runApproved([$key])[$key]==='not-claimed','Sent once');
-    check($error(fn()=>$notifications->retry($bill['_id'],true))!==''&&$s->get('billmessageskips',$bill['_id'])===null,'Bulk never repeats');
+    check($error(fn()=>$notifications->retry($bill['_id'],''))==='Skipped: this bill was just sent by another request. Refresh to send it again.','One confirmation sends once');
+    foreach (['sent','delivered','read'] as $status) {
+        $now=$s->get('bills',$bill['_id']);$now['whatsappDelivery']['status']=$status;$s->put('bills',$now);
+        $seen=OMT\DocumentNotifications::sendKey($now);
+        $again=$notifications->resend($bill['_id'],['sendKey'=>$seen])[1]['data']['eventKey'];
+        check($again!==$seen&&$error(fn()=>$notifications->resend($bill['_id'],['sendKey'=>$seen]))!=='','A new confirmation sends again, a repeat of it does not');
+        check($worker->runApproved([$again])[$again]==='accepted','Sent again');
+    }
+    check($s->get('billmessageskips',$bill['_id'])===null&&$s->get('bills',$bill['_id'])['whatsappDelivery']['status']==='sent'
+        &&array_diff_key($s->get('bills',$bill['_id']),['whatsappDelivery'=>1])===$bill,'Stored bill unchanged');
 }
-check(count($calls)===2,'Two bills, two messages');
+check(count($calls)===8&&count($s->all('bills'))===6,'Two bills, one first message and three resends each');
+// An attempt without confirmation can be sent again by an admin, never by the worker.
+$unsure=$s->get('bills',$unpaid['_id']);$unsure['whatsappDelivery']=['status'=>'pending','failedAt'=>'2026-12-31T00:00:00.000Z']+$unsure['whatsappDelivery'];$s->put('bills',$unsure);
+$key=$notifications->resend($unpaid['_id'],['sendKey'=>OMT\DocumentNotifications::sendKey($unsure)])[1]['data']['eventKey'];
+check($worker->runApproved([$key])[$key]==='accepted','Unconfirmed attempt sent again');
+array_splice($calls,2);
+// A recorded refusal is returned, so the surrounding request transaction keeps the record.
+$gone=$make($settled,[50000]);
+$reply=$s->transaction(fn()=>$notifications->resend($gone['_id'],['sendKey'=>'']));
+check($reply[0]===409&&$reply[1]['message']===$zero&&$s->get('billmessageskips',$gone['_id'])['reason']===$zero,'Skip record kept');
 
 // 6. Paid after queueing, and paid in part after queueing.
 $late=$make([]);$key=$notifications->retry($late['_id'])[1]['data']['eventKey'];
@@ -113,7 +131,17 @@ foreach (['1','2'] as $cycle) {
     check(count($s->all('bills'))===2&&!$s->events,'The settled bill is kept');
     $run=$bulk->all($period)[1];check($run['queued']===1&&count($s->events)===1,'Only the payable bill is queued');
     $made=$s->get('bills',$made['_id']);$made['whatsappDelivery']['status']='delivered';$s->put('bills',$made);
-    $again=$bulk->all($period)[1];check($again['queued']===0&&$again['skipped']===2&&count($s->events)===1,'A repeated bulk run sends nothing');
+    $queued=$bulk->all($period+['prepareOnly'=>true])[1]['completedCustomers'][0];
+    check($queued['sendKey']===OMT\DocumentNotifications::sendKey($made),'Review carries the latest send');
+    $again=$bulk->all($period)[1];check($again['queued']===1&&$again['skipped']===1&&count($s->events)===2,'A repeated bulk run sends the unpaid bill again');
+    check($error(fn()=>$bulk->resend($made['_id'],['sendKey'=>$queued['sendKey']]))!==''&&count($s->events)===2,'An older confirmation sends nothing');
+    $during=$bulk->all($period)[1];check($during['queued']===0&&count($s->events)===2,'Nothing more while queued');
+    check(count($s->all('bills'))===2&&array_diff_key($s->get('bills',$made['_id']),['whatsappDelivery'=>1])===array_diff_key($made,['whatsappDelivery'=>1]),'Same invoice');
+    // Generate Bill reuses the stored invoice and only reports later meals.
+    $billing=new OMT\Billing($s);$stored=$s->all('bills');
+    $entry($first,$cycle==='1'?'2026-12-05':'2026-12-20');
+    $reply=$billing->generate($period+['customer'=>$first,'reuse'=>true])[1];
+    check($reply['reused']&&$reply['changedDays']===1&&$reply['data']['invoiceNo']===$made['invoiceNo']&&$reply['data']['totalAmount']==200&&$s->all('bills')===$stored,'Stored invoice reused');
     $s=$s2;
 }
 
@@ -131,4 +159,4 @@ check($s->events[$receipt['eventKey']]['payload']['templateName']==='om_tiffin_p
 
 foreach (glob($temporary.'/*') as $file) unlink($file);
 rmdir($temporary);
-echo "PASS settled bills skipped at queueing and sending, unclear amounts reviewed, partial and unpaid bills sent once, both cycles, saved stamp and signature. Synthetic only.\n";
+echo "PASS settled bills skipped at queueing and sending, unclear amounts reviewed, partial and unpaid bills sent once per confirmation and resent on a new one, stored invoice reused, both cycles, saved stamp and signature. Synthetic only.\n";

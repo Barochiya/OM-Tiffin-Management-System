@@ -1279,24 +1279,40 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
         doc.y = y + boxHeight + 18;
       };
       // =========================================================
+      // STAMP AND SIGNATURE: once, after every financial detail, on the last page
+      // =========================================================
+      const signing = design.images || { signature: design.signatureImage };
+      const hasSigning = Boolean(signing.stamp || signing.signature);
+      const drawSigning = (y) => {
+        const width = 190;
+        drawLine(y);
+        [["stamp", "Business Stamp", LEFT + 20], ["signature", "Authorized Signature", RIGHT - width - 20]].forEach(([key, caption, x]) => {
+          if (!signing[key]) return;
+          // "fit" keeps the original proportions and never enlarges beyond the box.
+          doc.image(require("./signatureImage").decode(signing[key]), x, y + 6, { fit: [width, 54], align: "center", valign: "center" });
+          drawLine(y + 64, x, x + width);
+          doc.font("Helvetica-Bold").fontSize(9).fillColor(colors.text).text(caption, x, y + 68, { width, align: "center" });
+        });
+        return y + 84;
+      };
+      // =========================================================
       // FOOTER
       // =========================================================
       const drawContentFooter = () => {
         if(designOverride){
-          const half=(CONTENT_WIDTH-18)/2;
           doc.font('Helvetica').fontSize(8);
-          const h=Math.max(110,doc.heightOfString(design.footer,{width:half,lineGap:2})+60);
-          pageBreak(h+30);const y=doc.y;drawLine(y);
-          doc.font('Helvetica-Bold').fontSize(12).fillColor(colors.primary).text('Thank You',LEFT,y+15);
-          doc.font('Helvetica').fontSize(8).fillColor(colors.text).text(design.footer,LEFT,y+37,{width:half,lineGap:2});
-          const sx=LEFT+half+18;
-          if(design.signatureImage)doc.image(require('./signatureImage').decode(design.signatureImage),sx,y+10,{fit:[half,48],align:'center',valign:'center'});
-          drawLine(y+67,sx,RIGHT);doc.font('Helvetica-Bold').fontSize(9).text('Authorized Signature',sx,y+76,{width:half,align:'center'});
-          doc.font('Helvetica').fontSize(7).fillColor(colors.muted).text(design.businessName,sx,y+92,{width:half,align:'center'});
-          drawLine(y+h);doc.font('Helvetica').fontSize(7).text(design.contact,LEFT,y+h+9,{width:CONTENT_WIDTH,align:'center'});doc.y=y+h+30;return;
+          const h=doc.heightOfString(design.footer,{width:CONTENT_WIDTH,lineGap:2});
+          pageBreak((hasSigning?84:0)+h+42);let y=doc.y;
+          if(hasSigning)y=drawSigning(y);
+          drawLine(y);
+          doc.font('Helvetica-Bold').fontSize(11).fillColor(colors.primary).text('Thank You',LEFT,y+7,{width:CONTENT_WIDTH,align:'center'});
+          doc.font('Helvetica').fontSize(8).fillColor(colors.text).text(design.footer,LEFT,y+22,{width:CONTENT_WIDTH,align:'center',lineGap:2});
+          doc.font('Helvetica').fontSize(7).fillColor(colors.muted).text(design.contact,LEFT,y+h+27,{width:CONTENT_WIDTH,align:'center'});doc.y=y+h+42;return;
         }
-        pageBreak(100);
-        const y = doc.y;
+        // The closing lines sit closer together so that the stamp does not cost an extra page.
+        const tight = hasSigning;
+        pageBreak(tight ? 156 : 100);
+        const y = hasSigning ? drawSigning(doc.y) : doc.y;
         drawLine(y);
         doc
           .font("Helvetica-Bold")
@@ -1305,7 +1321,7 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
           .text(
             "Thank You",
             LEFT,
-            y + 15
+            y + (tight ? 7 : 15)
           );
         const halfWidth =
           (CONTENT_WIDTH - 18) / 2;
@@ -1319,7 +1335,7 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
               "to serving you with fresh, healthy and " +
               "hygienic homemade meals every day.",
             LEFT,
-            y + 37,
+            y + (tight ? 23 : 37),
             {
               width: halfWidth,
               lineGap: 2,
@@ -1334,7 +1350,7 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
           .text(
             "Contact Information",
             contactX,
-            y + 15
+            y + (tight ? 7 : 15)
           );
         doc
           .font("Helvetica")
@@ -1343,7 +1359,7 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
           .text(
             "+91 70162 97983",
             contactX,
-            y + 38,
+            y + (tight ? 23 : 38),
             {
               width: halfWidth,
               align: "right",
@@ -1352,28 +1368,28 @@ const generateBillPdf = async (bill, customer, designOverride = null) => {
         doc.text(
           "Gandhinagar, Gujarat",
           contactX,
-          y + 55,
+          y + (tight ? 35 : 55),
           {
             width: halfWidth,
             align: "right",
           }
         );
-        doc.y = y + 82;
+        doc.y = y + (tight ? 58 : 82);
         drawLine(doc.y);
         doc
           .font("Helvetica")
           .fontSize(7)
           .fillColor(colors.muted)
           .text(
-            "© 2026 OM TIFFIN SERVICE",
+            "© 2026 OM TIFFIN SERVICE" + (tight ? "  |  Powered By OM Tiffin Management System" : ""),
             LEFT,
-            doc.y + 9,
+            doc.y + (tight ? 5 : 9),
             {
               width: CONTENT_WIDTH,
               align: "center",
             }
           );
-        doc.text(
+        if (!tight) doc.text(
           "Powered By OM Tiffin Management System",
           LEFT,
           doc.y + 22,

@@ -78,13 +78,20 @@ final class OutboxWorker {
                 if (($payload['documentType']??'')==='bill') {
                     require_once __DIR__.'/router.php';
                     $bill=$this->store->get('bills',$payload['documentId']);
+                    $reason='Skipped: invoice balance or recipient changed.';
                     try {
                         $amount=$bill?(new BillDues($this->store))->check($bill,$payload['to']):0;
                         $eligible=$amount>0 && $amount===($payload['expectedDue']??$payload['payOnlineAmountPaise']??null)
                             && ($bill['whatsappDelivery']['eventKey']??null)===$key;
-                    } catch (HttpError) { $eligible=false; }
+                    } catch (HttpError $e) {
+                        $eligible=false;
+                        if (in_array($e->getMessage(),[BillDues::SETTLED,BillDues::REVIEW],true)) $reason=$e->getMessage();
+                    }
                     if (!$eligible) {
-                        $this->store->transaction(fn()=>$this->store->finishOutbox($event,['status'=>'failed','error'=>'Skipped: invoice balance or recipient changed.']));
+                        $this->store->transaction(function()use($event,$bill,$reason) {
+                            $this->store->finishOutbox($event,['status'=>'failed','error'=>$reason]);
+                            if ($bill) BillDues::recordSkip($this->store,$bill,$reason,'before sending');
+                        });
                         $outcomes[$key]='cancelled';
                         continue;
                     }

@@ -6,6 +6,8 @@ final class OutboxTestStore extends OMT\Store {
     public function all(string $collection):array{return array_values($this->records[$collection]??[]);}
     public function get(string $collection,string $id):?array{return $this->records[$collection][$id]??null;}
     public function transaction(callable $f):mixed{return $f($this);}
+    public function prepareCollections(array $names):void{}
+    public function put(string $collection,array $document,bool $insert=false):array{return $this->records[$collection][$document['_id']]=$document;}
     public function claimOutbox(string $key):?array{if(($this->events[$key]['status']??null)!=='pending')return null;$this->events[$key]['status']='processing';return ['id'=>$key,'event_key'=>$key,'payload'=>$this->events[$key]['payload']];}
     public function finishOutbox(array $event,array $result):void{if($this->failCompletion)throw new RuntimeException('Synthetic database interruption');$this->events[$event['id']]['status']=$result['status'];}
 }

@@ -41,6 +41,16 @@ const cateringOrder={details:catering,payments:[],quotation:'SQ-DEMO',invoice:'S
 for(const kind of ['quotation','invoice']){const pdf=await require('../utils/specialOrderPdf')({order:cateringOrder,kind,contact:'Demo',images:null});assert.equal(pdf.subarray(0,5).toString(),'%PDF-');assert.ok((pdf.toString('latin1').match(/\/Type \/Page\b/g)||[]).length>3);fs.writeFileSync(path.join(dir,'catering-'+kind+'.pdf'),pdf);}
 await assert.rejects(async()=>require('../utils/specialOrderPdf')({order:{...cateringOrder,received:9100000,due:1},kind:'invoice',contact:'Demo',images:null}),/do not reconcile/);
 const combined=await require('../utils/walkInReceiptPdf')({receiptNo:'DEMO-WI-1',paymentDate:'2026-12-01',paymentMethod:'Cash',amount:100,orderTotalPaise:26000,paidAfterPaise:20000,remainingPaise:6000,allocations:[{serviceDate:'2026-11-29',orderTotalPaise:16000,amountPaise:6000,remainingPaise:0},{serviceDate:'2026-11-30',orderTotalPaise:10000,amountPaise:4000,remainingPaise:6000}]},{customerName:'Demo'},{});fs.writeFileSync(path.join(dir,'walk-in-combined.pdf'),combined);
+// Regular bill: saved stamp and signature once at the end, without another page for a full cycle.
+const designs=require('../utils/documentDesign'),savedLoad=designs.load,billPages=pdf=>(pdf.toString('latin1').match(/\/Type \/Page\b/g)||[]).length;
+const cycleBill={invoiceNo:'DEMO',month:12,year:2026,cycle:'2',totalAmount:2560,paidAmount:0,pendingAmount:2560,status:'Pending',dailyDetails:Array.from({length:16},(_,k)=>({date:'2026-12-'+(16+k),lunchQty:1,dinnerQty:1,lunchAmount:90,dinnerAmount:70,dailyTotal:160}))};
+for(const enabled of [false,true]){
+ const render=images=>{designs.load=async()=>({...designs.defaults('bill'),enabled,images});return require('../utils/billPdfGenerator')(cycleBill,{customerName:'ડેમો Demo',phone:'0000000000'});};
+ const plain=await render({}),signed=await render({stamp:signatureImage,signature:signatureImage}),drawn=pdf=>(pdf.toString('latin1').match(/\/Subtype \/Image/g)||[]).length;
+ assert.equal(billPages(signed),billPages(plain));assert.ok(drawn(signed)>drawn(plain));fs.writeFileSync(path.join(dir,'regular-bill-'+(enabled?'custom':'standard')+'.pdf'),signed);
+}
+designs.load=savedLoad;
+console.log('PASS regular bill stamp and signature in both designs.');
 console.log('PASS multi-page catering quotation and invoice, mixed scripts and the combined walk-in receipt.');
 console.log('PASS PG receipt design save/preview, independent document settings, uploaded logo/signature validation and old-client preservation.');
 console.log('PASS salary design and preview, signature persistence, old-client preservation; validated whitelist; protected settings/preview routes; shared revision conflict handling; custom and legacy PDFs; Gujarati, extras, balances, multi-page exports. In-memory model only.');

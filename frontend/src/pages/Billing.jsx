@@ -7,7 +7,6 @@ import { useReactToPrint } from "react-to-print";
 import { FaUsers, FaFileInvoice, FaCalendarAlt, FaMoneyBillWave } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import { Wheat, Cookie, Soup, Salad, Candy, UtensilsCrossed, ReceiptText, CalendarDays, Phone, MapPin } from "lucide-react";
-const loadPdfRenderer = () => import("html2pdf.js").then(module => module.default);
 
 import logo from "../assets/logo.png";
 import BillExtras from "../components/BillExtras";
@@ -59,7 +58,6 @@ const getExtraItemSymbol = (itemName) => {
   const [cycle, setCycle] = useState("1");
 
   const [bill, setBill] = useState(null);
-  const [bulkBill, setBulkBill] = useState(null);
   const [sendingBill, setSendingBill] = useState(false);
   const [bulkGenerating, setBulkGenerating] = useState(false);
   const [generatingBill, setGeneratingBill] = useState(false);
@@ -133,38 +131,18 @@ const handleGenerate = async () => {
 
     const generatedBill = res.data;
     setBill(generatedBill);
-    if (Number(generatedBill.pendingAmount)<=0) {
-      notify("Bill saved. WhatsApp skipped because the balance is settled.");
+    if (!(Number(generatedBill.pendingAmount)>0)) {
+      // The server confirms the balance, records why nothing was sent, and never queues a settled bill.
+      const reason = await api.post("/bills/retry/"+generatedBill._id,{}).then(({data})=>data.message,error=>error.response?.data?.message||"WhatsApp was not sent.");
+      notify("Bill saved. "+reason);
       return;
     }
     if (!await confirmAction("Queue invoice "+generatedBill.invoiceNo+" for one customer on WhatsApp? Payable INR "+Number(generatedBill.pendingAmount).toFixed(2)+". Utility charges may apply.")) return;
 
 setActionsCompleted(false);
 
-await new Promise((resolve) =>
-  setTimeout(resolve, 1000)
-);
-
-const pdfBlob = await createBulkPdf(
-  generatedBill
-);
-
-// Preserve the generated preview after the temporary PDF render.
-setBill(generatedBill);
-
     const formData = new FormData();
-
-    formData.append(
-      "pdf",
-      pdfBlob,
-      `OM-Tiffin-${generatedBill.invoiceNo}.pdf`
-    );
-
-    formData.append(
-      "billId",
-      generatedBill._id
-    );
-
+    formData.append("billId", generatedBill._id);
     const result = await sendBillWhatsApp(formData);
     notify(result.message);
   } catch (error) {
@@ -208,7 +186,7 @@ const handleGenerateAllBills = async () => {
     setTotalCustomers(review.completed);
     for (const row of review.completedCustomers) {
       try {
-        const {data} = await api.post("/bills/retry/" + row.billId, {});
+        const {data} = await api.post("/bills/retry/" + row.billId, {once:row.once});
         if (data.data?.queued) queued++;
         else reasons.push(row.customer + ": " + data.message);
       } catch (error) {
@@ -257,143 +235,10 @@ const customerData =
 console.log("Customer ID:", customerId);
 console.log("Customer Data:", customerData);
 
-const getPdfOptions = () => ({
-  margin: 2,
-
-  filename: `OM-Tiffin-${bill?.invoiceNo || "Bill"}.pdf`,
-
-  image: {
-    type: "jpeg",
-    quality: 0.9,
-  },
-
-  html2canvas: {
-    // Export using the desktop layout, regardless of the phone's viewport.
-    x: 0,
-    y: 0,
-    windowWidth: 1280,
-    windowHeight: 1800,
-    scrollX: 0,
-    scrollY: 0,
-    scale: 1,
-
-    useCORS: true,
-
-    logging: false,
-
-    onclone: (clonedDocument) => {
-      // Native screen styles must not change the invoice sent to customers.
-      clonedDocument.body.removeAttribute("data-om-native");
-      clonedDocument.body.removeAttribute("data-om-app-path");
-      clonedDocument.body.classList.remove("om-app-home-visible");
-      const exportContainer = clonedDocument.querySelector(".html2pdf__container");
-      if (exportContainer) {
-        Object.assign(exportContainer.style, {left:"0", right:"auto", top:"0", margin:"0"});
-      }
-      const clonedBill = clonedDocument.querySelector(
-        '[data-pdf-bill="true"]'
-      );
-
-      if (!clonedBill) return;
-
-      const elements = [
-        clonedBill,
-        ...clonedBill.querySelectorAll("*"),
-      ];
-
-      elements.forEach((element) => {
-        const computedStyle =
-          clonedDocument.defaultView.getComputedStyle(
-            element
-          );
-
-        const color = computedStyle.color;
-        const backgroundColor =
-          computedStyle.backgroundColor;
-        const borderColor =
-          computedStyle.borderColor;
-
-        if (
-          color &&
-          color.includes("oklch")
-        ) {
-          element.style.color = "#374151";
-        }
-
-        if (
-          backgroundColor &&
-          backgroundColor.includes("oklch")
-        ) {
-          element.style.backgroundColor =
-            "#ffffff";
-        }
-
-        if (
-          borderColor &&
-          borderColor.includes("oklch")
-        ) {
-          element.style.borderColor =
-            "#d1d5db";
-        }
-      });
-    },
-  },
-
-  jsPDF: {
-    unit: "mm",
-    format: "a4",
-    orientation: "portrait",
-  },
-
-  pagebreak: {
-  mode: ["css", "legacy"],
-},
-});
-
-const customBillPdf = async (id) => {
-  const settings = await api.get('/document-design');
-  if (settings.data.data.bill.enabled) return (await downloadBillPdf(id)).data;
-  return null;
-};
+// Downloads and WhatsApp use the same PDF, made on the server.
 const createBillPdf = async () => {
-  if (!bill || !billRef.current) {
-    throw new Error("Generate a bill before creating the PDF.");
-  }
-
-  const custom = await customBillPdf(bill._id);
-  if (custom) return custom;
-  const html2pdf = await loadPdfRenderer();
-  return html2pdf()
-    .set(getPdfOptions())
-    .from(billRef.current)
-    .toPdf()
-    .outputPdf("blob");
-};
-
-const createBulkPdf = async (customerBill) => {
-  const custom = await customBillPdf(customerBill._id);
-  if (custom) return custom;
-  const oldBill = bill;
-
-  setBill(customerBill);
-
-  await new Promise((resolve) =>
-    setTimeout(resolve, 1000)
-  );
-
-  const html2pdf = await loadPdfRenderer();
-  const pdfBlob = await html2pdf()
-    .set({
-      ...getPdfOptions(),
-      filename: `OM-Tiffin-${customerBill.invoiceNo}.pdf`,
-    })
-    .from(billRef.current)
-    .toPdf()
-    .outputPdf("blob");
-
-  setBill(oldBill);
-
-  return pdfBlob;
+  if (!bill?._id) throw new Error("Generate a bill before creating the PDF.");
+  return (await downloadBillPdf(bill._id)).data;
 };
 
 const handleDownloadPdf = async () => {
@@ -428,20 +273,8 @@ const handleSendBillWhatsApp = async () => {
     if (!await confirmAction("Queue invoice "+bill.invoiceNo+" for this customer on WhatsApp? Utility charges may apply.")) return;
     setSendingBill(true);
 
-    const pdfBlob = await createBillPdf();
-
     const formData = new FormData();
-
-    formData.append(
-      "pdf",
-      pdfBlob,
-      `OM-Tiffin-${bill.invoiceNo}.pdf`
-    );
-
-    formData.append(
-      "billId",
-      bill._id
-    );
+    formData.append("billId", bill._id);
 
     const result =
   await sendBillWhatsApp(formData);

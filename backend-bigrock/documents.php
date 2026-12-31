@@ -48,13 +48,23 @@ final class Documents {
             $this->store->put('documentdesigns',array_replace($saved??[],['key'=>'documents','bill'=>$bill,'receipt'=>$receipt,'salary'=>$salary??($saved['salary']??[]),'pg'=>$pg??($saved['pg']??[]),'walk-in'=>$walkIn??($saved['walk-in']??[]),'revision'=>$revision+1]),$saved===null);return $this->settings();
         });
     }
+    /** The authorized stamp and signature already saved for recovery letters and special orders. */
+    private function signing(array $design):array {
+        $assets=$this->store->all('recoveryassets')[0]??[];
+        $images=[];
+        foreach(['stamp','signature'] as $key)$images[$key]=match($assets['sources'][$key]??'invoice'){
+            'upload'=>$assets['uploads'][$key]??'','invoice'=>$design[$key.'Image']??'',default=>''
+        };
+        if($images['signature']==='')$images['signature']=$design['signatureImage']??'';
+        return $images;
+    }
     public function bill(string $id,?string $customerId=null):array {
         $r=new ReadModels($this->store);$bill=$this->store->get('bills',$id);if(!$bill||($customerId!==null&&($bill['customer']??null)!==$customerId))throw new HttpError(404,'Bill not found.');
         // An archived PDF predates any approved adjustment, so render an adjusted invoice again.
         $bytes=empty($bill['extraAdjustments'])?$this->originals->restore('bill',$id,$bill['customer']):null;
         if ($bytes===null) {
             $customer=$this->store->get('tiffins',$bill['customer'])??[];$design=$this->settings()[1]['data']['bill'];
-            $bytes=$this->renderer->run(['type'=>'bill','data'=>$r->hydrate('bills',$bill),'customer'=>$customer,'design'=>$design]);
+            $bytes=$this->renderer->run(['type'=>'bill','data'=>$r->hydrate('bills',$bill),'customer'=>$customer,'design'=>$design,'images'=>$this->signing($design)]);
         }
         return [200,new PdfResponse($bytes,'OM-Tiffin-Bill-'.preg_replace('/[^A-Za-z0-9_-]/','_',($bill['invoiceNo']??$id)).'.pdf')];
     }
@@ -79,6 +89,6 @@ final class Documents {
         if($type==='pg'){$data=['receiptNo'=>'DEMO-PG-001','month'=>'2026-11','periodStart'=>'2026-10-29','periodEnd'=>'2026-11-28','date'=>'2026-10-28','method'=>'UPI','amountPaise'=>810000,'reference'=>'DEMO ONLY - no actual payment','snapshot'=>['name'=>'Demo PG Student','phone'=>'910000000000','feePaise'=>810000,'paidAfterPaise'=>810000,'pendingAfterPaise'=>0]];return [200,new PdfResponse($this->renderer->run(['type'=>'pg','data'=>$data,'design'=>array_replace($design,['enabled'=>true])]),'OM-PG-Receipt-Preview.pdf')];}
         if($type==='salary'){$data=['slipNo'=>'DEMO-SALARY-001','month'=>'2026-10','date'=>'2026-11-14','method'=>'Cash','amountPaise'=>3020000,'advanceRecoveredPaise'=>80000,'snapshot'=>['employee'=>['name'=>'Demo Employee','phone'=>'0000000000','joiningDate'=>'2026-10-15'],'payroll'=>['periodStart'=>'2026-10-15','periodEnd'=>'2026-11-14','accruedDays'=>31,'absentShifts'=>0,'grossPaise'=>3100000,'absenceDeductionPaise'=>0,'netPaise'=>3100000,'settings'=>['allowancePaise'=>0,'deductionPaise'=>0]],'paidAfterPaise'=>3100000,'balanceAfterPaise'=>0]];return [200,new PdfResponse($this->renderer->run(['type'=>'salary','data'=>$data,'design'=>array_replace($design,['enabled'=>true])]),'OM-Tiffin-Salary-Preview.pdf')];}
         $customer=['customerName'=>'Demo Customer','phone'=>'0000000000','address'=>'Demo address, Gandhinagar'];$bill=['invoiceNo'=>'PREVIEW-001','month'=>10,'year'=>2026,'cycle'=>'1','totalAmount'=>2400,'paidAmount'=>1200,'pendingAmount'=>1200,'status'=>'Partial','dailyDetails'=>[['date'=>'2026-10-10','breakfastQty'=>0,'lunchQty'=>1,'dinnerQty'=>1,'dailyTotal'=>240]]];$data=$type==='bill'?$bill:['receiptNo'=>'PREVIEW-001','paymentDate'=>'2026-10-10','amount'=>1200,'paymentMethod'=>'UPI','bill'=>$bill,'customer'=>$customer];
-        return [200,new PdfResponse($this->renderer->run(['type'=>$type,'data'=>$data,'customer'=>$customer,'design'=>$design]),'OM-Tiffin-Preview.pdf')];
+        return [200,new PdfResponse($this->renderer->run(['type'=>$type,'data'=>$data,'customer'=>$customer,'design'=>$design]+($type==='bill'?['images'=>$this->signing($design)]:[])),'OM-Tiffin-Preview.pdf')];
     }
 }

@@ -82,6 +82,10 @@ process.stdin.on('end',async()=>{
   if(payload.operation==='validate-design'){process.stdout.write(JSON.stringify(designModule.validate(payload.design,payload.type)));return;}
   if(!['bill','receipt','salary','pg','walk-in'].includes(payload.type)||!payload.data||typeof payload.data!=='object')throw Error('Invalid PDF payload');
   const design=designModule.validate(payload.design||designModule.defaults(payload.type),payload.type);designModule.load=async()=>design;
+  if(payload.type==='bill'&&payload.images){
+   for(const key of ['stamp','signature'])require('./backend/utils/signatureImage').validate(payload.images[key]||'');
+   design.images=payload.images;
+  }
   let bytes;
   if(payload.type==='walk-in') bytes=await require('./backend/utils/walkInReceiptPdf')(payload.data,payload.customer,design);
   else if(payload.type==='pg')bytes=await require('./backend/utils/pgReceiptPdf')(payload.data,design);

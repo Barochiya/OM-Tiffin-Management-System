@@ -65,6 +65,32 @@ final class BillDues {
         }
         return $due;
     }
+    const SETTLED='Skipped: no outstanding balance (INR 0.00).';
+    const REVIEW='Outstanding amount is missing or inconsistent. Review this invoice before sending.';
+    /** Exact paise payable on this invoice. A missing or contradictory amount is never read as zero. */
+    public function payable(array $b):int {
+        if (($b['status']??'')==='Cancelled' || !empty($b['carriedForward']) || isset($this->rolled[$b['_id']]))
+            throw new HttpError(409,'Skipped: invoice is cancelled or carried forward.');
+        try {
+            $due=Wallet::paise($b['pendingAmount']??null);
+            $total=Wallet::paise($b['totalAmount']??null);
+            $left=max(0,$total-Wallet::paise($b['paidAmount']??0));
+        } catch (HttpError) { throw new HttpError(409,self::REVIEW); }
+        if ($due<0 || $total<0 || $due!==$left || ($due>0 && ($b['status']??'')==='Paid')) throw new HttpError(409,self::REVIEW);
+        if ($due===0) throw new HttpError(409,self::SETTLED);
+        return $this->amount($b);
+    }
+    /** Internal record of a bill message that was not sent. The invoice itself is not changed. */
+    public static function recordSkip(Store $store,array $bill,string $reason,string $stage):void {
+        if (!in_array($reason,[self::SETTLED,self::REVIEW],true)) return;
+        $store->transaction(function()use($store,$bill,$reason,$stage) {
+            $old=$store->get('billmessageskips',$bill['_id']);
+            if ($old && $old['reason']===$reason && $old['stage']===$stage) return;
+            $store->prepareCollections(['billmessageskips']);
+            $store->put('billmessageskips',['_id'=>$bill['_id'],'customer'=>$bill['customer'],'invoiceNo'=>$bill['invoiceNo']??null,
+                'reason'=>$reason,'stage'=>$stage,'skippedAt'=>gmdate(DATE_ATOM)],!$old);
+        });
+    }
     public function open():array {
         $result=[];
         foreach ($this->bills as $b) {
@@ -77,8 +103,7 @@ final class BillDues {
         return $result;
     }
     public function check(array $bill, string $recipient):int {
-        $amount=$this->amount($bill);
-        if (!$amount) throw new HttpError(409,'Skipped: no open positive balance on this invoice.');
+        $amount=$this->payable($bill);
         $phone=WalletTopUps::phone($recipient);
         $people=$this->store->find('tiffins',fn($c)=>WalletTopUps::phone($c['phone']??'')===$phone);
         if (!preg_match('/^91[6-9]\d{9}$/D',$phone) || count($people)!==1 || $people[0]['_id']!==$bill['customer']

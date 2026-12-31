@@ -151,8 +151,8 @@ final class Router {
         $this->route('POST','/wallets/:id/adjustments','admin',fn($p,$q,$b,$user)=>$wallet->adjust($p['id'],$b,$user['_id']));
         $documentNotifications=new DocumentNotifications($store,new Documents($store),null,$razorpayBills);
         $this->route('POST','/bills/generate-all','admin',fn($p,$q,$b)=>$documentNotifications->all($b));
-        $this->route('POST','/bills/send-whatsapp','admin',fn($p,$q,$b)=>$documentNotifications->send('bill',(string)($b['billId']??''),(string)($b['_pdfBytes']??'')));
-        $this->route('POST','/bills/retry/:billId','admin',fn($p)=>$documentNotifications->retry($p['billId']));
+        $this->route('POST','/bills/send-whatsapp','admin',fn($p,$q,$b)=>$documentNotifications->retry((string)($b['billId']??'')));
+        $this->route('POST','/bills/retry/:billId','admin',fn($p,$q,$b)=>$documentNotifications->retry($p['billId'],($b['once']??false)===true));
         $this->route('POST','/payments/send-whatsapp','admin',fn($p,$q,$b)=>$documentNotifications->receipt($b));
         $this->route('POST','/payments/approve-whatsapp-payment','admin',function($p,$q,$b,$u)use($billing){$b['proofSha256']=PaymentEvidence::proof($this->store,$this->settings,(string)($b['whatsappMessageId']??''),(string)($b['customerId']??''));return $billing->approveWhatsApp($b,$u['_id']);});
         $webhook=new Webhook($store,$settings);

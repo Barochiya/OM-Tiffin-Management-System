@@ -50,7 +50,7 @@ foreach ($pages as $i=>$item) {
         expectRegister($item[$field]===$legacy[$i][$field]);
     }
     expectRegister(($item['customer']['customerName']??null)===($legacy[$i]['customer']['customerName']??null));
-    expectRegister($item['whatsappDelivery']===['status'=>'delivered']);
+    expectRegister($item['whatsappDelivery']===['status'=>'delivered','eventKey'=>null]);
     expectRegister(!isset($item['customer']['phone']) && !isset($item['pendingAmount']));
 }
 expectRegister($read->billRegister(['page'=>'75'])[1]['page']===3);

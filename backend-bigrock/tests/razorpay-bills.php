@@ -42,6 +42,24 @@ denied(fn() => $links->link($invoiceId, str_repeat('c', 24)), 404);
 check($links->link($invoiceId, $customer)[1]['data']['amountPaise'] === 220000, 'Payable amount accounts for existing adjustment');
 $links->link($invoiceId, $customer);
 check($created === 1, 'Existing link is reused');
+
+// A bill with a payment link can be sent again on a new confirmation, with the same link.
+$before = [$store->data, $store->events];
+$folder = sys_get_temp_dir().DIRECTORY_SEPARATOR.'omt-link-'.bin2hex(random_bytes(6));
+mkdir($folder);
+file_put_contents($folder.'/render.php', '<?php stream_get_contents(STDIN);echo "%PDF-synthetic";');
+$sender = new OMT\DocumentNotifications($store, new OMT\Documents($store, new OMT\PdfRenderer(PHP_BINARY, $folder.'/render.php')), $folder, $links);
+$first = $sender->resend($invoiceId, ['sendKey' => ''])[1]['data']['eventKey'];
+denied(fn() => $sender->resend($invoiceId, ['sendKey' => '']), 409);
+denied(fn() => $sender->resend($invoiceId, ['sendKey' => $first]), 409);
+$sentBill = $store->get('bills', $invoiceId);
+$sentBill['whatsappDelivery']['status'] = 'delivered';
+$store->put('bills', $sentBill);
+$second = $sender->resend($invoiceId, ['sendKey' => $first])[1]['data']['eventKey'];
+check($second !== $first && str_starts_with($second, 'bill-pay-online:plink_Fixture:') && $created === 1, 'Payment link bill sent again');
+foreach (glob($folder.'/*') as $file) unlink($file);
+rmdir($folder);
+[$store->data, $store->events] = $before;
 check(abs($remote['expire_by']-time()-30*86400)<=5, 'Regular links remain valid for 30 days');
 
 $event = function (string $paymentId, string $type) use ($links, $secret, &$remote): void {

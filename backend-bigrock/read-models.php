@@ -79,7 +79,7 @@ final class ReadModels {
             $row=only($bill,['invoiceNo','month','year','totalAmount','status']);
             $customer=$customers[$bill['customer']??'']??null;
             $row['customer']=$customer?['customerName'=>$customer['customerName']??null]:null;
-            $row['whatsappDelivery']=['status'=>$bill['whatsappDelivery']['status']??null];
+            $row['whatsappDelivery']=['status'=>$bill['whatsappDelivery']['status']??null,'eventKey'=>$bill['whatsappDelivery']['eventKey']??null];
             $rows[]=$row;
         }
         return [200,compact('page','pages','total')+['success'=>true,'data'=>$rows]];
@@ -131,7 +131,7 @@ final class ReadModels {
     public function billDelivery():array {
         $items=[];foreach(sorted($this->store->all('bills'),['createdAt'=>-1])as $bill){
             $c=$this->store->get('tiffins',$bill['customer']);$w=$bill['whatsappDelivery']??[];
-            $items[]=['billId'=>$bill['_id'],'customer'=>$c['customerName']??'Unknown','invoice'=>$bill['invoiceNo']??'-','month'=>$bill['month'],'year'=>$bill['year'],'cycle'=>$bill['cycle'],'status'=>$w['status']??'pending','sentAt'=>$w['sentAt']??null,'deliveredAt'=>$w['deliveredAt']??null,'readAt'=>$w['readAt']??null,'failedAt'=>$w['failedAt']??null,'reason'=>$w['reason']??'Not sent yet'];
+            $items[]=['billId'=>$bill['_id'],'customer'=>$c['customerName']??'Unknown','invoice'=>$bill['invoiceNo']??'-','month'=>$bill['month'],'year'=>$bill['year'],'cycle'=>$bill['cycle'],'status'=>$w['status']??'pending','sentAt'=>$w['sentAt']??null,'deliveredAt'=>$w['deliveredAt']??null,'readAt'=>$w['readAt']??null,'failedAt'=>$w['failedAt']??null,'reason'=>$w['reason']??'Not sent yet','sendKey'=>$w['eventKey']??''];
         }return success($items);
     }
     public function receiptDelivery():array {

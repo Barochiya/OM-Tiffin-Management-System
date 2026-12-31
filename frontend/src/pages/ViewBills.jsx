@@ -118,6 +118,7 @@ export default function ViewBills() {
       const response = await downloadBillPdf(billId);
       const formData = new FormData();
       formData.append("billId", billId);
+      formData.append("sendKey", bills.find((item) => item._id === billId)?.whatsappDelivery?.eventKey || "");
       formData.append("pdf", response.data, `OM-Tiffin-${billId}.pdf`);
       const result = await sendBillWhatsApp(formData);
       if (!result.success) throw new Error(result.message || "Failed to send bill.");
